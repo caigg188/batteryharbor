@@ -37,6 +37,10 @@ struct UIDevice: Identifiable, Equatable {
         case "Keyboard": return "keyboard"
         case "Mouse": return "computermouse"
         case "System": return "computermouse"
+        case "Gamepad": return "gamecontroller"
+        case "Joystick": return "arcade.stick.console"
+        case "Headset": return "headphones"
+        case "Trackpad": return "rectangle.and.hand.point.up.left"
         default: return "cable.connector"
         }
     }
@@ -174,7 +178,7 @@ final class DeviceStore: ObservableObject {
 
     func reload() {
         guard !isDemo else { return }
-        displays = displayController.snapshot.map { row in
+        let displays = customize(displayController.snapshot.map { row in
             UIDevice(id: row.id, kind: .display, name: row.name, category: "Display", status: row.status,
                      percent: nil, charging: false, full: false, fresh: row.connected,
                      connected: row.connected, mapped: row.mappingEnabled, selectable: true,
@@ -183,14 +187,14 @@ final class DeviceStore: ObservableObject {
                      brightnessEnabled: row.brightness != nil && row.brightnessError == nil && !row.scanning,
                      volumeEnabled: row.volume != nil && row.volumeError == nil && !row.scanning,
                      scanning: row.scanning)
-        }
-        wireless = engine.snapshot.map { row in
+        })
+        let wireless = customize(engine.snapshot.map { row in
             UIDevice(id: row.id, kind: .wireless, name: row.name, category: row.category, status: row.status,
                      percent: row.sample?.percent, charging: row.sample?.charging ?? false,
                      full: row.sample?.full ?? false, fresh: row.fresh, connected: row.connected,
                      mapped: row.mapped, selectable: row.selectable, updated: row.sample?.updated,
                      brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
-        }
+        })
         var bluetoothRows = bluetoothBattery.snapshot.map { row in
             UIDevice(id: row.id, kind: .bluetooth, name: row.name, category: row.category, status: row.status,
                      percent: row.sample.percent, charging: row.sample.charging, full: row.sample.full,
@@ -205,36 +209,39 @@ final class DeviceStore: ObservableObject {
             bluetoothRows.removeAll { appleNames.contains($0.name.lowercased()) }
             bluetoothRows.append(contentsOf: appleBattery.devices)
         }
-        bluetooth = bluetoothRows
-        applyCustomizations()
-        needsReadAuthorization = wireless.contains { $0.status.contains("访问被拒绝") }
-        inputAccess = Int(engine.hidAccess.rawValue)
-        mediaKeysAuthorized = displayController.mediaKeysAuthorized
-        needsShortcutAuthorization = !mediaKeysAuthorized
-            && displays.contains { $0.mapped && $0.connected }
-        reportInterval = Preferences.interval
-        autoStart = Preferences.autoStart
-        autoStartNeedsApproval = LoginItem.needsApproval
-        chargeReminderThreshold = Preferences.chargeReminderThreshold
-        panelScope = PanelDeviceScope(rawValue: Preferences.panelScope) ?? .all
+        let bluetooth = customize(bluetoothRows)
+        // A 1 Hz reload that republishes identical arrays redraws the whole window every
+        // second; compare first so an idle app costs nothing.
+        assign(\.displays, displays)
+        assign(\.wireless, wireless)
+        assign(\.bluetooth, bluetooth)
+        assign(\.needsReadAuthorization, wireless.contains { $0.status.contains("访问被拒绝") })
+        assign(\.inputAccess, Int(engine.hidAccess.rawValue))
+        assign(\.mediaKeysAuthorized, displayController.mediaKeysAuthorized)
+        assign(\.needsShortcutAuthorization, !displayController.mediaKeysAuthorized
+            && displays.contains { $0.mapped && $0.connected })
+        assign(\.reportInterval, Preferences.interval)
+        assign(\.autoStart, Preferences.autoStart)
+        assign(\.autoStartNeedsApproval, LoginItem.needsApproval)
+        assign(\.chargeReminderThreshold, Preferences.chargeReminderThreshold)
+        assign(\.panelScope, PanelDeviceScope(rawValue: Preferences.panelScope) ?? .all)
+    }
+
+    private func assign<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<DeviceStore, T>, _ value: T) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
     }
 
     /// Applies user renames and removes devices hidden with "delete". Kept in reload so
     /// every engine snapshot goes through the same filter.
-    private func applyCustomizations() {
+    private func customize(_ devices: [UIDevice]) -> [UIDevice] {
         let hidden = Set(Preferences.hiddenDeviceIDs)
         let names = Preferences.deviceNames
-        func customize(_ devices: [UIDevice]) -> [UIDevice] {
-            devices.compactMap { device in
-                guard !hidden.contains(device.id) else { return nil }
-                var copy = device
-                if let name = names[device.id], !name.isEmpty { copy.name = name }
-                return copy
-            }
+        return devices.compactMap { device in
+            guard !hidden.contains(device.id) else { return nil }
+            var copy = device
+            if let name = names[device.id], !name.isEmpty { copy.name = name }
+            return copy
         }
-        displays = customize(displays)
-        wireless = customize(wireless)
-        bluetooth = customize(bluetooth)
     }
 
     func renameDevice(_ device: UIDevice, to name: String) {

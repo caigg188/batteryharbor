@@ -55,8 +55,16 @@ public enum ReceiverTable {
         profile(for: device)?.kind ?? .none
     }
 
-    public static func profile(for device: HIDDeviceInfo) -> ReceiverProfile? {
-        guard device.isUSB else { return nil }
+    /// A vendor HID collection whose product name says "receiver"/"dongle" but that no protocol
+    /// recognises. Surfacing it turns "nothing happens when I plug it in" into a report we can
+    /// act on, without opening or querying the device.
+    public static func looksLikeReceiver(_ device: HIDDeviceInfo) -> Bool {
+        guard device.isUSB, device.usagePage >= 0xff00 else { return false }
+        let name = (device.product ?? "").lowercased()
+        return name.contains("receiver") || name.contains("dongle")
+    }
+
+    public static func profile(for device: HIDDeviceInfo) -> ReceiverProfile? {        guard device.isUSB else { return nil }
         let descriptor = device.reportDescriptor
         let page = device.usagePage, usage = device.usage
         let vid = device.vendorID, pid = device.productID
@@ -71,7 +79,12 @@ public enum ReceiverTable {
         }
         let namedReceiver = name.range(of: "receiver", options: .caseInsensitive) != nil
         let superstrike = pid == 0xc54d && HIDReportMatcher.matches(descriptor, reportID: 0x10, mainTag: 9, payloadLength: 6)
-        if vid == 0x046d, page == 0xff00, usage == 1, namedReceiver || superstrike {
+        // Unifying (c52b), Bolt (c548) and Lightspeed (c539) receivers may report an empty or
+        // localised product string, so accept their well-known IDs — but only when the vendor
+        // collection really carries the 6-byte HID++ short report.
+        let hidppShort = HIDReportMatcher.matches(descriptor, reportID: 0x10, mainTag: 9, payloadLength: 6)
+        let knownReceiver = hidppShort && [0xc52b, 0xc532, 0xc539, 0xc548].contains(pid)
+        if vid == 0x046d, page == 0xff00, usage == 1, namedReceiver || superstrike || knownReceiver {
             return ReceiverProfile(kind: .logitech, name: name.isEmpty ? "Logitech Receiver" : name, category: "Mouse")
         }
         if vid == 0xa8a5, pid == 0x2255, page == 1, usage == 2, YJX.descriptorMatches(descriptor) {

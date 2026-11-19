@@ -49,4 +49,57 @@ final class ReceiverTableTests: XCTestCase {
         elsewhere.locationID = 0x00220000
         XCTAssertNotEqual(first.physicalID, elsewhere.physicalID)
     }
+
+    /// Vendor collection with a 6-byte output report 0x10 — the HID++ short channel.
+    private var hidppShortDescriptor: Data {
+        Data([0x06, 0x00, 0xff,   // Usage Page (vendor 0xFF00)
+              0x09, 0x01,         // Usage (1)
+              0xa1, 0x01,         // Collection (Application)
+              0x85, 0x10,         //   Report ID (16)
+              0x75, 0x08,         //   Report Size (8)
+              0x95, 0x06,         //   Report Count (6)
+              0x09, 0x01,         //   Usage (1)
+              0x91, 0x02,         //   Output (Data,Var,Abs) → 6 bytes
+              0xc0])              // End Collection
+    }
+
+    /// Unifying / Bolt receivers may report no product string at all. Their well-known IDs are
+    /// accepted only when the HID++ collection is really there.
+    func testKnownLogitechReceiverIDsNeedTheHidppCollection() {
+        let bolt = device(vendor: 0x046d, product: 0xc548, name: nil,
+                          page: 0xff00, usage: 1, descriptor: hidppShortDescriptor)
+        XCTAssertEqual(ReceiverTable.kind(for: bolt), .logitech)
+
+        let unifying = device(vendor: 0x046d, product: 0xc52b, name: "USB Receiver",
+                              page: 0xff00, usage: 1, descriptor: hidppShortDescriptor)
+        XCTAssertEqual(ReceiverTable.kind(for: unifying), .logitech)
+
+        var noHidpp = bolt
+        noHidpp.reportDescriptor = Data()
+        XCTAssertEqual(ReceiverTable.kind(for: noHidpp), .none,
+                       "a Bolt PID without the HID++ collection must not be opened")
+
+        var wrongPage = bolt
+        wrongPage.usagePage = 0x0001
+        XCTAssertEqual(ReceiverTable.kind(for: wrongPage), .none)
+    }
+
+    /// An unrecognised dongle is surfaced as a row (so users can report it) but never matched,
+    /// which means the engine will not open or query it.
+    func testUnrecognisedDongleIsFlaggedButNotMatched() {
+        let dongle = device(vendor: 0x1234, product: 0x5678, name: "Wireless Dongle",
+                            page: 0xff00, usage: 1, descriptor: hidppShortDescriptor)
+        XCTAssertEqual(ReceiverTable.kind(for: dongle), .none)
+        XCTAssertTrue(ReceiverTable.looksLikeReceiver(dongle))
+
+        var hub = dongle
+        hub.product = "USB2 Hub"
+        hub.usagePage = 0x0001
+        XCTAssertFalse(ReceiverTable.looksLikeReceiver(hub), "a hub is not a battery receiver")
+
+        var consumer = dongle
+        consumer.product = "Wireless Dongle"
+        consumer.usagePage = 0x000c
+        XCTAssertFalse(ReceiverTable.looksLikeReceiver(consumer), "only vendor collections are considered")
+    }
 }

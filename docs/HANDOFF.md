@@ -29,13 +29,13 @@ Sources/BatteryHarbor/        进程外壳
   DemoData.swift             截图 / UI 预览用固定演示数据
   LoginItem.swift            SMAppService 登录项
   main.swift                 AppDelegate + CLI（--dump / --hid / --ddc / --probe / --snapshot…）
-tests/BatteryHarborTests/     30 项 XCTest（协议 + 策略 + 引擎节拍 + 电源源 + 接收器表 + 外观偏好）
+tests/BatteryHarborTests/     49 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好）
 ```
 
 ## 常用命令
 
 ```bash
-swift test                     # 30 项测试
+swift test                     # 49 项测试
 ./build.sh                     # release 编译 + 组装 + Apple Development 签名
 ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/BatteryHarbor.app && xattr -cr /Applications/BatteryHarbor.app
 ```
@@ -67,7 +67,7 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 - 状态栏面板可弹出，主窗口正常显示
 - 自定义玻璃面板实机弹出（`panel shown=true`），NSGlassEffectView + behind-window 模糊可见；主窗口实机显示，侧栏 / hero / 面板布局正常
 - `codesign --verify --strict` 通过；`./build.sh` 产出可运行 app
-- 30 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
+- 49 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
 
 ## 已知问题与坑
 
@@ -131,8 +131,27 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 - **Octocat 是矢量**：`GitHubMark` 用 Octicons 的 24 × 24 官方路径，配一个 ~130 行的 `SVGOutline` 解析器（支持 M/L/H/V/C/S/Q/T/Z，不支持圆弧）。GitHub 品牌规范要求图形只用单一纯色、不缩放变形、不加阴影，所以猫永远是 `ink`（暗色卡上是白），颜色只给容器。解析器有个坑：`.6.113` 是两个数，tokenizer 里第二个小数点必须结束当前数字，否则整条路径塌成一小块。
 - **卡片方向选型**：做过 A 官方单行 / B clone 地址条 / C 仓库信息卡 / D GitHub 暗色卡 / E 设置行 五版，最终选 A —— 和上方版本卡的图标方块语言一致，信息量刚好。渲染图留在 `design/brand/preview/github-card-*.png`（不进 Git）。
 
+## 引擎优化（2026-11-19 起）
+
+这一轮只动 `BatteryHarborCore` 与 `DeviceStore` 的发布路径，目标是把「能读」变成「读得快、读得准、坏掉也说得清」。
+
+- **HID++ 错误帧即时终止**：接收器在空槽位其实 10 ms 就回 `10 <slot> 8f 00 0d …`（HID++ 错误帧，pseudo feature `0x8f`）。`HIDChannel.exchange(exchangeVerified)` 新增 `reject:` 回调，匹配 `Logitech.isError(data, slot:subID:)` 后立刻置 `rejected`、返回 `kIOReturnNotFound`，不再等三个超时。实测罗技一次到期查询从 **36 帧降到 6 帧**；`isError` 必须同时校验 slot 与 subID，避免上一请求的错误帧取消当前请求。
+- **按设备调度 + 时间预算**：`BatteryEngine` 从「一个全局 `lastQuery` + 一次扫描查完所有接收器」改成 `jobs: [physical: Job]`，每个接收器各自 `dueAt`。`drain()` 每轮最多 2 秒（`passBudget`），没轮到的留在下一 tick（1 秒）继续。成功读数 → 下一周期 + 0…60 秒抖动；没读到 → 60 秒后重试、按失败次数退避到最多 120 秒（`ReportPolicy.nextDue`）。实测两次重试区间中间不再空转。
+- **枚举与查询缓存**：设备列表 10 秒重建一次（`enumerateInterval`），其余 tick 只处理到期项；罗技 feature index（`0x1004/0x1000/0x0005`）与设备名/品类缓存在 `features` / `names`，命中后不再每轮重问。缓存 index 失效（重新配对）时 `readLogitechBattery` 会清缓存重解析一次。
+- **设备身份迁移**：拔下换 USB 口会改变 `locationID`（绑定在 `physicalID` 里）。`adoptableIdentities(known:present:)` 在同 `vid:pid` 且**恰好一个**旧端口组、**恰好一个**新接收器时才迁移，并把映射开关、改名、隐藏记录一起搬过去；两个同型号接收器同时在场时放弃，不猜。已迁移数据在 `migrate(identity:to:physical:)` 内一并更新 `UserDefaults`。
+- **蓝牙生命周期**：`BluetoothBattery` 分离「链路状态」与「读数新鲜度」。`connected` 取 `CBPeripheral.state`，不再用读数年龄推；断开/失败立即移除对象，下次唤醒重新 `connect` 并 `discoverServices`；每 60 秒对已连接设备重读一次 `0x2A19`，覆盖只应答 read 不回 notify 的设备。行的判定抽成纯函数 `BluetoothBattery.row(identity:entry:linked:now:)` 供测试。
+- **未识别接收器**：`ReceiverTable.looksLikeReceiver` 只对厂商 Usage Page、名字含 receiver/dongle、且没有任何接口被识别的设备生效，生成一条 `Accessory` 行、`selectable=false`、状态提示「可导出诊断反馈」；不会打开或查询它。
+- **罗技接收器识别补充**：除 product 名含 "receiver" 外，Unifying `0xc52b` / `0xc532`、Bolt `0xc548`、Lightspeed `0xc539` 这些可能没有产品串的 PID，也接受——前提是描述符里真有 6 字节的 HID++ report `0x10`。
+- **品类不再丢设备**：`0x0005` 设备类型 1（遥控器）、6+ 等未知类型回退成 `Accessory`（`Logitech.category(forType:)`），不再因为 `Unknown` 被 `store()` 丢弃；新增 `Joystick`（飞行摇杆）品类。旧缓存把设备记成 `Accessory` 时，新协议认清后会覆盖。
+- **UI 发布去抖**：`DeviceStore.reload()` 先算好三组数组再比较赋值（`assign(_:_:)`），1 Hz 的空闲刷新不再每秒重绘整窗；`customize` 不再写 `@Published` 自身。
+
+测试：`EngineSchedulingTests`（9 项：退避、抖动、身份提取/迁移/歧义）、`ReceiverTableTests`（新增 2 项：知名 PID 需 HID++ 集合、未识别 dongle）、`ProtocolTests`（新增 2 项：错误帧识别、品类回退）。共 49 项全绿。
+
 ## 尚未完成 / 可继续的方向
 
+- QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）：`KeychronLink` 的 `0xa7` 帧已是现成骨架，但各家帧格式不同，需要实机抓帧后再抽成可配置帧，不要按品牌整体放开。
+- Corsair Slipstream（K70/K100/M75）、HyperX、手柄与飞行摇杆的 2.4G dongle：目前没有协议实现，遇到时先用 `--hid` 抓 `VID:PID + 描述符` 提 issue。
+- 蓝牙侧的三个结构性缺口：BT Classic 键鼠（CoreBluetooth 看不见）、不暴露 `0x180F` 的游戏外设、已配对但未连接的设备（未用 `scanForPeripherals`）。
 - 多显示器：DDC 通道匹配按 Location / 端口属性推断，多屏同型号时可能无法唯一匹配，需要实测补充。
 - 外观页仍有较多留白；可以再加“面板实时预览 / 快捷键”卡片，但要先确认是否值得增加维护面。
 - 自定义取色器的 `NSColorPanel` 目标在视图销毁时没有显式清理；当前外观页是常驻导航页，风险很低，后续可加 `onDisappear`。

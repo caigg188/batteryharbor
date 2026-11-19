@@ -173,6 +173,11 @@ public struct LogitechEnvelope: Equatable, Sendable {
 }
 
 public enum Logitech {
+    /// HID++ 2.0 reports a failed request with this pseudo feature index instead of staying silent.
+    public static let errorFeature = 0x8f
+    /// Sub-ID echoed in both the request and the error frame.
+    public static func subID(_ function: UInt8) -> UInt8 { (function << 4) | 0x0d }
+
     public static func envelope(_ report: Data?, reportID: UInt8) -> LogitechEnvelope? {
         guard reportID == 0x10 || reportID == 0x11, var payload = report.map(bytes), !payload.isEmpty else { return nil }
         if payload[0] == reportID { payload.removeFirst() }
@@ -180,6 +185,32 @@ public enum Logitech {
         return LogitechEnvelope(slot: Int(payload[0]), feature: Int(payload[1]), function: Int(payload[2]),
                                 payload: Data(payload[3...]))
     }
+
+    /// True when `report` is the error answer to the request identified by `slot` + `subID`.
+    /// Matching the sub-ID keeps a stale error for a different request from cancelling a good one.
+    public static func isError(_ report: Data, slot: UInt8, subID: UInt8) -> Bool {
+        for id: UInt8 in [0x10, 0x11] {
+            guard let envelope = envelope(report, reportID: id),
+                  envelope.slot == Int(slot),
+                  envelope.feature == errorFeature,
+                  let code = envelope.payload.first else { continue }
+            return code == subID
+        }
+        return false
+    }
+
+    /// Device type from feature 0x0005. Unknown types become "Accessory" rather than being
+    /// dropped: a reading that decoded correctly is still worth showing.
+    public static func category(forType type: UInt8) -> String {
+        switch type {
+        case 0, 2: return "Keyboard"   // keyboard, numpad
+        case 3, 5: return "Mouse"      // mouse, trackball
+        case 4: return "Trackpad"
+        case 9: return "Receiver"
+        default: return "Accessory"    // remote, touchscreen, presenter, future types
+        }
+    }
+
     public static func decodeBattery(_ payload: Data?, feature: UInt16) -> BatteryReading? {
         guard let payload, payload.count >= 3, feature == 0x1004 || feature == 0x1000 else { return nil }
         let bytes = bytes(payload)

@@ -103,6 +103,38 @@ final class ProtocolTests: XCTestCase {
         expect(Logitech.envelope(Data(frame.prefix(4)), reportID: 0x11) == nil, "reject incomplete HID++")
     }
 
+    /// Captured from a Lightspeed receiver with an empty slot 1: it answers in about 10 ms with
+    /// an error frame. Treating that as a definitive "no device here" is what keeps a due pass
+    /// from waiting out three timeouts per slot.
+    func testLogitechErrorFrameIsRecognised() {
+        let error = Data([0x10, 0x01, 0x8f, 0x00, 0x0d, 0x08, 0x00])
+        expect(Logitech.isError(error, slot: 1, subID: Logitech.subID(0)), "captured error frame")
+        expect(!Logitech.isError(error, slot: 2, subID: Logitech.subID(0)), "another slot's error is not ours")
+        expect(!Logitech.isError(error, slot: 1, subID: Logitech.subID(1)), "another request's error is not ours")
+
+        let answer = Data([0x10, 0x01, 0x00, 0x0d, 0x01, 0x00, 0x00])
+        expect(!Logitech.isError(answer, slot: 1, subID: Logitech.subID(0)), "a normal answer is not an error")
+        expect(!Logitech.isError(Data([0x10, 0x01]), slot: 1, subID: Logitech.subID(0)), "a short frame is not an error")
+    }
+
+    /// Device type 0x0005: unknown types must still produce a row, not a dropped reading.
+    func testLogitechDeviceTypeCategories() {
+        expect(Logitech.category(forType: 0) == "Keyboard", "keyboard")
+        expect(Logitech.category(forType: 2) == "Keyboard", "numpad")
+        expect(Logitech.category(forType: 3) == "Mouse", "mouse")
+        expect(Logitech.category(forType: 4) == "Trackpad", "trackpad")
+        expect(Logitech.category(forType: 5) == "Mouse", "trackball")
+        expect(Logitech.category(forType: 1) == "Accessory", "a remote is still worth showing")
+        expect(Logitech.category(forType: 0xff) == "Accessory", "future types fall back instead of vanishing")
+    }
+
+    /// A HID++ error frame must never be decoded as battery data, whatever its payload looks like.
+    func testLogitechErrorFrameIsNotBatteryData() {
+        let errorPayload = Data([0x00, 0x0d, 0x08])  // 3 bytes, valid length for the old decoder
+        expect(Logitech.decodeBattery(errorPayload, feature: 0x1004) == nil,
+               "an error frame is not a reading even when its length fits")
+    }
+
     func testYJX() {
         let frame: [UInt8] = [0xab, 0x30, 0, 0, 0, 0, 0, 0, 46, 0]
         let decoded = YJX.decode(Data(frame), reportID: 0xab)

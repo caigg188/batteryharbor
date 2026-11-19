@@ -22,6 +22,21 @@ public enum ReportPolicy {
         forced || newReceiver || previous <= 0 || now < previous || now - previous >= self.interval(interval)
     }
 
+    /// How soon an empty pass is retried, and the ceiling for the backoff.
+    public static let retryDelay: TimeInterval = 60
+    public static let maxRetryDelay: TimeInterval = 120
+
+    /// Next query time for one receiver. A reading earns the full interval (plus jitter so a
+    /// multi-device house does not query everything on the same second); an empty pass retries
+    /// soon, with a bounded backoff, so a device that wakes up shows up without a tight loop.
+    public static func nextDue(now: TimeInterval, produced: Bool, failures: Int,
+                               interval: TimeInterval, jitter: TimeInterval = 0) -> TimeInterval {
+        let span = self.interval(interval)
+        guard !produced else { return now + span + max(0, min(jitter, span)) }
+        let backoff = retryDelay * Double(max(1, failures))
+        return now + min(max(retryDelay, backoff), min(maxRetryDelay, span))
+    }
+
     public static func label(_ interval: TimeInterval) -> String {
         switch Int(self.interval(interval)) {
         case 1800: return "30 分钟"

@@ -9,6 +9,7 @@ enum DeviceIcon {
         "Keyboard": "keyboard",
         "Display": "display",
         "Gamepad": "gamepad",
+        "Joystick": "gamepad",
         "Headset": "headset",
         "Headphones": "headset",
         "Audio": "headset",

@@ -13,7 +13,9 @@ final class AppleBatteryScanner: ObservableObject {
     func start() {
         guard timer == nil else { return }
         refresh()
-        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+        // `system_profiler` is a subprocess, so it runs on a slow cadence: Apple audio levels
+        // move by a few percent an hour, and the BLE path covers everything else.
+        let timer = Timer(timeInterval: 120, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
         RunLoop.main.add(timer, forMode: .common)

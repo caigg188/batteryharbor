@@ -59,6 +59,10 @@ public final class HIDChannel {
 
     public var allowedInputReports: Set<UInt32> = []
     public private(set) var lastError: IOReturn = 0
+    /// True when the last exchange ended because the device answered "no such thing" instead of
+    /// staying silent. A receiver that says "no device on this slot" in 10 ms should not make the
+    /// caller sit out three timeouts before believing it.
+    public private(set) var rejected = false
     /// Polled while waiting for a reply, so a shutdown does not have to wait out a timeout.
     public var isCancelled: (() -> Bool)?
 
@@ -109,9 +113,14 @@ public final class HIDChannel {
 
     /// Writes `payload` as an output report and waits for a matching input report.
     /// The report ID is the first byte of the buffer, which these receivers require.
+    /// `reject` recognises a definitive negative answer (a vendor error frame): it ends the wait
+    /// immediately and sets `rejected`, so a "no device here" reply costs one round trip instead
+    /// of the full timeout.
     public func exchange(reportID: UInt8, payload: Data, timeout: TimeInterval = 0.65,
-                         match: (UInt32, Data) -> Bool) -> (reportID: UInt32, data: Data)? {
+                         match: (UInt32, Data) -> Bool,
+                         reject: ((UInt32, Data) -> Bool)? = nil) -> (reportID: UInt32, data: Data)? {
         guard opened, isCancelled?() != true else { return nil }
+        rejected = false
         frames.removeAll()
         var packet = Data()
         if reportID != 0 { packet.append(reportID) }
@@ -125,6 +134,12 @@ public final class HIDChannel {
             CFRunLoopRunInMode(.defaultMode, 0.02, true)
             if isCancelled?() == true { frames.removeAll(); lastError = kIOReturnAborted; return nil }
             if let hit = frames.first(where: { match($0.reportID, $0.data) }) { return (hit.reportID, hit.data) }
+            if let reject, frames.contains(where: { reject($0.reportID, $0.data) }) {
+                frames.removeAll()
+                rejected = true
+                lastError = kIOReturnNotFound
+                return nil
+            }
             frames.removeAll()
         }
         lastError = kIOReturnTimeout
@@ -133,12 +148,17 @@ public final class HIDChannel {
 
     /// Some receivers release a reply only after the next OUT report, so the first answer can
     /// belong to the previous request. Drain with a short identical send, then keep the answer
-    /// to a second, identical read-only query.
+    /// to a second, identical read-only query. A rejection is final and never retried.
     public func exchangeVerified(reportID: UInt8, payload: Data, timeout: TimeInterval = 0.3,
-                                 match: (UInt32, Data) -> Bool) -> (reportID: UInt32, data: Data)? {
-        _ = exchange(reportID: reportID, payload: payload, timeout: min(0.08, timeout), match: match)
-        if let reply = exchange(reportID: reportID, payload: payload, timeout: timeout, match: match) { return reply }
-        return exchange(reportID: reportID, payload: payload, timeout: timeout, match: match)
+                                 match: (UInt32, Data) -> Bool,
+                                 reject: ((UInt32, Data) -> Bool)? = nil) -> (reportID: UInt32, data: Data)? {
+        _ = exchange(reportID: reportID, payload: payload, timeout: min(0.08, timeout), match: match, reject: reject)
+        if rejected { return nil }
+        if let reply = exchange(reportID: reportID, payload: payload, timeout: timeout, match: match, reject: reject) {
+            return reply
+        }
+        if rejected { return nil }
+        return exchange(reportID: reportID, payload: payload, timeout: timeout, match: match, reject: reject)
     }
 
     public func featureQuery(_ query: Data, reportID: UInt8 = 0, delay: TimeInterval = 0.05) -> Data? {
