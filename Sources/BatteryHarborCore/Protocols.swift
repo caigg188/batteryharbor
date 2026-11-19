@@ -211,14 +211,22 @@ public enum Logitech {
         }
     }
 
+    /// Battery level status flags shared by 0x1000 and 0x1004.
+    /// 0 discharging, 1 charging, 2 charging (nearly full), 3 full, 4 charging (slow),
+    /// 5..7 error states that carry no usable level.
+    public static func isCharging(_ status: UInt8) -> Bool { status == 1 || status == 2 || status == 4 }
+    public static func isFull(_ status: UInt8) -> Bool { status == 3 }
+    public static func isErrorStatus(_ status: UInt8) -> Bool { status >= 5 }
+
     public static func decodeBattery(_ payload: Data?, feature: UInt16) -> BatteryReading? {
         guard let payload, payload.count >= 3, feature == 0x1004 || feature == 0x1000 else { return nil }
         let bytes = bytes(payload)
-        guard bytes[0] <= 100, bytes[2] < 4 else { return nil }
+        let status = bytes[2]
+        guard bytes[0] <= 100, !isErrorStatus(status) else { return nil }
         if feature == 0x1004 && bytes[0] == 0 && bytes[1] != 0 { return nil }
         // 1000 uses zero for an unavailable level: never publish a fictitious empty battery.
         if feature == 0x1000 && bytes[0] == 0 { return nil }
-        return BatteryReading(percent: Int(bytes[0]), charging: bytes[2] == 1 || bytes[2] == 2, full: bytes[2] == 3)
+        return BatteryReading(percent: Int(bytes[0]), charging: isCharging(status), full: isFull(status))
     }
 }
 
@@ -299,23 +307,211 @@ public enum Glorious {
     }
 }
 
-// MARK: - SteelSeries Aerox
+// MARK: - SteelSeries (Aerox / Prime, rivalcfg spec 003)
 
 public enum SteelSeries {
+    /// 0x92 is the older Aerox/Prime query, 0xD2 the modern one; both answer the same way.
+    public static let commands: [UInt8] = [0x92, 0xd2]
+
     public static func query() -> Data {
         var packet = [UInt8](repeating: 0, count: 64)
         packet[0] = 0xd2
         return Data(packet)
     }
+    public static func query(command: UInt8) -> Data {
+        var packet = [UInt8](repeating: 0, count: 64)
+        packet[0] = command
+        return Data(packet)
+    }
+
     public static func decode(_ report: Data?) -> BatteryReading? {
         guard var payload = report.map(bytes), !payload.isEmpty else { return nil }
         if payload.count == 65 && payload[0] == 0 { payload.removeFirst() }
-        guard payload.count >= 2, payload.count <= 64, payload[0] == 0xd2 else { return nil }
-        // Aerox protocol uses 1...21 in five-percent steps.
-        let level = Int(payload[1] & 0x7f)
+        guard payload.count >= 2, payload.count <= 64, commands.contains(payload[0]) else { return nil }
+        return decodeValue(payload[1])
+    }
+
+    /// rivalcfg's arithmetic over `(v & 0x7f)`: the level is reported in steps of five, so a
+    /// panel goes 95 % and then 100 % with nothing in between — that is the device's own
+    /// resolution, not a dropped reading. Zero decodes to −5 and is how an empty reply
+    /// announces itself, so it is rejected rather than shown as an empty battery.
+    public static func decodeValue(_ value: UInt8) -> BatteryReading? {
+        let level = Int(value & 0x7f)
         guard level >= 1, level <= 21 else { return nil }
         let percent = (level - 1) * 5
-        return BatteryReading(percent: percent, charging: payload[1] & 0x80 != 0, full: percent == 100 && payload[1] & 0x80 == 0, approximate: true)
+        return BatteryReading(percent: percent, charging: value & 0x80 != 0,
+                              full: percent == 100 && value & 0x80 == 0, approximate: true)
+    }
+}
+
+// MARK: - Standard HID battery field (usage page 0x0006 / usage 0x0020 and friends)
+
+/// Many receivers expose the battery through a *standard* HID usage instead of a vendor
+/// protocol: the report descriptor declares one of these usages and a simple feature (or
+/// input) report carries an integer scaled by its logical maximum. Reading that covers
+/// keyboards and mice whose vendor frame nobody has reverse-engineered yet, without any
+/// per-product table.
+public enum StandardBattery {
+    /// Usage page, usage, and a human label, in the order worth trying.
+    public static let usages: [(page: UInt16, usage: UInt16, label: String)] = [
+        (0x0006, 0x0020, "Battery Strength"),
+        (0x0085, 0x0065, "Battery Level"),
+        (0x0085, 0x0066, "Relative State of Charge"),
+        (0x0085, 0x0001, "Absolute State of Charge"),
+    ]
+
+    public struct Field: Equatable, Sendable {
+        public var usagePage: UInt16
+        public var usage: UInt16
+        public var label: String
+        public var reportID: UInt8
+        public var logicalMax: Int
+        public var isFeature: Bool
+
+        public init(usagePage: UInt16, usage: UInt16, label: String, reportID: UInt8,
+                    logicalMax: Int, isFeature: Bool) {
+            self.usagePage = usagePage; self.usage = usage; self.label = label
+            self.reportID = reportID; self.logicalMax = logicalMax; self.isFeature = isFeature
+        }
+    }
+
+    public static func label(page: UInt16, usage: UInt16) -> String? {
+        usages.first { $0.page == page && $0.usage == usage }?.label
+    }
+
+    /// Logical maximums above 100 only make sense as 0-255; anything else is not a percent.
+    public static func percent(raw: Int, logicalMax: Int) -> Int? {
+        guard raw >= 0 else { return nil }
+        let top = logicalMax > 100 ? 255 : max(1, logicalMax)
+        guard raw <= top else { return nil }
+        let value = Int((Double(raw) / Double(top) * 100).rounded())
+        return min(100, max(0, value))
+    }
+
+    /// Walks a report descriptor and returns the first declared battery field, honouring
+    /// report IDs, report size/count and the logical maximum. Only a one-byte field is accepted:
+    /// a multi-bit bitmap is not a level.
+    public static func field(in descriptor: Data?) -> Field? {
+        guard let descriptor, !descriptor.isEmpty else { return nil }
+        let bytes = [UInt8](descriptor)
+        var index = 0
+        var usagePage = 0, usage = 0, logicalMax = 0
+        var reportSize = 0, reportCount = 0, reportID = 0
+        var stack: [(logicalMax: Int, reportSize: Int, reportCount: Int)] = []
+
+        func resetLocal() { usage = 0 }
+
+        while index < bytes.count {
+            let prefix = bytes[index]; index += 1
+            if prefix == 0xfe { return nil }
+            var length = Int(prefix & 3)
+            if length == 3 { length = 4 }
+            if length > bytes.count - index { return nil }
+            var value = 0
+            for offset in 0..<length { value |= Int(bytes[index + offset]) << (8 * offset) }
+            index += length
+            let type = (prefix >> 2) & 3
+            let tag = prefix >> 4
+
+            if type == 1 {  // Global item
+                switch tag {
+                case 0: usagePage = value
+                case 7: reportSize = value
+                case 8: reportID = value
+                case 9: reportCount = value
+                case 2: logicalMax = value & 0x7fff_ffff   // Logical Maximum
+                case 10:
+                    guard stack.count < 16 else { return nil }
+                    stack.append((logicalMax, reportSize, reportCount))
+                case 11:
+                    guard let restored = stack.popLast() else { return nil }
+                    logicalMax = restored.logicalMax
+                    reportSize = restored.reportSize
+                    reportCount = restored.reportCount
+                default: break
+                }
+            } else if type == 2 {  // Local item
+                if tag == 0 { usage = value }
+            } else if type == 0 {  // Main item
+                if tag == 11, reportSize == 8, reportCount >= 1,
+                   logicalMax > 0, logicalMax <= 255,
+                   let label = label(page: UInt16(truncatingIfNeeded: usagePage),
+                                     usage: UInt16(truncatingIfNeeded: usage)) {
+                    return Field(usagePage: UInt16(truncatingIfNeeded: usagePage),
+                                 usage: UInt16(truncatingIfNeeded: usage), label: label,
+                                 reportID: UInt8(truncatingIfNeeded: reportID),
+                                 logicalMax: logicalMax, isFeature: true)
+                }
+                resetLocal()
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - Endgame Gear (XM2w / OP1W)
+
+/// VID 0x3367, usage page 0xFF01, 64-byte feature report 0xA1. Byte 1 is a status code
+/// (0x01 valid, 0x03 busy, 0x07 unsupported, 0x08 asleep); the level is at 16 and a
+/// millivolt value at 17. The first read only wakes the receiver, so callers retry.
+public enum EndgameGear {
+    public static func query() -> Data {
+        var packet = [UInt8](repeating: 0, count: 64)
+        packet[0] = 0xb4
+        return Data(packet)
+    }
+    public enum Status: UInt8 { case valid = 0x01, busy = 0x03, unsupported = 0x07, asleep = 0x08 }
+
+    public static func decode(_ report: Data?) -> BatteryReading? {
+        guard var payload = report.map({ [UInt8]($0) }), payload.count >= 18 else { return nil }
+        if payload[0] != 0xb4 && payload.count > 1 { payload.removeFirst() }
+        guard payload.count >= 18, payload[0] == 0xb4 else { return nil }
+        guard payload[1] == Status.valid.rawValue, payload[16] <= 100 else { return nil }
+        return BatteryReading(percent: Int(payload[16]))
+    }
+    /// 2.5–5.0 V only; the receiver reports garbage outside that band.
+    public static func voltage(_ report: Data?) -> Int? {
+        guard var payload = report.map({ [UInt8]($0) }), payload.count >= 19 else { return nil }
+        if payload[0] != 0xb4 && payload.count > 1 { payload.removeFirst() }
+        guard payload.count >= 19, payload[0] == 0xb4, payload[1] == Status.valid.rawValue else { return nil }
+        let millivolts = Int(payload[17]) | (Int(payload[18]) << 8)
+        return (2500...5000).contains(millivolts) ? millivolts : nil
+    }
+}
+
+// MARK: - VAXEE / ZYGEN
+
+/// VID 0x3057, usage page 0xFF05, feature report 0x0E. Level is reported in 5 % steps.
+public enum VAXEE {
+    public static func query() -> Data {
+        var packet = [UInt8](repeating: 0, count: 64)
+        packet[0] = 0xa5; packet[1] = 0x0b; packet[2] = 0x01; packet[3] = 0x01
+        return Data(packet)
+    }
+    public static func decode(_ report: Data?) -> BatteryReading? {
+        guard var payload = report.map({ [UInt8]($0) }), payload.count >= 6 else { return nil }
+        if payload[0] != 0xa5 && payload.count > 1 { payload.removeFirst() }
+        guard payload.count >= 6, payload[0] == 0xa5 else { return nil }
+        let step = Int(payload[5])
+        guard step >= 0, step <= 20 else { return nil }
+        return BatteryReading(percent: step * 5, approximate: true)
+    }
+}
+
+// MARK: - North Edge / Nordic reference receivers (0x1915)
+
+/// VID 0x1915, usage page 0xFFA0, 32-byte feature report 5. Request 0x15 reads the level.
+public enum NordicDongle {
+    public static func query() -> Data {
+        var packet = [UInt8](repeating: 0, count: 32)
+        packet[0] = 0x15; packet[3] = 0x01
+        return Data(packet)
+    }
+    public static func decode(_ report: Data?) -> BatteryReading? {
+        guard var payload = report.map({ [UInt8]($0) }), payload.count >= 10 else { return nil }
+        if payload[0] != 0x15 && payload.count > 1 { payload.removeFirst() }
+        guard payload.count >= 10, payload[0] == 0x15, payload[9] <= 100 else { return nil }
+        return BatteryReading(percent: Int(payload[9]))
     }
 }
 

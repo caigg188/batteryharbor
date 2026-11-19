@@ -33,6 +33,9 @@ public struct HIDDeviceInfo: Equatable, Sendable {
 public enum ReceiverKind: Sendable {
     case none, qhw, logitech, yjx, aulaF75, aulaSC580, razer, keychron
     case glorious, steelSeries, compx, mchose, atkKeyboard, asusMouse, asusOmni, keychronLink
+    case endgameGear, vaxee, nordicDongle
+    /// A receiver whose battery lives in a standard HID usage (see `StandardBattery`).
+    case standardHID
 }
 
 public struct ReceiverProfile: Equatable, Sendable {
@@ -41,10 +44,13 @@ public struct ReceiverProfile: Equatable, Sendable {
     public var category: String
     public var transaction: UInt8?
     public var reportID: UInt8?
+    /// Where and how the standard-HID battery field is read (`.standardHID` only).
+    public var standard: StandardBattery.Field?
 
-    public init(kind: ReceiverKind, name: String, category: String, transaction: UInt8? = nil, reportID: UInt8? = nil) {
+    public init(kind: ReceiverKind, name: String, category: String, transaction: UInt8? = nil,
+                reportID: UInt8? = nil, standard: StandardBattery.Field? = nil) {
         self.kind = kind; self.name = name; self.category = category
-        self.transaction = transaction; self.reportID = reportID
+        self.transaction = transaction; self.reportID = reportID; self.standard = standard
     }
 }
 
@@ -223,6 +229,21 @@ public enum ReceiverTable {
            HIDReportMatcher.matches(descriptor, reportID: 4, mainTag: 8, payloadLength: 31) {
             return ReceiverProfile(kind: .atkKeyboard, name: "ATK V75X", category: "Keyboard")
         }
+        // Endgame Gear: VID 0x3367, usage page 0xFF01, 64-byte feature report 0xA1.
+        if vid == 0x3367, page == 0xff01, usage == 1,
+           HIDReportMatcher.matches(descriptor, reportID: 0xa1, mainTag: 11, payloadLength: 64) {
+            return ReceiverProfile(kind: .endgameGear, name: "Endgame Gear XM2w / OP1W Receiver", category: "Mouse")
+        }
+        // VAXEE / ZYGEN: VID 0x3057, usage page 0xFF05, feature report 0x0E.
+        if vid == 0x3057, page == 0xff05,
+           HIDReportMatcher.matches(descriptor, reportID: 0x0e, mainTag: 11, payloadLength: 64) {
+            return ReceiverProfile(kind: .vaxee, name: "VAXEE / ZYGEN Wireless Receiver", category: "Mouse")
+        }
+        // Nordic reference dongle: VID 0x1915, usage page 0xFFA0, 32-byte feature report 5.
+        if vid == 0x1915, page == 0xffa0,
+           HIDReportMatcher.matches(descriptor, reportID: 0x05, mainTag: 11, payloadLength: 32) {
+            return ReceiverProfile(kind: .nordicDongle, name: "Nordic 2.4G Receiver", category: "Mouse")
+        }
         if vid == 0x0b05, interface == 2 {
             if pid == 0x1ad0, page == 0xff01, usage == 3,
                HIDReportMatcher.matches(descriptor, reportID: 3, mainTag: 9, payloadLength: 63),
@@ -235,6 +256,27 @@ public enum ReceiverTable {
                 return ReceiverProfile(kind: .asusOmni, name: "ASUS ROG OMNI Keyboard", category: "Keyboard")
             }
         }
-        return nil
+        return standardProfile(device)
+    }
+
+    /// Last resort: the descriptor itself declares a standard battery usage. This covers
+    /// receivers whose vendor frame nobody has mapped, without accepting them by brand.
+    /// Top-level mouse/keyboard input collections are skipped so we never open the HID that
+    /// drives the pointer, and known wired-only devices stay out (see `looksLikeReceiver`).
+    private static func standardProfile(_ device: HIDDeviceInfo) -> ReceiverProfile? {
+        guard device.isUSB, device.usagePage >= 0xff00 || device.usagePage == 0x0006 else { return nil }
+        guard let field = StandardBattery.field(in: device.reportDescriptor) else { return nil }
+        let category = standardCategory(device)
+        let name = device.product?.isEmpty == false ? device.product! : "USB Receiver"
+        return ReceiverProfile(kind: .standardHID, name: name, category: category, standard: field)
+    }
+
+    private static func standardCategory(_ device: HIDDeviceInfo) -> String {
+        switch (device.usagePage, device.usage) {
+        case (1, 6): return "Keyboard"
+        case (1, 2): return "Mouse"
+        case (1, 0x80): return "System"
+        default: return "Accessory"
+        }
     }
 }

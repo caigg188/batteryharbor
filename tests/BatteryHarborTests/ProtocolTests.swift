@@ -95,7 +95,7 @@ final class ProtocolTests: XCTestCase {
         expect(Logitech.decodeBattery(Data([255, 8, 0]), feature: 0x1004) == nil, "reject invalid percent")
         expect(Logitech.decodeBattery(Data([0, 8, 0]), feature: 0x1000) == nil, "legacy unknown is not zero")
         expect(Logitech.decodeBattery(Data([0, 8, 0]), feature: 0x1004) == nil, "discrete-only level is not precise zero")
-        expect(Logitech.decodeBattery(Data([40, 8, 4]), feature: 0x1004) == nil, "invalid battery status is not published")
+        expect(Logitech.decodeBattery(Data([40, 8, 4]), feature: 0x1004)?.charging == true, "status 4 is slow charging, not invalid")
 
         let frame: [UInt8] = [0x11, 1, 6, 0x1d, 94, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         let envelope = Logitech.envelope(Data(frame), reportID: 0x11)
@@ -270,8 +270,13 @@ final class ProtocolTests: XCTestCase {
         expect(SteelSeries.decode(Data(frame)) == nil, "Aerox undocumented direct scale refused")
         frame[1] = 1
         expect(SteelSeries.decode(Data(frame))?.percent == 0, "Aerox first valid step is empty")
-        frame[0] = 0x92
-        expect(SteelSeries.decode(Data(frame)) == nil, "Aerox unrelated wired reply refused")
+        // rivalcfg spec 003: 0x92 is the older Aerox/Prime query and answers the same way.
+        frame[0] = 0x92; frame[1] = 4
+        expect(SteelSeries.decode(Data(frame))?.percent == 15, "Aerox 0x92 family shares the D2 decoder")
+        frame[1] = 0x80 | 21
+        expect(SteelSeries.decode(Data(frame))?.charging == true, "0x92 charging bit")
+        frame[0] = 0x91
+        expect(SteelSeries.decode(Data(frame)) == nil, "an unknown command is not a reading")
 
         expect(Razer.decode(nil, transaction: 0x1f, command: 0x80) == nil
                && Keychron.decode(nil, reportID: 0xb4) == nil
@@ -380,6 +385,95 @@ final class ProtocolTests: XCTestCase {
                && ATKKeyboard.decode(nil, reportID: 4, sequence: 1) == nil && ASUS.decode(nil, reportID: 2, keyboard: true) == nil
                && ASUS.pairedKeyboard(nil, reportID: 1) == nil, "protocol decoders reject missing data")
     }
+
+    /// A descriptor that declares Battery Strength (0x0006/0x0020) as a one-byte feature field
+    /// under report id 0x0B. This is the "standard HID battery" path: no vendor protocol at all.
+    func testStandardBatteryDescriptorParsing() {
+        let descriptor = Data([
+            0x06, 0x06, 0x00,   // Usage Page (Generic Device Controls 0x0006)
+            0x09, 0x20,         // Usage (Battery Strength 0x0020)
+            0xA1, 0x01,         // Collection (Application)
+            0x85, 0x0B,         //   Report ID (11)
+            0x75, 0x08,         //   Report Size (8)
+            0x95, 0x01,         //   Report Count (1)
+            0x15, 0x00,         //   Logical Minimum (0)
+            0x26, 0x64, 0x00,   //   Logical Maximum (100)
+            0x09, 0x20,         //   Usage (Battery Strength)
+            0xB1, 0x02,         //   Feature (Data,Var,Abs)
+            0xC0,               // End Collection
+        ])
+        let field = StandardBattery.field(in: descriptor)
+        expect(field?.usagePage == 0x0006 && field?.usage == 0x0020, "Battery Strength usage found")
+        expect(field?.reportID == 0x0B, "report id carried through")
+        expect(field?.logicalMax == 100 && field?.isFeature == true, "logical max and Feature flag")
+        expect(field?.label == "Battery Strength", "human label resolved")
+
+        expect(StandardBattery.field(in: Data()) == nil, "empty descriptor has no field")
+        expect(StandardBattery.field(in: Data([0xFE])) == nil, "long-item prefix is refused")
+        expect(StandardBattery.field(in: Data([0x06, 0x01, 0x00, 0x09, 0x02, 0xB1, 0x02])) == nil,
+               "a non-battery usage is not a battery field")
+    }
+
+    func testStandardBatteryPercentScaling() {
+        expect(StandardBattery.percent(raw: 100, logicalMax: 100) == 100, "0-100 passthrough")
+        expect(StandardBattery.percent(raw: 0, logicalMax: 100) == 0, "zero is empty")
+        expect(StandardBattery.percent(raw: 128, logicalMax: 255) == 50, "0-255 scaled")
+        expect(StandardBattery.percent(raw: 255, logicalMax: 255) == 100, "full 0-255")
+        expect(StandardBattery.percent(raw: 101, logicalMax: 100) == nil, "above logical max refused")
+        expect(StandardBattery.percent(raw: 5, logicalMax: 8) == 63, "8-step device scales")
+    }
+
+    /// Logitech 0x1004/0x1000 status: 1/2/4 are charging, 3 is full, 5..7 are error states
+    /// that must never be published as a level.
+    func testLogitechChargingStatusCoverage() {
+        expect(Logitech.decodeBattery(Data([50, 8, 1]), feature: 0x1004)?.charging == true, "status 1 charging")
+        expect(Logitech.decodeBattery(Data([50, 8, 2]), feature: 0x1004)?.charging == true, "status 2 charging")
+        expect(Logitech.decodeBattery(Data([100, 8, 3]), feature: 0x1004)?.full == true, "status 3 full")
+        expect(Logitech.decodeBattery(Data([50, 8, 4]), feature: 0x1004)?.charging == true, "status 4 slow charge")
+        expect(Logitech.decodeBattery(Data([50, 8, 0]), feature: 0x1004)?.charging == false, "status 0 discharging")
+        expect(Logitech.decodeBattery(Data([50, 8, 6]), feature: 0x1004) == nil, "status 6 temperature fault is not a level")
+        expect(Logitech.decodeBattery(Data([50, 8, 7]), feature: 0x1004) == nil, "status 7 charge fault is not a level")
+    }
+
+    /// Parameters taken from the 2.4G-battery-viewer project's built-in protocol table.
+    func testEndgameGearDecoding() {
+        var frame = [UInt8](repeating: 0, count: 64)
+        frame[0] = 0xb4; frame[1] = 0x01; frame[16] = 87
+        expect(EndgameGear.decode(Data(frame))?.percent == 87, "level at byte 16 when status is valid")
+        frame[17] = 0x10; frame[18] = 0x0e
+        expect(EndgameGear.voltage(Data(frame)) == 3600, "millivolt at bytes 17/18")
+        frame[1] = 0x08
+        expect(EndgameGear.decode(Data(frame)) == nil, "asleep status 0x08 is not a reading")
+        frame[1] = 0x03
+        expect(EndgameGear.decode(Data(frame)) == nil, "busy status 0x03 is not a reading")
+        frame[1] = 0x01; frame[16] = 101
+        expect(EndgameGear.decode(Data(frame)) == nil, "level above 100 rejected")
+        expect(EndgameGear.decode(Data(frame.prefix(10))) == nil, "short reply rejected")
+    }
+
+    func testVAXEEDecoding() {
+        var frame = [UInt8](repeating: 0, count: 64)
+        frame[0] = 0xa5; frame[5] = 16
+        expect(VAXEE.decode(Data(frame))?.percent == 80 && VAXEE.decode(Data(frame))?.approximate == true,
+               "5 percent step: 16 -> 80")
+        frame[5] = 20
+        expect(VAXEE.decode(Data(frame))?.percent == 100, "top step is 100")
+        frame[5] = 21
+        expect(VAXEE.decode(Data(frame)) == nil, "step above 20 rejected")
+        frame[0] = 0xa4
+        expect(VAXEE.decode(Data(frame)) == nil, "wrong echo rejected")
+    }
+
+    func testNordicDongleDecoding() {
+        var frame = [UInt8](repeating: 0, count: 32)
+        frame[0] = 0x15; frame[9] = 64
+        expect(NordicDongle.decode(Data(frame))?.percent == 64, "level at byte 9")
+        frame[9] = 101
+        expect(NordicDongle.decode(Data(frame)) == nil, "level above 100 rejected")
+        frame[0] = 0x14
+        expect(NordicDongle.decode(Data(frame)) == nil, "wrong echo rejected")
+        expect(NordicDongle.decode(Data(frame.prefix(8))) == nil, "short reply rejected")
+    }
 }
 
 final class PolicyTests: XCTestCase {
@@ -406,4 +500,5 @@ final class PolicyTests: XCTestCase {
         XCTAssertTrue(ReportPolicy.queryDue(previous: 1000, now: 3000, interval: 1800, forced: false, newReceiver: false))
         XCTAssertFalse(ReportPolicy.queryDue(previous: 1000, now: 3000, interval: 3600, forced: false, newReceiver: false))
     }
+
 }

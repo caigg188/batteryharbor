@@ -93,7 +93,7 @@
 git clone https://github.com/caigg188/batteryharbor.git
 cd batteryharbor
 
-swift test                 # 49 项协议 / 调度 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
+swift test                 # 57 项协议 / 调度 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
 ./build.sh                 # release 构建 + 组装 .app + 签名
 open build.noindex/BatteryHarbor.app
 ```
@@ -168,7 +168,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Logitech HID++ 2.0 | LIGHTSPEED / Unifying / Bolt 接收器全系（GPX、G502、MX Keys、MX Master 等） | `0x046d` + 厂商集合 + HID++ 短报文；知名 PID `c52b/c532/c539/c548`，`c547/c54d` 另按名称与描述符匹配 | ✅ 实机（PRO X Wireless） |
 | Compx | ATK / VXE（R1 SE+、X1 Pro、A9 Pro、Fire X 8K）、Pulsar（X2 系列、Xlite V3、CrazyLight）、VGN Dragonfly、Teevolution Terra Pro、Corsair SABRE v2 PRO、Hitscan Hyperlight | report 8，16 字节特性报文 | ✅ 实机（ATK A9 Pro） |
 | Razer HyperSpeed | 黑寡妇 V3/V4（含 Mini/TKL）、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4 Pro、蝰蛇 V3/V4、巴塞利斯 V3 Pro、眼镜蛇 Pro 等 14 款 | 精确 PID + 控制接口号 | ⚠️ 仅代码 + 测试 |
-| SteelSeries | Aerox 3 / 5 / 9 Wireless | `0x1038` + `0xffc0` 集合 | ⚠️ 仅代码 + 测试 |
+| SteelSeries | Aerox 3 / 5 / 9 Wireless（`0x92`/`0xD2` 双命令）、Prime 系列 | `0x1038` + `0xffc0` 集合；5% 步长 | ⚠️ 仅代码 + 测试 |
 | Keychron | Link dongle（`0xd030/d031`，QMK raw HID）、Ultra-Link 8K（M5 / M6，`0xd028`） | raw HID 帧 `0xa7` / `0xb3` | ⚠️ 仅代码 + 测试 |
 | AULA | F75 键盘、SC580 鼠标 | `0x3554` / `0x089d` + 报告长度 | ⚠️ 仅代码 + 测试 |
 | MCHOSE | K87 V3（QHW 帧）、L7 / M7、A7 V2 Ultra、A5 Pro Max | `0x5253:0x1020` / `0x3837:0x100b` / `0x2023` + report 0x11 / 0x12 | ⚠️ 仅代码 + 测试 |
@@ -176,8 +176,14 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Glorious 系 | Glorious Model O Wireless、LAMZU Maya X 8K、WLmouse Beast X 系列 | `0xffff` 集合 + 64 字节特性报文 | ⚠️ 仅代码 + 测试 |
 | YJX / XUNSHE | 迅声系鼠标 | `0xa8a5:0x2255` + 描述符签名 | ⚠️ 仅代码 + 测试 |
 | ATK（键盘） | ATK V75X 2.4G dongle | `0x320f:0x5088` + report 4 | ⚠️ 仅代码 + 测试 |
+| Endgame Gear | XM2w / OP1W 无线接收器 | `0x3367` + `0xFF01` + 64 字节 feature `0xA1`，含状态码与电压 | ⚠️ 仅代码 + 测试 |
+| VAXEE / ZYGEN | VAXEE / ZYGEN 无线（含 4K 接收器） | `0x3057` + `0xFF05` + feature `0x0E`，5% 步长 | ⚠️ 仅代码 + 测试 |
+| Nordic 方案 | VID `0x1915` 的通用 2.4G 接收器 | `0xFFA0` + 32 字节 feature 5 | ⚠️ 仅代码 + 测试 |
+| 标准 HID 电量 | **任何**在描述符里声明 Battery Strength（`0x0006/0x0020` 等）的接收器 | 报告描述符解析，无需私有协议 | ⚠️ 仅代码 + 测试 |
 
 **还没覆盖的场景**（按 Mac 用户基数排）：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream（K70 / K100 / M75）、HyperX，以及各大厂的 2.4G 手柄与飞行摇杆 dongle。
+
+协议参数来源与致谢：SteelSeries 的 5% 步长与 `0x92`/`0xD2` 双命令、罗技 HID++ 状态位语义参考 [rivalcfg](https://github.com/flozz/rivalcfg) 与 [sanshoku](https://github.com/ushineko/sanshoku)；Endgame Gear / VAXEE / Nordic 的报文参数来自 [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) 的实测表；标准 HID 电量字段的 Usage 列表取自同一项目的 `BATTERY_USAGES`。这些参数都经过我们的解码器重写与测试，**仍全部未在本机实机验证**。
 
 **蓝牙侧的三个盲区**（属能力边界，不是 bug）：BT Classic 键鼠（CoreBluetooth 看不见）、不暴露 `0x180F` 的游戏外设（罗技 G 系蓝牙模式、雷蛇、赛睿）、已配对但未连接的设备（目前不主动扫描广播）。
 
@@ -225,7 +231,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 swift test
 ```
 
-49 项测试，覆盖协议编解码、接收器路由、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
+57 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
 
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
@@ -251,7 +257,7 @@ Sources/
     StatusPanelWindow.swift       无边框玻璃 NSPanel
     DeviceStore.swift             Core 快照 -> UIDevice
     DemoData.swift                截图用的固定演示数据
-tests/BatteryHarborTests/         49 项 XCTest
+tests/BatteryHarborTests/         57 项 XCTest
 Assets/                           应用图标、菜单栏图标、设备字形
 docs/BRAND.md                     品牌规范与素材再生成方式
 ```

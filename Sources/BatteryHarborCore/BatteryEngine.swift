@@ -445,6 +445,7 @@ public final class BatteryEngine: @unchecked Sendable {
         case .atkKeyboard: return [4]
         case .asusMouse: return [3]
         case .asusOmni: return [1]
+        case .endgameGear, .vaxee, .nordicDongle, .standardHID: return []
         default: return []
         }
     }
@@ -509,6 +510,13 @@ public final class BatteryEngine: @unchecked Sendable {
         var displayName = name
         var message: String?
         switch profile.kind {
+        case .standardHID:
+            if let reading = queryStandard(channel, profile: profile) {
+                store(reading, physical: physical, slot: 0, name: name, category: profile.category)
+                errors.removeValue(forKey: physical)
+            } else {
+                errors[physical] = "标准 HID 电量字段暂无可读值；请唤醒设备后重试"
+            }
         case .razer:
             guard let transaction = profile.transaction else { return }
             if let query = Razer.query(transaction: transaction, command: 0x80),
@@ -561,14 +569,31 @@ public final class BatteryEngine: @unchecked Sendable {
             }
         case .glorious:
             if let reply = channel.featureQuery(Glorious.query(), delay: 0.1) { reading = Glorious.decode(reply) }
+        case .endgameGear:
+            // The first read only wakes the receiver; a second one carries the level.
+            var reply = channel.featureQuery(EndgameGear.query(), reportID: 0xa1, delay: 0.35)
+            if reply.flatMap(EndgameGear.decode) == nil {
+                reply = channel.featureQuery(EndgameGear.query(), reportID: 0xa1, delay: 0.35)
+            }
+            reading = EndgameGear.decode(reply)
+            if reading == nil, reply != nil { message = "接收器已应答但设备休眠或未就绪，稍后自动重试" }
+        case .vaxee:
+            reading = VAXEE.decode(channel.featureQuery(VAXEE.query(), reportID: 0x0e, delay: 0.12))
+        case .nordicDongle:
+            reading = NordicDongle.decode(channel.featureQuery(NordicDongle.query(), reportID: 0x05, delay: 0.09))
         case .keychron:
             _ = channel.exchange(reportID: 0xb3, payload: Keychron.query()) { _, data in
                 reading = Keychron.decode(data, reportID: 0xb4); return reading != nil
             }
         case .steelSeries:
-            _ = channel.exchange(reportID: 0, payload: SteelSeries.query()) { reportID, data in
-                guard reportID == 0 else { return false }
-                reading = SteelSeries.decode(data); return reading != nil
+            // The 0x92 family answers the older command; 0xD2 the modern one. Some models
+            // reply to only one of them, so try both before giving up.
+            for command in SteelSeries.commands {
+                _ = channel.exchange(reportID: 0, payload: SteelSeries.query(command: command)) { reportID, data in
+                    guard reportID == 0 else { return false }
+                    reading = SteelSeries.decode(data); return reading != nil
+                }
+                if reading != nil { break }
             }
         default:
             break
@@ -579,6 +604,20 @@ public final class BatteryEngine: @unchecked Sendable {
         } else {
             errors[physical] = message ?? "未收到有效电量（\(String(format: "0x%08x", channel.lastError))）；请唤醒设备或关闭占用接收器的网页驱动"
         }
+    }
+
+    /// Reads the battery straight out of a standard HID usage field: one feature report, and
+    /// the first byte of the declared field. No vendor frame, no per-product table.
+    private func queryStandard(_ channel: HIDChannel, profile: ReceiverProfile) -> BatteryReading? {
+        guard let field = profile.standard else { return nil }
+        guard let reply = channel.featureQuery(Data(), reportID: field.reportID, delay: 0.05),
+              !reply.isEmpty else { return nil }
+        // The report id is the first byte of the feature reply on those that carry one.
+        var payload = [UInt8](reply)
+        if payload.count > 1 && payload[0] == field.reportID { payload.removeFirst() }
+        guard let raw = payload.first,
+              let percent = StandardBattery.percent(raw: Int(raw), logicalMax: field.logicalMax) else { return nil }
+        return BatteryReading(percent: percent)
     }
 
     /// Two commands: "is the paired device online" then "what is its battery". Telling the two

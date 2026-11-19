@@ -29,13 +29,13 @@ Sources/BatteryHarbor/        进程外壳
   DemoData.swift             截图 / UI 预览用固定演示数据
   LoginItem.swift            SMAppService 登录项
   main.swift                 AppDelegate + CLI（--dump / --hid / --ddc / --probe / --snapshot…）
-tests/BatteryHarborTests/     49 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好）
+tests/BatteryHarborTests/     57 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好 + 标准 HID 电量）
 ```
 
 ## 常用命令
 
 ```bash
-swift test                     # 49 项测试
+swift test                     # 57 项测试
 ./build.sh                     # release 编译 + 组装 + Apple Development 签名
 ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/BatteryHarbor.app && xattr -cr /Applications/BatteryHarbor.app
 ```
@@ -67,7 +67,7 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 - 状态栏面板可弹出，主窗口正常显示
 - 自定义玻璃面板实机弹出（`panel shown=true`），NSGlassEffectView + behind-window 模糊可见；主窗口实机显示，侧栏 / hero / 面板布局正常
 - `codesign --verify --strict` 通过；`./build.sh` 产出可运行 app
-- 49 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
+- 57 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
 
 ## 已知问题与坑
 
@@ -146,6 +146,17 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 - **UI 发布去抖**：`DeviceStore.reload()` 先算好三组数组再比较赋值（`assign(_:_:)`），1 Hz 的空闲刷新不再每秒重绘整窗；`customize` 不再写 `@Published` 自身。
 
 测试：`EngineSchedulingTests`（9 项：退避、抖动、身份提取/迁移/歧义）、`ReceiverTableTests`（新增 2 项：知名 PID 需 HID++ 集合、未识别 dongle）、`ProtocolTests`（新增 2 项：错误帧识别、品类回退）。共 49 项全绿。
+
+## 兼容性对照开源实现（2026-11-19 第二批）
+
+对照了三个开源项目的实现来校正与扩充协议，**全部只验证到解码层，未在本机实机验证**。
+
+- **SteelSeries 修正**：原实现只认 `0xD2`，把 `0x92` 当无关报文拒绝。rivalcfg / sanshoku 都说明 `0x92` 是 Aerox / Prime 的旧命令、`0xD2` 是现命令，二者应答同构——五步长 `((v & 0x7f) - 1) * 5`，0 值解出 −5 是「空应答」不是空电池。现在 `SteelSeries.commands = [0x92, 0xD2]`，`decode` 同时接受两者，`query(command:)` 供引擎逐个尝试。
+- **罗技 HID++ 状态位**：原实现 `bytes[2] < 4` 只放行 0–3，把状态 4（慢速充电）当非法。按 sanshoku / Linux `hid-logitech-hidpp` 的语义，1/2/4 都是充电、3 是满、5–7 是故障（温度 / 充电异常）应拒绝。抽出 `isCharging / isFull / isErrorStatus`，`decodeBattery` 改用它们。**注意这一改动让 `[40, 8, 4]` 从「拒绝」变成「充电」，原测试断言已同步修改。**
+- **标准 HID 电量字段（新增兜底策略）**：`StandardBattery.field(in:)` 解析报告描述符，找 `0x0006/0x0020`（Battery Strength）、`0x0085/0x0065|0x0066|0x0001` 这类标准 usage，要求单字节字段、逻辑最大值 1–255，取 Feature 主项。命中后 `ReceiverTable` 生成 `.standardHID` profile，引擎用 `featureQuery` 读一个字节再按逻辑最大值缩放。这是**唯一不依赖任何厂商私有协议**的路径，覆盖没人逆向过 dongle。它排在 `modernProfile` 最末，只有前面所有精确匹配都落空才生效，且要求 `usagePage >= 0xff00` 或 `0x0006`，不会去碰普通鼠标/键盘的输入集合。
+- **三家新协议**（参数来自 `2.4G-battery-viewer` 的实测表）：Endgame Gear（`0x3367`/`0xFF01`/feature `0xA1`，状态码 0x01 有效 / 0x03 忙 / 0x07 不支持 / 0x08 休眠，电量@16、电压@17–18，首读只唤醒需重发）；VAXEE（`0x3057`/`0xFF05`/feature `0x0E`，5% 步长）；Nordic 通用（`0x1915`/`0xFFA0`/32 字节 feature 5，电量@9）。
+- **踩坑记录**：报告描述符解析里 Logical Maximum 的 HID 全局项标签是 **0x2**（不是 6，6 是 Unit），Logical Minimum 是 1。最初写成 5/6 导致标准电量字段永远解析不到，靠 `testStandardBatteryDescriptorParsing` 抓出来。
+- 测试：57 项（新增 Endgame / VAXEE / Nordic 解码、标准电量描述符解析与缩放、罗技状态位全覆盖）。`--hid` 实机确认本机两个接收器识别结果与改动前一致，没有误认。
 
 ## 尚未完成 / 可继续的方向
 

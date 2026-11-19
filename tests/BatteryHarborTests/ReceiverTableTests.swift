@@ -102,4 +102,29 @@ final class ReceiverTableTests: XCTestCase {
         consumer.usagePage = 0x000c
         XCTAssertFalse(ReceiverTable.looksLikeReceiver(consumer), "only vendor collections are considered")
     }
+
+    /// A vendor dongle nobody has mapped still gets read when its descriptor declares a
+    /// standard battery usage — that is the difference between "unsupported" and "works".
+    func testStandardBatteryFieldMakesAnUnknownDongleReadable() {
+        let descriptor = Data([
+            0x06, 0x06, 0x00, 0x09, 0x20, 0xA1, 0x01,
+            0x85, 0x0B, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00,
+            0x26, 0x64, 0x00, 0x09, 0x20, 0xB1, 0x02, 0xC0,
+        ])
+        let dongle = device(vendor: 0x1234, product: 0x5678, name: "Wireless Dongle",
+                            page: 0xff00, usage: 1, descriptor: descriptor)
+        let profile = ReceiverTable.profile(for: dongle)
+        XCTAssertEqual(profile?.kind, .standardHID)
+        XCTAssertEqual(profile?.standard?.reportID, 0x0B)
+        XCTAssertEqual(profile?.standard?.logicalMax, 100)
+    }
+
+    /// Without a declared battery usage the dongle stays unknown: we never guess a level
+    /// out of an arbitrary vendor report.
+    func testUnknownDongleWithoutBatteryUsageStaysUnsupported() {
+        let dongle = device(vendor: 0x1234, product: 0x5678, name: "Wireless Dongle",
+                            page: 0xff00, usage: 1, descriptor: hidppShortDescriptor)
+        XCTAssertEqual(ReceiverTable.kind(for: dongle), .none)
+        XCTAssertTrue(ReceiverTable.looksLikeReceiver(dongle), "still surfaced as a placeholder row")
+    }
 }
