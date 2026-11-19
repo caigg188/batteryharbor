@@ -1,0 +1,270 @@
+# 协议与硬件资料索引
+
+这份文档记录引擎开发过程中积累的协议事实、开源实现和官方工具，供后续扩展使用
+（电量之外的 DPI、灯光、按键、宏、轮询率等设置）。**它不是 API 文档，也不是兼容性承诺**：
+每条都标了「实机验证 / 仅代码测试 / 仅资料参考」，引用前先看状态。
+
+> 维护约定：新增一个协议或查到一份关键资料，就在这里补一条，并写明「来源」和「验证程度」。
+> 不确定的字段宁可留 `?`，不要凭印象填。
+
+---
+
+## 1. 内部工具速查
+
+以下命令里的 `$APP` 指 `/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor`。
+
+| 工具 | 用途 |
+| --- | --- |
+| `$APP --hid` | 每个 HID 接口一行：VID/PID、接口号、Usage、传输方式、识别到的协议 |
+| `$APP --hid --descriptors` | 同上，并打印完整报告描述符（十六进制），逆向新设备的第一步 |
+| `$APP --probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器 0x07/0x0D |
+| `$APP --dump 12` | 无界面跑 12 秒，输出设备快照 JSON（2.4G / 蓝牙 / 显示器 / 权限） |
+| `BB_DEBUG=1 $APP --dump 5 2>hid.log` | 打印所有收发的 HID 帧，排查协议时最有用 |
+| `$APP --ddc` | 显示器 DDC 通道发现细节 |
+
+代码入口：
+
+- `Sources/BatteryHarborCore/ReceiverTable.swift`：VID/PID/Usage/描述符 → 协议族
+- `Sources/BatteryHarborCore/Protocols.swift`：各厂商帧的编解码
+- `Sources/BatteryHarborCore/BatteryEngine.swift`：按接收器调度、查询、缓存
+- `Sources/BatteryHarborCore/BluetoothBattery.swift`：BLE `0x180F/0x2A19`
+
+---
+
+## 2. 实机验证状态一览
+
+| 品牌 / 型号 | 链路 | 协议 | 状态 |
+| --- | --- | --- | --- |
+| Logitech PRO X Wireless | 2.4G（LIGHTSPEED，`046d:c547`） | HID++ `0x1004` | ✅ 实机 94% |
+| Logitech G304 | 2.4G（nano，`046d:c53f`） | HID++ `0x1000` | ✅ 实机 90–99% |
+| ATK A9 Pro | 2.4G（`373b:11d9`） | Compx report 8 | ✅ 实机 85% |
+| VGN S99 | 2.4G（`320f:5088`） | Evision / ATK 帧（63 字节） | ✅ 实机 99–100% |
+| VGN S99 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 98–100% |
+| Keychron K3 Max | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 62–68% |
+| 小米蓝牙语音遥控器 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 77% |
+| ATK V75X | 2.4G | ATK 帧（31 字节） | ⚠️ 仅代码 + 测试 |
+| Razer / SteelSeries / ASUS / MCHOSE / AULA / Keychron 2.4G / Endgame / VAXEE / Nordic | 2.4G | 各自 | ⚠️ 仅代码 + 测试 |
+
+---
+
+## 3. 厂商协议索引
+
+### 3.1 Logitech HID++ 2.0（最成熟的一条）
+
+**传输**：短报文 report `0x10`（6 字节）、长报文 `0x11`（19 字节）。请求格式：
+
+```
+[slot, featureIndex, (function<<4)|0x0D, p0, p1, p2]
+```
+
+**关键特性**（`featureIndex` 要先通过 feature `0x0000` function 0 查出来）：
+
+| Feature | 名称 | 用途 | 备注 |
+| --- | --- | --- | --- |
+| `0x0000` | Root | 查特性索引、配对信息 | 每台设备必须先查 |
+| `0x0005` | Device Name | 设备名 / 设备类型 | function 0 取长度，1 取分片，2 取类型 |
+| `0x1000` | Battery Status | 电量 + 状态 | 只有 4 档状态的旧设备；payload `[level, next, status]` |
+| `0x1001` | Battery Voltage | 电压（mV） | 不直接给百分比 |
+| `0x1004` | Unified Battery | 精确百分比 | payload `[charge, next, status]`，function 1 |
+| `0x1B00–0x1B04` | Reprog Controls | 按键重映射 | 后续做按键设置的主要入口（来自 openlogi/Solaar 资料，未实机） |
+| `0x2201` | Adjustable DPI | DPI 档位 | 后续做 DPI 设置的主要入口（未实机） |
+| `0x2121` | HiRes Wheel | 滚轮分辨率 / 反向 | 未实机 |
+| `0x8070` | Color LED Effects | 灯效 | 未实机 |
+| `0x8080` | Per-Key Lighting | 单键灯效 | 未实机 |
+| `0x8100` | Onboard Profiles | 板载配置 | 未实机 |
+
+**状态字节**（`0x1000` / `0x1004` 共用）：`0` 放电、`1` 充电、`2` 接近充满、`3` 已充满、`4` 慢充、
+`5` 电池类型无效、`6` 温度异常、`7` 充电异常。`5–7` 不应发布成电量。
+
+**错误帧**：feature 字段为 `0x8F`，payload 首字节是请求的 subID、第二字节是错误码。
+「空槽位」在约 10 ms 内就回这个，必须当作确定性否定，不能等超时。
+
+**注意**：`0x1004` 不是所有设备都有（G304 只有 `0x1000`）；必须两个都试，
+且不能因为 `0x1004` 报错就跳过 `0x1000`（本项目踩过这个坑，见 HANDOFF）。
+
+**资料**：
+- Solaar（设备/特性大全，Python，GPL-2.0）：https://github.com/pwr-solaar/solaar
+- `sanshoku` 的 logitech 包（Go，MIT，电池语义说明清楚）：https://pkg.go.dev/github.com/ushineko/sanshoku/logitech
+- Linux 内核 `hid-logitech-hidpp.c`（GPL-2.0，最权威的状态机）：https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c
+- `openlogi-hidpp`（Rust，特性枚举与 DPI/灯效封装）：https://docs.rs/openlogi-hidpp
+
+### 3.2 Compx（ATK / VXE / VGN 鼠标、Pulsar、Corsair、Hitscan）
+
+**传输**：report `8`，16 字节特性报文（本项目按 8 字节输入报告处理）。
+
+**命令**（来自 GOMM 的 `compx.js`，本项目实现了 3 和 4）：
+
+| 命令 | 含义 | 说明 |
+| --- | --- | --- |
+| `0x01` | Identify | 设备识别 |
+| `0x03` | Online | 设备是否在线 |
+| `0x04` | Battery | 电量：payload[5]、充电 payload[6] |
+| `0x07` | Write Flash | **写操作，勿轻易发** |
+| `0x08` | Read Flash | 读配置（DPI/灯光等设置的入口） |
+
+校验：所有字节求和后 `& 0xFF == 0x55`；`payload[0]` 回显命令、`payload[4]` 为命令对应的子类型。
+
+**资料**：
+- GOMM（WebHID，支持 Logitech/VGN/ATK/MCHOSE，含 Compx 命令表）：https://sunya0804.github.io/logitech_omm/
+- 2.4G-battery-viewer（Nordic 方案鼠标的实测帧）：https://github.com/yszyszysz233/2.4G-battery-viewer
+
+### 3.3 Evision 平台（VGN S99 / ATK V75X / CIDOO / IQUNIX / Ajazz / EPOMAKER / Rainy）
+
+**身份**：VID `0x320F`（Evision 半导体平台，多家共用）。典型 PID：`0x5055`（有线）、`0x5088`（2.4G dongle）。
+
+**结构**：接口主 Usage 往往是键盘（`0x0001/6`），真正的厂商集合是描述符里的**次级集合**：
+
+```
+06 1c ff 09 92 a1 01 85 04 …   → Usage Page 0xFF1C / Usage 0x92 / Report ID 4
+```
+
+**电量帧（本项目实机验证）**：
+
+```
+请求：[seq_lo, seq_hi, 0x1A, 0, 0, 0, 0]        （补零到 31 或 63 字节）
+回复：[seq_lo, seq_hi, 0x1A, 0, 0, 0, 0, level, status, …]
+                                      ↑ bit7  ↑ 0 放电 / 1 充电 / 2 充满
+```
+
+- VGN S99：report 4，**63 字节**，实测 99–100%
+- ATK V75X：report 4，**31 字节**，仅代码 + 测试
+- 关键前提：**键盘的蓝牙链路必须先断开**，否则厂商通道对所有命令都回 `01 00 FF`
+
+**同平台的其它协议**（来自 WOB 驱动逆向文档，未实机）：
+
+- 通用帧格式：`0xBE … 0xED`
+- 读：`[0xBE, 0x04, len_lo, len_hi, addr0..3, dlen_hi, dlen_lo, 0xED]`
+- 写：`[0xBE, 0x03, plen_lo, plen_hi, addr0..3, dlen_hi, dlen_lo, data…, chk, 0xED]`
+- 特殊命令：心跳 `[BE,00,05,00,ED]`、保存 `[BE,02,05,00,ED]`、查固件 `[BE,74,05,00,ED]`
+- **危险命令，禁止随手发**：`[BE,FC,…]` 进 DFU、`[BE,EE,…]` 恢复出厂
+- 灯的设置走 packet-based 命令序列（`AllDataCom` / `KeyMapCom` 等），格式未完全解析
+
+**资料**：
+- WOB 驱动逆向分析（三种 Evision 协议、命令表、地址映射）：
+  https://github.com/scholzri/rainy75-zmk/blob/main/docs/wob-driver-analysis.md
+- VGN 官方网页驱动：https://hub.vgnclub.com/ （访问时证书已过期，前端资源未直接抓到）
+- ATK 官方网页驱动：https://hub.atk.pro/ ，资源在
+  `https://bpcdn.atkgear.com/hub-v3/production/<ver>/static/`（已混淆，含键盘电量路径，可作对照）
+- PeriPilot（Windows 托盘工具，声明支持 VGN VXE75 `320F:5088`）：https://tzzs.github.io/projects/peri-pilot/
+  （仓库 `tzzs/peri-pilot` 不公开，无法参考实现）
+
+### 3.4 Razer HyperSpeed
+
+- 90 字节 feature report（`report ID 0`），命令类 `0x02`、命令 `0x07`（电量）、`0x84`（充电状态）
+- 事务 ID：鼠标 `0x1F`、键盘 `0x9F`（本项目按此区分）
+- 电量原始值 0–255，按 `(raw*100+127)/255` 缩放；`0x84` 返回 0/1
+- XOR 校验在 payload[88]
+- 设置（DPI / 灯效 / 轮询率）参考 OpenRazer 的命令表
+
+**资料**：
+- OpenRazer（GPL-2.0，最全的雷蛇命令表）：https://github.com/openrazer/openrazer
+- `mouse_tray` 的 Razer 实现（Python，90 字节报文构造）：https://github.com/Fan4Metal/mouse_tray
+- libratbag（多品牌鼠标设置）：https://github.com/libratbag/libratbag
+
+### 3.5 SteelSeries
+
+- `0x92`（旧）/ `0xD2`（新）两个命令，应答同构：`[echo, value]`
+- 电量 = `((value & 0x7F) - 1) * 5`，5% 步长；bit7 为充电；`0` 值是空应答不是 0%
+- 键盘 / 鼠标 / 耳机分属不同协议；Arctis Nova Pro 基站另走 `06 b0`
+- 设置（DPI / 灯效）参考 rivalcfg
+
+**资料**：
+- rivalcfg（SteelSeries 鼠标配置，Python）：https://github.com/flozz/rivalcfg
+- `sanshoku` steelseries 包（解码语义与支持表）：https://pkg.go.dev/github.com/ushineko/sanshoku/steelseries
+- HeadsetControl（耳机侧协议）：https://github.com/Sapd/HeadsetControl
+
+### 3.6 ASUS ROG
+
+- OMNI 接收器：先 `0xA0` 配对查询拿到键盘型号，再走键盘通道 report 2（63 字节）
+- 鼠标接收器：report 3，`0x12 07` 请求
+- 已支持 Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96 / Harpe II
+- 设置（灯效 / DPI）未实现
+
+### 3.7 其它已实现协议
+
+| 协议 | 关键点 |
+| --- | --- |
+| MCHOSE QHW（K87 V3） | report `0x4D`，XOR 校验，`[1,3,2,4,9,0,seq,…]` |
+| MCHOSE 通用 | report `0x11`（20 字节）或 `0x12`（64 字节），payload 全部按位取反后解析 |
+| Keychron Ultra-Link 8K | report `0xB3` 请求 / `0xB4` 应答，63 字节 |
+| Keychron Link（QMK raw HID） | report `0`，`0xA7 0x30/0x31`；多数固件只主动推送不应答 |
+| AULA F75 | report `0x13`，19 字节，末字节校验和 |
+| AULA SC580 | report `0x0F`，33 字节，回复含 `"M137"` 标识 |
+| Glorious / LAMZU / WLmouse | report `0`，64 字节特性报文 |
+| Endgame Gear | feature `0xA1`，状态@1、电量@16、电压@17–18（mV），首读只唤醒 |
+| VAXEE / ZYGEN | feature `0x0E`，电量@5，5% 步长 |
+| Nordic `0x1915` | feature 5，32 字节，电量@9 |
+| YJX / XUNSHE | 描述符签名匹配，report `0xAB` / `0xF0` |
+| 标准 HID 电量 | 描述符声明 `0x0006/0x0020`（Battery Strength）等，按 Logical Max 缩放 |
+
+---
+
+## 4. 开源项目与资料索引（按用途）
+
+| 项目 | 语言 | 用途 | 我们用了什么 | 许可证 |
+| --- | --- | --- | --- | --- |
+| [pwr-solaar/solaar](https://github.com/pwr-solaar/solaar) | Python | 罗技设备管理，特性大全 | HID++ 特性语义、设备支持表 | GPL-2.0 |
+| [ushineko/sanshoku](https://github.com/ushineko/sanshoku) | Go | 多品牌电量读取 | 罗技状态位、SteelSeries 五步长 | MIT |
+| [yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) | Python | 2.4G 外设电量逆向工具 | Endgame / VAXEE / Nordic 参数、标准 HID Usage 列表 | 未核实 |
+| [Fan4Metal/mouse_tray](https://github.com/Fan4Metal/mouse_tray) | Python | 鼠标电量托盘 | Razer 90 字节报文结构 | 未核实 |
+| [flozz/rivalcfg](https://github.com/flozz/rivalcfg) | Python | SteelSeries 鼠标配置 | 5% 步长、`0x92`/`0xD2` 双命令 | 未核实 |
+| [scholzri/rainy75-zmk](https://github.com/scholzri/rainy75-zmk) | JS/Markdown | WOB 驱动逆向 | Evision 三种协议、`0xBE…0xED` 帧、危险命令列表 | 未核实 |
+| [sunya0804/logitech_omm](https://sunya0804.github.io/logitech_omm/) | JS (WebHID) | 多品牌板载配置 | Compx 命令表（1/3/4/7/8）、VIA 命令表 | 未核实 |
+| [openrazer/openrazer](https://github.com/openrazer/openrazer) | C/Python | 雷蛇设备驱动 | 命令类 / 电池 / 后续 DPI 灯光参考 | GPL-2.0 |
+| [libratbag/libratbag](https://github.com/libratbag/libratbag) | C | 多品牌鼠标配置 | 后续 DPI / 按键 / 灯效参考 | 未核实 |
+| [torvalds/linux hid-logitech-hidpp.c](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c) | C | 罗技内核驱动 | 电池状态机、错误处理 | GPL-2.0 |
+| [Sapd/HeadsetControl](https://github.com/Sapd/HeadsetControl) | C++ | 耳机控制 | SteelSeries 耳机侧协议 | 未核实 |
+| [tzzs/peri-pilot](https://tzzs.github.io/projects/peri-pilot/) | 未知 | Windows 电量托盘 | 仅确认它支持 `320F:5088`，仓库不公开 | — |
+
+> **许可证提醒**：本项目的协议实现全部是按公开报文重写的，没有直接搬运上述代码。
+> 但后续如果要复用具体实现（尤其是 GPL-2.0 的 Solaar / OpenRazer / 内核驱动），
+> 必须先确认许可证兼容性，不能直接抄进本仓库。
+
+---
+
+## 5. 未来可扩展的能力与协议入口
+
+| 能力 | 罗技 HID++ | Compx | Evision / VGN | Razer | SteelSeries | VIA / QMK |
+| --- | --- | --- | --- | --- | --- | --- |
+| DPI 档位 | `0x2201` | 读 Flash `0x08` | packet 配置 | OpenRazer | rivalcfg | — |
+| 轮询率 | 查 Solaar 特性表 | Flash | packet 配置 | OpenRazer | rivalcfg | — |
+| 按键重映射 | `0x1B00` | Flash | `KeyMapCom` | OpenRazer | rivalcfg | VIA `SET_KEYCODE` |
+| 灯效 | `0x8070` / `0x8080` | Flash | `AllDataCom` 灯光命令 | OpenRazer | rivalcfg | VIA custom |
+| 板载配置 | `0x8100` | Flash | packet | — | — | — |
+| 宏 | `0x1B00` | — | `SetKeyMapCom` | — | — | VIA 宏命令 |
+| 休眠 / 省电 | 查特性表 | — | `setSleepTime` | — | — | — |
+
+**优先级建议**：先做罗技 HID++ 的 DPI 和灯效（资料最全、有 Solaar 参考、风险最低），
+再做 VIA 键盘（协议公开、无厂商风险），最后才碰需要读 Flash 的 Compx / Evision。
+
+**风险分级**：
+
+- 🟢 只读查询（电量、名称、在线状态）：随时可做
+- 🟡 可逆设置（DPI、灯效、休眠）：先确认写入后能回读验证
+- 🔴 不可逆 / 高风险（Flash 写入 `0x07`、DFU `0xBE 0xFC`、恢复出厂 `0xBE 0xEE`）：默认不做，必须实机确认
+
+---
+
+## 6. 新增一个设备的流程
+
+1. `--hid --descriptors`，记录 VID/PID、每个接口的 Usage、报告 ID 和长度
+2. 确认设备处于目标模式，**并且另一条链路（蓝牙）已断开**
+3. 找描述符里的厂商集合（Usage Page ≥ `0xFF00`），确定用哪个 report ID / 长度
+4. 临时代码发只读候选帧，`BB_DEBUG=1` 抓回包；不要发写 Flash / DFU / 恢复出厂
+5. 解码必须校验：长度、序号回显、命令回显、校验和、取值范围
+6. 在 `ReceiverTable` 加 profile、在 `Protocols` 加 codec、在引擎加查询分支
+7. 补测试（构造帧 + 拒绝非法帧），再实机确认
+8. 更新 README 的「实机验证过的设备」和「兼容的接收器协议」，如实标注验证程度
+
+---
+
+## 7. 踩过的坑
+
+- **蓝牙没断，2.4G 探测全是假阴性**：VGN S99 在蓝牙仍连接时，2.4G 厂商通道对 `0x00–0x20` 全部命令都回 `01 00 FF`；蓝牙断开后 `0x1A` 立即返回电量。测 2.4G 前必须确认蓝牙已断。
+- **`channel.rejected` 是粘性状态**：查询 `0x1004` 失败会把整个通道标记为 rejected，导致跳过 `0x1000`（G304 偶发读不到）。要区分「特性不存在」和「槽位没有设备」。
+- **报告描述符的 HID 标签**：Logical Maximum 是全局项 tag `0x2`，不是 `0x6`（`0x6` 是 Unit）。写错会导致标准电量字段永远解析不到。
+- **键盘形态的 dongle**：主 Usage 是键盘，厂商集合在次级集合里；只按主 Usage 匹配会整个漏掉（VGN S99 一开始连占位行都没有）。
+- **占位行要算进 present**：否则 dongle 插着却显示「接收器未连接」。
+- **`0x1004` 不是标配**：G304 只有 `0x1000`；两个特性必须都试。
+- **SteelSeries 的 0 值**：`(v & 0x7F) - 1` 在 0 时得 −5，是「空应答」不是空电池。
+- **罗技 `0x1004` 状态 4** 是慢速充电，不是非法值；`5–7` 才是故障。

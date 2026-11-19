@@ -29,6 +29,7 @@ Sources/BatteryHarbor/        进程外壳
   DemoData.swift             截图 / UI 预览用固定演示数据
   LoginItem.swift            SMAppService 登录项
   main.swift                 AppDelegate + CLI（--dump / --hid / --ddc / --probe / --snapshot…）
+docs/PROTOCOL-REFERENCE.md   协议事实、开源实现索引、后续设置能力入口
 tests/BatteryHarborTests/     70 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好 + 标准 HID 电量）
 ```
 

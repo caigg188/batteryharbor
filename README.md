@@ -249,6 +249,9 @@ swift test
 
 70 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
 
+协议、开源实现与后续可扩展能力（DPI / 灯效 / 按键）的资料整理见
+[docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md)。
+
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
 Sources/
