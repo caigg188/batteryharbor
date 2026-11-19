@@ -30,11 +30,12 @@
 
 **电量**
 
-- **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 和报告描述符精确匹配协议，只发只读查询。鼠标、键盘、耳机、手柄、触控板都走同一条链路，只要有对应的接收器协议。
+- **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 和报告描述符精确匹配协议，只发只读查询。支持的协议族见下方[「兼容的接收器协议」](#兼容的接收器协议)。
 - **系统电量映射**：每台设备一个开关，把有效读数发布到 macOS 配件电源列表；是否显示、何时刷新由系统决定。
-- **蓝牙外设**：BLE Battery Service `0x180F / 0x2A19`，键盘、鼠标、耳机、手柄等只要广播电量就能读到；AirPods / Beats 的左 / 右 / 盒电量另从 `system_profiler` 补齐。只展示，不映射。
+- **蓝牙外设**：BLE Battery Service `0x180F / 0x2A19`，键盘、鼠标、耳机等只要广播标准电量就能读到；AirPods / Beats 的左 / 右 / 盒电量另从 `system_profiler` 补齐。只展示，不映射。
+- **未识别也能报**：插上一只没有协议实现的接收器时，会显示一条「未识别该接收器的电量协议」的占位行（不可映射、不会去读），配合 `--hid` 直接把 `VID:PID` 和描述符发 issue 即可。
 - **刷新策略**：30 分钟 / 1 小时 / 2 小时 / 3 小时，支持单设备刷新。每台接收器各自计时（成功读数后按周期，并在一轮内打散），没读到就 60 秒后重试一轮、最多退避到 120 秒；一轮查询有 2 秒预算，慢设备不会拖住其他设备。
-- **设备管理**：右键重命名或删除，删除后点「重新扫描」找回；名称与隐藏状态存在本机。
+- **设备管理**：右键重命名或删除，删除后点「重新扫描」找回；名称与隐藏状态存在本机，换 USB 口后会自动认回原设备。
 
 **显示器**
 
@@ -154,9 +155,32 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Keychron K3 Max | BLE `0x180F / 0x2A19` | 只读展示；2.4G 固件不回报电量 |
 | VX2457-2K-PRO | DDC/CI `0x10` / `0x62` | 亮度与音量可读写 |
 
-上面四台是开发机上真正跑过的设备，其余品牌和型号**都没有实机验证**。代码里已经实现并测试了多套接收器协议（罗技 HID++、Razer、SteelSeries、Keychron、AULA、ASUS ROG、MCHOSE、Compx、Glorious / LAMZU / WLmouse 等），但协议实现和自动测试都不能替代真机。
+上面四台是开发机上真正跑过的设备，其余品牌和型号**都没有实机验证**。
 
 **同品牌、相近型号、共享 USB 标识都不等于兼容。** 引擎只认精确的接收器与协议组合，没列出来的型号不会被按品牌整体放开。手上是别的外设时，用 `--hid` 抓一份输出再提 issue，比任何猜测都有用。
+
+## 兼容的接收器协议
+
+下表是 `ReceiverTable` 目前实现的全部协议族。**「已实现」指代码与测试都在，不等于真机验证过**；只有标了 ✅ 的两行在开发机上实测过。
+
+| 协议族 | 覆盖品牌 / 机型 | 匹配依据 | 状态 |
+| --- | --- | --- | --- |
+| Logitech HID++ 2.0 | LIGHTSPEED / Unifying / Bolt 接收器全系（GPX、G502、MX Keys、MX Master 等） | `0x046d` + 厂商集合 + HID++ 短报文；知名 PID `c52b/c532/c539/c548`，`c547/c54d` 另按名称与描述符匹配 | ✅ 实机（PRO X Wireless） |
+| Compx | ATK / VXE（R1 SE+、X1 Pro、A9 Pro、Fire X 8K）、Pulsar（X2 系列、Xlite V3、CrazyLight）、VGN Dragonfly、Teevolution Terra Pro、Corsair SABRE v2 PRO、Hitscan Hyperlight | report 8，16 字节特性报文 | ✅ 实机（ATK A9 Pro） |
+| Razer HyperSpeed | 黑寡妇 V3/V4（含 Mini/TKL）、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4 Pro、蝰蛇 V3/V4、巴塞利斯 V3 Pro、眼镜蛇 Pro 等 14 款 | 精确 PID + 控制接口号 | ⚠️ 仅代码 + 测试 |
+| SteelSeries | Aerox 3 / 5 / 9 Wireless | `0x1038` + `0xffc0` 集合 | ⚠️ 仅代码 + 测试 |
+| Keychron | Link dongle（`0xd030/d031`，QMK raw HID）、Ultra-Link 8K（M5 / M6，`0xd028`） | raw HID 帧 `0xa7` / `0xb3` | ⚠️ 仅代码 + 测试 |
+| AULA | F75 键盘、SC580 鼠标 | `0x3554` / `0x089d` + 报告长度 | ⚠️ 仅代码 + 测试 |
+| MCHOSE | K87 V3（QHW 帧）、L7 / M7、A7 V2 Ultra、A5 Pro Max | `0x5253:0x1020` / `0x3837:0x100b` / `0x2023` + report 0x11 / 0x12 | ⚠️ 仅代码 + 测试 |
+| ASUS ROG | Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96（OMNI 接收器，含配对键盘名解析）、ROG Harpe II Ace / Extreme | `0x0b05` + 双通道（配对查询 + 键盘通道） | ⚠️ 仅代码 + 测试 |
+| Glorious 系 | Glorious Model O Wireless、LAMZU Maya X 8K、WLmouse Beast X 系列 | `0xffff` 集合 + 64 字节特性报文 | ⚠️ 仅代码 + 测试 |
+| YJX / XUNSHE | 迅声系鼠标 | `0xa8a5:0x2255` + 描述符签名 | ⚠️ 仅代码 + 测试 |
+| ATK（键盘） | ATK V75X 2.4G dongle | `0x320f:0x5088` + report 4 | ⚠️ 仅代码 + 测试 |
+
+**还没覆盖的场景**（按 Mac 用户基数排）：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream（K70 / K100 / M75）、HyperX，以及各大厂的 2.4G 手柄与飞行摇杆 dongle。
+
+**蓝牙侧的三个盲区**（属能力边界，不是 bug）：BT Classic 键鼠（CoreBluetooth 看不见）、不暴露 `0x180F` 的游戏外设（罗技 G 系蓝牙模式、雷蛇、赛睿）、已配对但未连接的设备（目前不主动扫描广播）。
+
 
 ## 命令行
 
@@ -208,8 +232,8 @@ Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
 Sources/
   BatteryHarborCore/              无 UI，可单独测试
     BatteryEngine.swift           2.4G 枚举、调度、缓存、系统发布
-    ReceiverTable.swift           接收器 -> 协议族
-    Protocols.swift               HID++ / QHW / Compx / Razer / AULA 等编解码
+    ReceiverTable.swift           接收器 -> 协议族，未识别 dongle 的占位行
+    Protocols.swift               HID++ / QHW / Compx / Razer / AULA / ASUS / MCHOSE 等编解码
     HID.swift                     IOHIDManager 封装与同步交换
     DDC.swift                     DDC/CI 报文与 EDID 解析
     DisplayController.swift       显示器发现、DDC 通道、媒体键
