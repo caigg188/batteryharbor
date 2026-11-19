@@ -1,0 +1,18 @@
+.DS_Store
+# 目录条目不带尾斜杠：这些路径在项目里是符号链接，指向 /Volumes/MacData 上的中间产物
+/release
+/build.noindex
+*.noindex
+*.dmg
+*.zip
+.build
+backup
+
+# Brand exploration renders (large AI output, regenerate with design/brand/tools)
+design/brand/icons
+design/brand/hero
+design/brand/preview
+design/brand/final/AppIcon.iconset
+design/brand/tools/render
+design/brand/tools/compare
+design/brand/final/AppIcon.icns

@@ -1,0 +1,480 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Tokens (BoardUI neutral scale + semantic feedback colors)
+
+enum HarborColor {
+    static let canvas = Color.adaptive(light: 0xF4F5F7, dark: 0x121214)
+    static let surface = Color.adaptive(light: 0xFFFFFF, dark: 0x202024)
+    static let surfaceSubtle = Color.adaptive(light: 0xF7F8FA, dark: 0x26262B)
+    static let surfaceRaised = Color.adaptive(light: 0xFFFFFF, dark: 0x2B2B31)
+    static let ink = Color.adaptive(light: 0x121212, dark: 0xF5F5F5)
+    static let secondary = Color.adaptive(light: 0x5C5C5C, dark: 0xA8A8A8)
+    static let tertiary = Color.adaptive(light: 0x8A8A8E, dark: 0x8A8A8E)
+    static let hairline = Color.dynamic(light: NSColor(hex: 0x121212, alpha: 0.08),
+                                       dark: NSColor(hex: 0xFFFFFF, alpha: 0.14))
+    static let hairlineStrong = Color.dynamic(light: NSColor(hex: 0x121212, alpha: 0.14),
+                                              dark: NSColor(hex: 0xFFFFFF, alpha: 0.22))
+    static let sidebar = Color.dynamic(light: NSColor(hex: 0xFFFFFF, alpha: 0.58),
+                                       dark: NSColor(hex: 0x1A1A1D, alpha: 0.62))
+    static let innerGlass = Color.dynamic(light: NSColor(hex: 0xFFFFFF, alpha: 0.30),
+                                          dark: NSColor(hex: 0xFFFFFF, alpha: 0.08))
+    static let shadow = Color.black.opacity(0.08)
+
+    /// Battery tiers shared by rows, cards and the menu bar panel:
+    /// below 20 % red, 20…60 % orange, above 60 % green.
+    static func battery(percent: Int?) -> Color {
+        guard let percent else { return tertiary }
+        if percent < 20 { return .harborRed }
+        if percent <= 60 { return .harborAmber }
+        return .harborGreen
+    }
+
+    static func level(_ device: UIDevice) -> Color {
+        battery(percent: device.percent)
+    }
+}
+
+extension Color {
+    static func dynamic(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+}
+
+// MARK: - Environment
+
+private struct HarborMaterialOnlyKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Offscreen `cacheDisplay` cannot composite native Liquid Glass; snapshots use material.
+    var harborMaterialOnly: Bool {
+        get { self[HarborMaterialOnlyKey.self] }
+        set { self[HarborMaterialOnlyKey.self] = newValue }
+    }
+}
+
+/// A small, shared motion vocabulary: selection moves, page swaps and hover lifts all
+/// use the same spring family so the app feels like one surface.
+enum HarborMotion {
+    static let selection = Animation.spring(response: 0.30, dampingFraction: 0.82)
+    static let hover = Animation.spring(response: 0.22, dampingFraction: 0.82)
+    static let list = Animation.spring(response: 0.32, dampingFraction: 0.86)
+}
+
+// MARK: - Aurora
+
+struct HarborAurora: View {
+    let palette: ThemePalette
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            HarborColor.canvas
+            RadialGradient(colors: [palette.accent.opacity(scheme == .dark ? 0.18 : 0.14), .clear],
+                           center: .topLeading, startRadius: 20, endRadius: 620)
+            RadialGradient(colors: [Color(hex: 0x1BB4CE).opacity(scheme == .dark ? 0.10 : 0.10), .clear],
+                           center: .topTrailing, startRadius: 10, endRadius: 600)
+            RadialGradient(colors: [Color(hex: 0xF09E38).opacity(scheme == .dark ? 0.05 : 0.07), .clear],
+                           center: .bottomTrailing, startRadius: 10, endRadius: 540)
+            LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.02 : 0.24), .clear],
+                           startPoint: .top, endPoint: .center)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// A user-selected photo behind the whole window. A scrim and a palette wash keep the
+/// glass cards and sidebar readable over busy photographs.
+struct HarborCustomBackground: View {
+    let image: NSImage
+    let blur: Double
+    let dim: Double
+    let palette: ThemePalette
+
+    var body: some View {
+        GeometryReader { geo in
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+                .blur(radius: blur)
+                .overlay(Color.black.opacity(dim))
+                .overlay {
+                    LinearGradient(colors: [palette.accent.opacity(0.10), .clear,
+                                            Color.black.opacity(0.12)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+        }
+        .clipped()
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Glass
+
+struct HarborGlass: ViewModifier {
+    var radius: CGFloat = 20
+    var tint: Color = .white
+    var tintOpacity: Double = 0.34
+    var shadow: Double = 0.10
+    var borderOpacity: Double = 1
+    var interactive = false
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.harborMaterialOnly) private var materialOnly
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                if #available(macOS 26.0, *), !materialOnly, !reduceTransparency {
+                    shape
+                        .fill(.clear)
+                        .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                        .overlay {
+                            // A light veil keeps dark wallpapers from turning the card
+                            // into a dark sheet while still letting the photo show.
+                            shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.24 : 0.32))
+                        }
+                        .overlay {
+                            shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.25 : tintOpacity * 0.30))
+                        }
+                } else if reduceTransparency {
+                    ZStack {
+                        shape.fill(HarborColor.surface)
+                        shape.fill(tint.opacity(0.10))
+                    }
+                } else {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.22 : 0.30))
+                        shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.32 : tintOpacity))
+                    }
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.82), .white.opacity(0.14), .black.opacity(0.05)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1
+                )
+                .opacity(borderOpacity)
+            }
+            .overlay(alignment: .topLeading) {
+                Capsule()
+                    .fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0)],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 1)
+                    .padding(.horizontal, radius * 0.85)
+                    .padding(.top, 1)
+            }
+            .clipShape(shape)
+            .shadow(color: .black.opacity(shadow), radius: shadow * 160, y: shadow * 72)
+    }
+}
+
+extension View {
+    func harborGlass(radius: CGFloat = 20, tint: Color = .white, tintOpacity: Double = 0.34,
+                     shadow: Double = 0.10, borderOpacity: Double = 1, interactive: Bool = false) -> some View {
+        modifier(HarborGlass(radius: radius, tint: tint, tintOpacity: tintOpacity,
+                             shadow: shadow, borderOpacity: borderOpacity, interactive: interactive))
+    }
+
+    /// Every card uses the same Liquid Glass treatment as the overview hero, so the
+    /// desktop or in-app wallpaper shows through instead of a flat opaque sheet.
+    func harborCard(radius: CGFloat = 16, fill: Color = HarborColor.surface) -> some View {
+        harborGlass(radius: radius, tint: .white, tintOpacity: 0.44, shadow: 0.08)
+    }
+}
+
+struct HarborVisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .sidebar
+    var blending: NSVisualEffectView.BlendingMode = .withinWindow
+    var cornerRadius: CGFloat = 0
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blending
+        view.state = .followsWindowActiveState
+        if cornerRadius > 0 {
+            view.wantsLayer = true
+            view.layer?.cornerRadius = cornerRadius
+            view.layer?.cornerCurve = .continuous
+            view.layer?.masksToBounds = true
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+        view.blendingMode = blending
+        if cornerRadius > 0 {
+            view.wantsLayer = true
+            view.layer?.cornerRadius = cornerRadius
+            view.layer?.cornerCurve = .continuous
+            view.layer?.masksToBounds = true
+        }
+    }
+}
+
+// MARK: - Controls
+
+struct HarborLevelBar: View {
+    let percent: Int?
+    var color: Color
+    var height: CGFloat = 4
+    var width: CGFloat? = nil
+
+    var body: some View {
+        GeometryReader { geo in
+            let total = width ?? geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(HarborColor.ink.opacity(0.075))
+                if let percent {
+                    Capsule()
+                        .fill(LinearGradient(colors: [color.opacity(0.68), color],
+                                             startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(height, total * CGFloat(percent) / 100))
+                        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: percent)
+                }
+            }
+            .frame(width: total, height: height, alignment: .leading)
+        }
+        .frame(width: width, height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+struct HarborSlider: View {
+    @Binding var value: Double
+    var tint: Color
+    var enabled = true
+    var label: String
+    var range: ClosedRange<Double> = 0...100
+
+    @State private var dragging = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { geo in
+            let knob: CGFloat = 12
+            let span = max(1, geo.size.width - knob)
+            let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+            let x = span * min(max(fraction, 0), 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(HarborColor.ink.opacity(0.08)).frame(height: 4)
+                Capsule()
+                    .fill(LinearGradient(colors: [tint.opacity(0.72), tint],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(width: knob / 2 + x, height: 4)
+                Circle()
+                    .fill(.white)
+                    .overlay(Circle().strokeBorder(.black.opacity(0.06), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(dragging ? 0.22 : 0.14), radius: dragging ? 3 : 2, y: 1)
+                    .frame(width: knob, height: knob)
+                    .offset(x: x)
+            }
+            .frame(height: 18)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { event in
+                        guard enabled else { return }
+                        dragging = true
+                        let position = min(max(event.location.x - knob / 2, 0), span)
+                        value = range.lowerBound + (position / span) * (range.upperBound - range.lowerBound)
+                    }
+                    .onEnded { _ in dragging = false }
+            )
+        }
+        .frame(height: 18)
+        .opacity(enabled ? 1 : 0.42)
+        .allowsHitTesting(enabled)
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue("\(Int(value))%")
+        .accessibilityAdjustableAction { direction in
+            guard enabled else { return }
+            switch direction {
+            case .increment: value = min(range.upperBound, value + 5)
+            case .decrement: value = max(range.lowerBound, value - 5)
+            @unknown default: break
+            }
+        }
+    }
+}
+
+struct HarborIconTile: View {
+    let device: UIDevice
+    var size: CGFloat = 38
+    var tint: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
+            .fill(tint.opacity(0.12))
+            .overlay {
+                RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
+                    .strokeBorder(tint.opacity(0.08), lineWidth: 1)
+            }
+            .frame(width: size, height: size)
+            .overlay(DeviceGlyph(device: device, size: size * 0.56, tint: tint))
+            .accessibilityHidden(true)
+    }
+}
+
+struct HarborRing: View {
+    let progress: Double
+    var tint: Color
+    var lineWidth: CGFloat = 6.5
+    var size: CGFloat = 68
+
+    /// Starts at zero and sweeps to the first real reading, then follows updates.
+    @State private var drawn: Double = 0
+
+    private var target: Double { max(0, min(progress, 1)) }
+
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(HarborColor.ink.opacity(0.11), lineWidth: lineWidth)
+            Circle()
+                .inset(by: lineWidth / 2)
+                .trim(from: 0, to: max(0.0001, drawn))
+                .stroke(LinearGradient(colors: [tint.opacity(0.55), tint],
+                                       startPoint: .top, endPoint: .bottom),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            drawn = 0
+            withAnimation(.easeOut(duration: 0.85)) { drawn = target }
+        }
+        .onChange(of: target) { _, newValue in
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { drawn = newValue }
+        }
+    }
+}
+
+struct HarborGlassButtonStyle: ButtonStyle {
+    var tint: Color = .white
+    var height: CGFloat = 30
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(HarborColor.ink)
+            .padding(.horizontal, 11)
+            .frame(height: height)
+            .background {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(HarborColor.surface.opacity(0.96))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(tint.opacity(0.10)))
+                    .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(HarborColor.hairline, lineWidth: 1))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+struct HarborPrimaryButtonStyle: ButtonStyle {
+    var tint: Color
+    var height: CGFloat = 30
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 13)
+            .frame(height: height)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(LinearGradient(colors: [tint.opacity(0.92), tint],
+                                         startPoint: .top, endPoint: .bottom))
+            )
+            .shadow(color: tint.opacity(0.28), radius: 6, y: 3)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+/// A small themed switch. Native `Toggle(.switch)` renders grey when the hosting
+/// window is not key, which made the mapping state unreadable in snapshots.
+struct HarborSwitch: View {
+    @Binding var isOn: Bool
+    var tint: Color
+    var label: String = "开关"
+    var height: CGFloat = 18
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                isOn.toggle()
+            }
+        } label: {
+            Capsule()
+                .fill(isOn ? tint : HarborColor.ink.opacity(0.14))
+                .frame(width: height * 1.72, height: height)
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(.white)
+                        .frame(width: height - 4, height: height - 4)
+                        .shadow(color: .black.opacity(0.18), radius: 1.2, y: 0.8)
+                        .padding(.horizontal, 2)
+                }
+                .overlay(Capsule().strokeBorder(.black.opacity(0.04), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "开" : "关")
+        .accessibilityAddTraits(isOn ? [.isSelected] : [])
+    }
+}
+
+// MARK: - Section
+
+struct HarborSectionHeader<Trailing: View>: View {
+    let title: String
+    var count: Int? = nil
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.harborOnPhoto) private var onPhoto
+
+    init(_ title: String, count: Int? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.count = count
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(title).font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(onPhoto ? Color.white : HarborColor.ink)
+                .shadow(color: onPhoto ? .black.opacity(0.4) : .clear, radius: 7, y: 1)
+            if let count {
+                Text("\(count)")
+                    .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(onPhoto ? Color.white.opacity(0.78) : HarborColor.secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 1.5)
+                    .background(Capsule().fill(onPhoto ? Color.white.opacity(0.16) : HarborColor.ink.opacity(0.06)))
+            }
+            Spacer()
+            trailing()
+        }
+        .padding(.horizontal, 2)
+    }
+}
+
+extension HarborSectionHeader where Trailing == EmptyView {
+    init(_ title: String, count: Int? = nil) {
+        self.init(title, count: count) { EmptyView() }
+    }
+}

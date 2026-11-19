@@ -1,0 +1,113 @@
+import Foundation
+import Combine
+
+/// macOS exposes AirPods/Beats battery levels through `system_profiler`, including the
+/// case and each earbud. Standard BLE battery scanning cannot see these Apple services,
+/// so this is a separate, low-frequency source merged into the Bluetooth list.
+@MainActor
+final class AppleBatteryScanner: ObservableObject {
+    @Published private(set) var devices: [UIDevice] = []
+    private var timer: Timer?
+    private var inFlight = false
+
+    func start() {
+        guard timer == nil else { return }
+        refresh()
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func refresh() {
+        guard !inFlight else { return }
+        inFlight = true
+        Task.detached(priority: .utility) {
+            let data = Self.profilerData()
+            await MainActor.run {
+                self.devices = Self.parse(data)
+                self.inFlight = false
+            }
+        }
+    }
+
+    private nonisolated static func profilerData() -> Data? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+        process.arguments = ["SPBluetoothDataType", "-json"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return nil
+        }
+        guard process.terminationStatus == 0 else { return nil }
+        return pipe.fileHandleForReading.readDataToEndOfFile()
+    }
+
+    private static func percent(_ raw: Any?) -> Int? {
+        guard let string = raw as? String else { return nil }
+        let digits = string.filter(\.isNumber)
+        return Int(digits)
+    }
+
+    private static func parse(_ data: Data?) -> [UIDevice] {
+        guard let data,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sections = root["SPBluetoothDataType"] as? [[String: Any]] else {
+            return []
+        }
+        var result: [String: UIDevice] = [:]
+        for section in sections {
+            for key in ["device_connected", "device_not_connected"] {
+                guard let entries = section[key] as? [[String: Any]] else { continue }
+                for entry in entries {
+                    for (name, raw) in entry {
+                        guard let info = raw as? [String: Any] else { continue }
+                        let left = percent(info["device_batteryLevelLeft"])
+                        let right = percent(info["device_batteryLevelRight"])
+                        let caseLevel = percent(info["device_batteryLevelCase"])
+                        let main = percent(info["device_batteryLevel"])
+                        let values = [left, right, caseLevel].compactMap { $0 }
+                        guard !values.isEmpty || main != nil else { continue }
+
+                        var parts: [String] = []
+                        if let left { parts.append("L \(left)%") }
+                        if let right { parts.append("R \(right)%") }
+                        if let caseLevel { parts.append("盒 \(caseLevel)%") }
+                        if parts.isEmpty, let main { parts.append("\(main)%") }
+                        let headline = values.min() ?? main ?? 0
+                        let address = info["device_address"] as? String ?? name
+                        let connected = key == "device_connected"
+                        result["apple:" + address] = UIDevice(
+                            id: "apple:" + address,
+                            kind: .bluetooth,
+                            name: name,
+                            category: "Headset",
+                            status: connected ? "已连接 · 系统蓝牙" : "未连接 · 系统蓝牙",
+                            percent: headline,
+                            charging: false,
+                            full: false,
+                            fresh: connected,
+                            connected: connected,
+                            mapped: false,
+                            selectable: false,
+                            updated: Date(),
+                            brightness: nil,
+                            volume: nil,
+                            brightnessEnabled: false,
+                            volumeEnabled: false,
+                            scanning: false,
+                            batteryDetail: parts.joined(separator: " · ")
+                        )
+                    }
+                }
+            }
+        }
+        return result.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}

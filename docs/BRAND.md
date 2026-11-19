@@ -1,0 +1,159 @@
+# 品牌规范
+
+BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自己的泊位。**
+
+品牌图标自 2026-11 起改为**单色（纯黑 + 纸白）**，不再使用蓝色位图：App 图标是一块**描边电池**，电池内部下方是**实心海面**，一艘**双帆小船**停在浪里；菜单栏用同一构图，18pt 下省略小船，只留电池与海面。所有转角圆润，线帽全圆。
+
+- 1024 母版：`design/brand/final/harbor-monochrome-1024.png`（squircle 半径 22.37%，纸白 `#FFFFFF → #FBFBFB`，近黑 `#050505`）
+- 内置图标：`Assets/AppIcon.icns`
+- 菜单栏：`Assets/MenuBarIcon.png`（template，只有 alpha）
+
+## 配色
+
+色板以 [BoardUI 颜色变量](https://www.boardui.com/zh-hans/components/color) 的 neutral 层级与语义反馈色为底，强调色换成 BoardUI 的四个 accent。所有颜色都通过 `HarborColor` / `ThemePalette` 取用，视图里不写硬编码色值。
+
+| 角色 | 色值 | 用途 |
+| --- | --- | --- |
+| Canvas | `#F4F5F7` / 深色 `#121214` | 页面底色 |
+| Surface | `#FFFFFF` / 深色 `#202024` | 内容卡、设置组 |
+| Surface subtle | `#F7F8FA` / 深色 `#26262B` | 内嵌控件底 |
+| Ink | `#121212` / 深色 `#F5F5F5` | 标题与关键数字 |
+| Secondary | `#5C5C5C` / 深色 `#A8A8A8` | 说明文字 |
+| Tertiary | `#8A8A8E` / `#8A8A8E` | 弱提示、计数 |
+| Hairline | 黑 8% / 白 14% | 1px 分隔与描边 |
+| Harbor Blue | `#437EF7`（深色 `#8DB2FF`） | 默认主题、选中态、交互强调 |
+| Lagoon | `#1BB4CE` | 潟湖青主题 |
+| Coral | `#E34798` | 珊瑚粉主题（不是警告橙） |
+| Iris | `#8554F6` | 暮光紫主题 |
+| Battery Low（橙） | `#B26800` / 深色 `#F0A93B` | 20–60%，不随主题 |
+| Battery Critical（红） | `#CF0100` / 深色 `#FF6B6B` | < 20%，不随主题 |
+| Battery Healthy（绿） | `#009040` / 深色 `#55BA82` | > 60%；也用于充电、授权正常、健康状态点 |
+
+规则：
+
+- **电量三档固定为红 / 橙 / 绿**：`< 20%` 红、`20–60%` 橙、`> 60%` 绿。数字、进度条、hero 圆环与「平均 / 最低电量」统一走这套语义色；主题强调色不再表示电量。
+- 主题色只负责选中态、交互强调与设备图标；低电、严重低电、充电、权限失败等语义色固定，避免主题把警告吞掉。
+- 珊瑚粉与严重低电红同属暖色，实施时用更深的 critical 红，并保留文案与图形提示，不只靠色相区分。
+- 图标是单色线性语言：设备 PNG 以 template 渲染，由 `ThemePalette` 着色；不再内置 Harbor Blue 位图色。
+- 深色模式 accent 自动提亮（`Color.adaptive`），内容卡与 Canvas 至少保留一档明度差。
+
+## 液态玻璃
+
+玻璃分三层：背景 → 材质（模糊 + tint）→ 高光 / 描边 / 阴影。只用在需要“浮起来”的层：
+
+- 主窗口：摘要 hero、全部内容卡、浮动按钮、侧栏都走玻璃；卡片内部再垫 0.32 的白/深色薄纱（`harborCard` → `harborGlass`），这样深色壁纸不会把文字压暗，同时照片仍透得出来。顶部的「重新扫描 / 刷新全部」与布局切换器改用接近实色的 surface + 阴影，任何壁纸下都保持可读。
+- 菜单栏面板：整个面板是一块玻璃；macOS 26 直接使用 `NSGlassEffectView(.regular)`，SwiftUI 内容保持透明，让桌面颜色真正透上来；14/15 回退 `NSVisualEffectView`（`.hudWindow` + behind-window）。面板 26pt 连续圆角、无箭头、无边框窗口，贴菜单栏下方 8pt。**不要再在 SwiftUI 内容里叠一层 material + 表面色**，那会把玻璃压成不透明的浅灰卡片。
+- 尊重“降低透明度 / 提高对比度 / 减少动态”；离屏截图强制走材质分支（原生玻璃无法被 `cacheDisplay` 合成）。
+- 壁纸模式下 `harborOnPhoto` 环境值为 true：页面标题、分组标题与外观页分区标题改成白色 + 阴影；卡片本身仍是浅色玻璃，不跟随文字反色。
+
+### 菜单栏面板
+
+- 宽度 368pt，高度按内容自适应（约 424pt 起，最多 560pt，超出滚动）；头部 → 在线/总数 + 需要充电 → 分组设备 → 底部主界面/设置/退出。
+- 顶部不再显示平均电量 / 系统映射。左侧是 `在线数/总数`（含显示器），右侧是低于阈值的设备数；阈值默认 20%，可在「通用设置 → 菜单栏面板」改 10 / 15 / 20 / 25 / 30。
+- 设备行第二行以时间开头：`17:34 更新`；接收器在线但设备没有信号时显示 `接收器在线 · 25 小时无信号`；接收器断开时显示 `接收器未连接`；均按离线排序。没有读数时只显示 `尚未读取`。
+- AirPods / Beats 在第二行直接显示 `L 100% · R 100% · 盒 86%`，百分比取三者最低值；在线/离线都保留这行。离线设备在同组内排在线设备之后（主窗口与面板共用 `DeviceOrder`）。
+- 面板显示范围可选「全部设备」（默认）或「仅在线」；只过滤列表，顶部计数与充电提醒仍按全部设备统计。
+- **只显示电量**：2.4G / 蓝牙行没有系统映射开关；映射统一回主界面。显示器保留亮度 / 音量（紧凑的竖向小滑块）。
+- 打开/关闭是**一块整体的动效**：窗口 alpha 与玻璃表面的缩放共用同一条曲线（0.24s 进 / 0.16s 出），内部内容没有独立的淡入或弹簧动画，不会出现“卡片先展开、内容后浮现”的两段感。点外部、Esc、失焦或点主界面都会收起。
+
+## 设备状态与操作
+
+- 两个独立状态：`connected` 是接收器 / 主机的连接，`fresh` 是设备最近是否上报。`DeviceOrder.isOnline` 要求两者同时成立（显示器只看 `connected`）。
+- 离线文案由 `DeviceOrder.offlineState` 统一生成：接收器在线、设备离线时说明「25 小时没有收到信号 · 上次 22:58」；接收器断开时说明「接收器未连接」；避免把「接收器插着」误判成设备在线。
+- 右键设备：重命名、重新读取、删除。重命名只改显示名，写入 `DeviceDisplayNames`；删除把稳定 ID 写入 `HiddenDeviceIDs`，列表立即隐藏。
+- 「重新扫描」清空隐藏列表并重新 kick 引擎 / 蓝牙 / Apple 扫描，误删设备会回来；重命名保留。删除确认框里写明这一点。
+- AirPods 与 Beats 来自 `system_profiler SPBluetoothDataType -json`（左 / 右 / 盒字段），每 60 秒和手动刷新时更新；iPhone / Apple Watch 不提供电池字段，因此不显示。
+
+## 应用内壁纸与动效
+
+- 应用内壁纸：外观页选图，复制到 `~/Library/Application Support/BatteryHarbor/Background.<ext>`，路径与模糊 / 暗度写入 `UserDefaults`；原图移动或删除不影响。
+- 显示：`HarborCustomBackground` 负责 `scaledToFill`、模糊、暗度和品牌色渐变；`harborOnPhoto` 环境值让页面标题、分组标题改用白色 + 阴影，卡片仍是浅色玻璃。副标题与计数用 68% / 78% 白。
+- 动效统一在 `HarborMotion`：侧栏选中块用 `matchedGeometryEffect` 滑动（0.30 spring）、页面切换淡入 + 0.992 缩放（0.34 spring）、卡片 hover 1.004 抬升（0.22 spring）、列表按设备 ID 重排；电量数字用 `contentTransition(.numericText())`，圆环有自己的弹簧。
+- 颜色：`harborAmber = #FF9801`（数字 / 环 / 进度），`harborAmberText = #C46A00`（浅色面上的小号警告文字，深色模式 #FFB340）；红色 / 绿色不变。
+
+## 布局
+
+- 主窗口 1000×800（最小 920×640），侧栏 218pt，内容区 26pt 边距、17pt 模块间距。
+- 概览：接入情况 hero（设备数 / 平均电量 / 系统映射 / 最低电量 / 圆环）→ 显示器 → 2.4G → 蓝牙。
+- 侧栏「工作台」= 概览 + 动态分组。按连接方式：2.4G 设备 / 蓝牙设备 / 显示器；按设备类型：鼠标 / 键盘 / 耳机 / 手柄…，只显示非空分组，并按设备数量从多到少排列。「全部设备」页已移除，避免和概览重复；分组方式在「通用设置 → 侧栏分组」切换并持久化。
+- 设备布局：列表（默认）或卡片；两种模式共用同一套 `UIDevice` 和操作，切换只为展示服务。
+- 图标底 12% accent 的 squircle，设备行 64pt，卡片 15pt 圆角；数字用等宽数字字体。
+
+## 图标
+
+| 文件 | 用途 |
+| --- | --- |
+| `Assets/AppIcon.icns` | App 图标，含 16–1024 全尺寸 |
+| `design/brand/final/harbor-monochrome-1024.png` | 1024 母版（icns 的再生成源） |
+| `design/brand/final/reference-2026-11.png` | 定稿参考图（描边电池 + 实心海面 + 双帆小船） |
+| `Assets/MenuBarIcon.png` | 菜单栏 template，72×72（18pt @4x） |
+| `Assets/DeviceIcons/*.png` | 9 个设备类别字形，256×256，线性 Harbor Blue |
+| `design/brand/device-icons/*.svg` | 设备图标矢量源（24 格） |
+
+App 图标与主题色无关：它只使用纸白底与近黑字形，放到浅色/深色 Dock、Finder、面板头部都成立。主题里的 Harbor Blue / Lagoon / Coral / Iris 仍然只作用于应用内 UI。
+
+### 菜单栏
+
+- **15.5 × 8.5pt 的可见墨迹**（画布 18pt），template image：系统只取 alpha，浅色/深色自动着色，不需要两套资源。
+- 结构：横向电池轮廓 + 右端端子 + 下半部实心海面带波浪顶边。线宽 1.4pt。18pt 下船会糊成一个点，因此菜单栏版本省略船，只保留电池与海面。
+- 设计稿：`design/brand/icons/menubar/menu-plain-72.png`（上线稿）与 `menu-boat-72.png`（带船对照）；`menu-proof.png` 含浅色/深色 2× 实际尺寸。
+- 类别图标在菜单栏里不使用彩色版本。
+
+### 设备类别
+
+设备图标采用**线性语言**：24 格坐标系、1.4 线宽（约为图标本体的 11%）、圆头圆角。源文件是单色线性 PNG；`DeviceGlyph` 用 `.renderingMode(.template)` 渲染，由当前主题着色，因此同一套资源能覆盖四套主题和深色模式。几何参考 [Lucide](https://lucide.dev)（ISC 许可）的设备图标，并按项目线宽重绘；每个图标只保留必要结构（鼠标的顶边连线与滚轮、键盘两行键位、手柄十字键加两点、耳机头梁加耳罩、显示器支架）。
+
+`DeviceIcon` 把类别映射到资源，未知类别回退到 SF Symbol：
+
+| 类别 | 资源 |
+| --- | --- |
+| Mouse | `mouse` |
+| Keyboard | `keyboard` |
+| Display | `display` |
+| Gamepad | `gamepad` |
+| Headset / Headphones / Audio | `headset` |
+| Speaker | `speaker` |
+| Camera | `camera` |
+| Trackpad | `trackpad` |
+| Receiver / System | `dongle` |
+
+## 再生成
+
+```sh
+# 矢量母版（1024，含帆船）
+swift design/brand/tools/appicon.swift master design/brand/final/harbor-monochrome-1024.png
+
+# 逐尺寸渲染图标集（≥128px 带帆船，≤64px 只留潮线）→ icns
+swift design/brand/tools/appicon.swift iconset design/brand/final/AppIcon.iconset
+iconutil -c icns design/brand/final/AppIcon.iconset -o Assets/AppIcon.icns
+
+# 菜单栏 template（72 / 36 px）与光学尺寸对比板
+swift design/brand/tools/menubar.swift design/brand/icons/menubar
+cp design/brand/icons/menubar/menu-plain-72.png Assets/MenuBarIcon.png
+
+# README 截图（在图形会话中）
+# $APP --snapshot-demo docs/assets/main-window.png
+# $APP --snapshot-panel-demo docs/assets/status-panel.png
+# $APP --theme lagoon --layout cards --snapshot-demo docs/assets/main-window-cards.png
+
+# README 横幅与展示板
+cd design/brand
+swiftc -module-cache-path /tmp/mc -O tools/render.swift -o tools/render
+./tools/render hero hero/harborblue-mono.png final/harbor-monochrome-1024.png harborblue \
+  "Every battery, one harbor." "2.4G · Bluetooth · DDC · macOS menu bar"
+sips -z 520 1600 hero/harborblue-mono.png --out ../../docs/assets/hero.png
+```
+
+`design/brand/tools/appicon.swift` 负责母版、iconset 与对比板；`menubar.swift` 负责菜单栏字形和 2× 光学尺寸板。两者都输出精确像素尺寸，不依赖屏幕缩放。
+
+## 设计过程
+
+- 三个方向（Beacon / Berth / Tide）与取舍见 `design/brand/BRIEF.md`。
+- 2026-11 的单色改版：先用 `codex/gpt-image-2` 出了四个方向（实心电池 + 港湾水面/帆船、舷窗帆船、灯塔电池、泊位口），再用 `qwen-image-3.0-pro` 与 `wan2.7-image-pro` 复刻「电池 + 水面 + 帆船」。
+- 定稿以参考图 `design/brand/final/reference-2026-11.png` 为准：**描边电池 + 实心海面 + 双帆小船**（属于 qwen / wan 的线框家族，而不是 GPT 的实心剪影）。
+- 定稿用矢量重画（`appicon.swift` 的 `vectorIcon`），每个尺寸独立渲染：64px 及以上保留小船，32 / 16px 省略；菜单栏 18pt 同样省略小船。生成稿只用于方向对比，留在 `design/brand/icons/`。
+
+## 参考
+
+- [Apple：使用图标制作器创建 App 图标](https://developer.apple.com/cn/documentation/xcode/creating-your-app-icon-using-icon-composer)
+- [Bjango：Designing macOS menu bar extras](https://bjango.com/articles/designingmenubarextras/)

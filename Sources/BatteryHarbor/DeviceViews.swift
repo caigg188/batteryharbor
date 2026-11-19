@@ -1,0 +1,575 @@
+import SwiftUI
+import BatteryHarborCore
+
+private func levelTint(_ device: UIDevice, _ palette: ThemePalette) -> Color {
+    HarborColor.battery(percent: device.percent)
+}
+
+struct HarborAppMark: View {
+    var size: CGFloat = 34
+
+    private static let icon: NSImage? = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: url) { return image }
+        #if DEBUG
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        if let image = NSImage(contentsOf: root.appendingPathComponent("Assets/AppIcon.icns")) {
+            return image
+        }
+        #endif
+        return nil
+    }()
+
+    var body: some View {
+        if let image = Self.icon {
+            Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                .fill(Color(hex: 0x0B1220))
+                .overlay(Image(systemName: "battery.75percent")
+                    .font(.system(size: size * 0.5, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x6E9BFF)))
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: - Hero
+
+struct HarborHeroCard: View {
+    @ObservedObject var store: DeviceStore
+    let palette: ThemePalette
+    @Environment(\.colorScheme) private var scheme
+
+    private var percents: [Int] { store.all.compactMap(\.percent) }
+    private var average: Int {
+        percents.isEmpty ? 0 : percents.reduce(0, +) / percents.count
+    }
+    private var lowest: Int? { percents.min() }
+    private var statusText: String {
+        if store.all.isEmpty { return "等待设备" }
+        if store.needsReadAuthorization || store.needsShortcutAuthorization { return "有设备需要授权" }
+        if let lowest, lowest <= 20 { return "有设备电量偏低" }
+        return "全部设备状态良好"
+    }
+    private var statusTint: Color {
+        if store.all.isEmpty { return .secondary }
+        if store.needsReadAuthorization || store.needsShortcutAuthorization { return .harborAmberText }
+        if let lowest, lowest <= 20 { return .harborAmberText }
+        return .harborGreen
+    }
+    private var breakdown: String {
+        "\(store.wireless.count) 台 2.4G · \(store.bluetooth.count) 台蓝牙 · \(store.displays.count) 台显示器"
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle().fill(statusTint).frame(width: 6, height: 6)
+                        .shadow(color: statusTint.opacity(0.5), radius: 3)
+                    Text(statusText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(statusTint)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(store.all.count)")
+                        .font(.system(size: 40, weight: .bold).monospacedDigit())
+                        .foregroundStyle(HarborColor.ink)
+                        .contentTransition(.numericText())
+                    Text("台设备已接入")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(HarborColor.secondary)
+                }
+                Text(breakdown)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(HarborColor.tertiary)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 14) {
+                heroMetric(value: "\(average)%", label: "平均电量",
+                           tint: HarborColor.battery(percent: average))
+                heroMetric(value: "\(store.mappedCount)", label: "系统映射", tint: palette.accent)
+                heroMetric(value: lowest.map { "\($0)%" } ?? "—", label: "最低电量",
+                           tint: HarborColor.battery(percent: lowest))
+            }
+            HarborRing(progress: Double(average) / 100,
+                       tint: HarborColor.battery(percent: average))
+                .overlay {
+                    VStack(spacing: 0) {
+                        Text("\(average)%")
+                            .font(.system(size: 16, weight: .bold).monospacedDigit())
+                            .foregroundStyle(HarborColor.ink)
+                            .contentTransition(.numericText())
+                        Text("平均")
+                            .font(.system(size: 7.5))
+                            .foregroundStyle(HarborColor.tertiary)
+                    }
+                }
+                .layoutPriority(1)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .harborGlass(radius: 22, tint: .white, tintOpacity: 0.44, shadow: 0.10)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func heroMetric(value: String, label: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.system(size: 20, weight: .bold).monospacedDigit())
+                .foregroundStyle(tint)
+                .contentTransition(.numericText())
+            Text(label)
+                .font(.system(size: 8.5, weight: .medium))
+                .foregroundStyle(HarborColor.secondary)
+        }
+    }
+}
+
+// MARK: - Display
+
+struct HarborDisplayCard: View {
+    @ObservedObject var store: DeviceStore
+    let device: UIDevice
+    let palette: ThemePalette
+    var compact = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 7) {
+                    displayIdentity(size: 28, nameSize: 10.5)
+                    VStack(spacing: 5) {
+                        slider("sun.max", value: device.brightness, enabled: device.brightnessEnabled, code: 0x10)
+                        slider("speaker.wave.2", value: device.volume, enabled: device.volumeEnabled, code: 0x62)
+                    }
+                    .padding(.leading, 1)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .harborCard(radius: 13)
+            } else {
+                HStack(spacing: 15) {
+                    HarborIconTile(device: device, size: 42, tint: palette.accent)
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text(device.name).font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(HarborColor.ink).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Circle().fill(device.connected ? Color.harborGreen : Color.secondary)
+                                .frame(width: 4.5, height: 4.5)
+                            Text(device.scanning ? "正在读取显示器…"
+                                 : (device.connected ? "已连接 · DDC 硬件控制" : "显示器未连接"))
+                                .font(.system(size: 10)).foregroundStyle(HarborColor.secondary)
+                                .lineLimit(1)
+                        }
+                        Text("亮度与音量通过 DDC/CI 直接控制")
+                            .font(.system(size: 9)).foregroundStyle(HarborColor.tertiary).lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    VStack(spacing: 8) {
+                        slider("sun.max", value: device.brightness, enabled: device.brightnessEnabled, code: 0x10, width: 150)
+                        slider("speaker.wave.2", value: device.volume, enabled: device.volumeEnabled, code: 0x62, width: 150)
+                    }
+                    VStack(spacing: 2) {
+                        HarborSwitch(isOn: Binding(get: { device.mapped },
+                                                   set: { store.setMapping($0, for: device) }),
+                                     tint: palette.accent, label: "媒体键")
+                        Text("媒体键").font(.system(size: 8.5)).foregroundStyle(HarborColor.tertiary)
+                    }
+                    .frame(width: 42)
+                    .help("开启后媒体键与内建亮度变化会同步到这台显示器")
+                    Button { store.refresh(device) } label: {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 11))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(HarborColor.secondary)
+                    .help("重新发现显示器并读取亮度、音量")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .harborCard()
+            }
+        }
+    }
+
+    private func displayIdentity(size: CGFloat, nameSize: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            HarborIconTile(device: device, size: size, tint: palette.accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name).font(.system(size: nameSize, weight: .semibold))
+                    .foregroundStyle(HarborColor.ink).lineLimit(1)
+                HStack(spacing: 4) {
+                    Circle().fill(device.connected ? Color.harborGreen : Color.secondary)
+                        .frame(width: 4, height: 4)
+                    Text(device.scanning ? "正在读取…" : (device.connected ? "DDC 已读取" : "未连接"))
+                        .font(.system(size: 8.5)).foregroundStyle(HarborColor.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+        }
+    }
+
+    private func slider(_ symbol: String, value: Double?, enabled: Bool, code: UInt8,
+                        width: CGFloat? = nil) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(HarborColor.secondary)
+                .frame(width: 13)
+            HarborSlider(value: Binding(get: { value ?? 0 },
+                                        set: { store.setDisplay(device, code: code, percent: $0) }),
+                         tint: palette.accent, enabled: enabled,
+                         label: symbol == "sun.max" ? "显示器亮度" : "显示器音量")
+                .frame(width: width)
+            Text(enabled ? String(format: "%.0f%%", value ?? 0) : "—")
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(enabled ? HarborColor.secondary : HarborColor.tertiary)
+                .frame(width: 30, alignment: .trailing)
+        }
+        .help(symbol == "sun.max" ? "显示器亮度" : "显示器音量")
+    }
+}
+
+// MARK: - Device row / card
+
+struct HarborDeviceRow: View {
+    @ObservedObject var store: DeviceStore
+    let device: UIDevice
+    let palette: ThemePalette
+    var showMapping = true
+    @State private var hover = false
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var draftName = ""
+    @Environment(\.colorScheme) private var scheme
+
+    private var tint: Color { levelTint(device, palette) }
+    private var offline: (status: String, detail: String, compact: String)? {
+        DeviceOrder.offlineState(device)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HarborIconTile(device: device, size: 36,
+                           tint: device.connected ? palette.accent : HarborColor.secondary)
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(device.name).font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(HarborColor.ink).lineLimit(1)
+                Text(offline?.status ?? (device.batteryDetail != nil
+                                         ? (device.connected ? "系统蓝牙 · 已连接" : "系统蓝牙 · 未连接")
+                                         : (device.status.isEmpty ? (device.connected ? "已连接" : "未连接") : device.status)))
+                    .font(.system(size: 9.5, weight: offline == nil ? .regular : .medium))
+                    .foregroundStyle(offline == nil ? HarborColor.secondary : Color.harborAmberText)
+                    .lineLimit(1)
+                if let offline {
+                    Text(offline.detail).font(.system(size: 8.5))
+                        .foregroundStyle(HarborColor.tertiary).lineLimit(1)
+                } else if let detail = device.batteryDetail {
+                    Text(detail).font(.system(size: 8.5))
+                        .foregroundStyle(HarborColor.tertiary).lineLimit(1)
+                } else if !device.status.contains("上次读取") && !device.status.contains("更新于") {
+                    Text(device.caption).font(.system(size: 8.5))
+                        .foregroundStyle(HarborColor.tertiary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 10)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(device.percent.map { "\($0)%" } ?? "—")
+                    .font(.system(size: 19, weight: .bold).monospacedDigit())
+                    .foregroundStyle(tint)
+                    .contentTransition(.numericText())
+                HarborLevelBar(percent: device.percent, color: tint, height: 3, width: 64)
+            }
+            if showMapping && device.selectable && !device.isBluetooth {
+                VStack(spacing: 2) {
+                    HarborSwitch(isOn: Binding(get: { device.mapped },
+                                               set: { store.setMapping($0, for: device) }),
+                                 tint: palette.accent, label: "映射")
+                    Text("映射").font(.system(size: 8.5)).foregroundStyle(HarborColor.tertiary)
+                }
+                .frame(width: 40)
+                .help("把电量发布到 macOS 系统电池组件")
+            }
+            if !device.isBluetooth {
+                Button { store.refresh(device) } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 10.5))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(HarborColor.tertiary)
+                .disabled(!device.connected)
+                .help("刷新此设备电量")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 64)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.accent.opacity(hover ? 0.045 : 0))
+                .padding(.horizontal, 4)
+        }
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button {
+                draftName = device.name
+                renaming = true
+            } label: { Label("重命名…", systemImage: "pencil") }
+            Button { store.refresh(device) } label: { Label("重新读取", systemImage: "arrow.clockwise") }
+            Divider()
+            Button(role: .destructive) { deleting = true } label: { Label("删除设备", systemImage: "trash") }
+        }
+        .sheet(isPresented: $renaming) {
+            RenameDeviceSheet(store: store, device: device, palette: palette)
+        }
+        .confirmationDialog("删除“\(device.name)”？", isPresented: $deleting, titleVisibility: .visible) {
+            Button("删除设备", role: .destructive) { store.deleteDevice(device) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后可以在页面右上角用「重新扫描」找回。")
+        }
+    }
+}
+
+struct HarborDeviceCard: View {
+    @ObservedObject var store: DeviceStore
+    let device: UIDevice
+    let palette: ThemePalette
+    var showMapping = true
+    @Environment(\.colorScheme) private var scheme
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var draftName = ""
+    @State private var hover = false
+
+    private var tint: Color { levelTint(device, palette) }
+    private var offline: (status: String, detail: String, compact: String)? {
+        DeviceOrder.offlineState(device)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 9) {
+                HarborIconTile(device: device, size: 32,
+                               tint: device.connected ? palette.accent : HarborColor.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.name).font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(HarborColor.ink).lineLimit(1)
+                    Text(offline?.status ?? (device.batteryDetail != nil
+                                             ? (device.connected ? "系统蓝牙 · 已连接" : "系统蓝牙 · 未连接")
+                                             : (device.status.isEmpty ? (device.connected ? "已连接" : "未连接") : device.status)))
+                        .font(.system(size: 9, weight: offline == nil ? .regular : .medium))
+                        .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text(device.percent.map { "\($0)%" } ?? "—")
+                    .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    .foregroundStyle(tint)
+                    .contentTransition(.numericText())
+            }
+            HarborLevelBar(percent: device.percent, color: tint, height: 3)
+            HStack(spacing: 6) {
+                Text(device.batteryDetail ?? offline?.compact ?? device.chargeText)
+                    .font(.system(size: 9))
+                    .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
+                    .lineLimit(1)
+                Spacer()
+                if showMapping && device.selectable && !device.isBluetooth {
+                    Text("映射").font(.system(size: 9, weight: .medium)).foregroundStyle(HarborColor.secondary)
+                    HarborSwitch(isOn: Binding(get: { device.mapped },
+                                               set: { store.setMapping($0, for: device) }),
+                                 tint: palette.accent, label: "映射")
+                }
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .harborCard(radius: 15)
+        .scaleEffect(hover ? 1.004 : 1)
+        .animation(HarborMotion.hover, value: hover)
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button {
+                draftName = device.name
+                renaming = true
+            } label: { Label("重命名…", systemImage: "pencil") }
+            Button { store.refresh(device) } label: { Label("重新读取", systemImage: "arrow.clockwise") }
+            Divider()
+            Button(role: .destructive) { deleting = true } label: { Label("删除设备", systemImage: "trash") }
+        }
+        .sheet(isPresented: $renaming) {
+            RenameDeviceSheet(store: store, device: device, palette: palette)
+        }
+        .confirmationDialog("删除“\(device.name)”？", isPresented: $deleting, titleVisibility: .visible) {
+            Button("删除设备", role: .destructive) { store.deleteDevice(device) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后可以在页面右上角用「重新扫描」找回。")
+        }
+    }
+}
+
+struct HarborDeviceCollection: View {
+    @ObservedObject var store: DeviceStore
+    let devices: [UIDevice]
+    let palette: ThemePalette
+    let layout: DeviceLayout
+    var showMapping = true
+
+    /// Offline devices always sit below the live ones inside the same section.
+    private var ordered: [UIDevice] { DeviceOrder.sorted(devices) }
+
+    private var columns: [GridItem] {
+        if ordered.count == 1 {
+            return [GridItem(.flexible())]
+        }
+        return [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    }
+
+    var body: some View {
+        Group {
+            if ordered.isEmpty {
+                HarborEmptyState(symbol: "dot.radiowaves.left.and.right",
+                                 title: "未发现设备",
+                                 detail: "插入 2.4G 接收器或连接蓝牙键鼠后会自动出现")
+            } else if layout == .list {
+                VStack(spacing: 0) {
+                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, device in
+                        if index > 0 {
+                            Divider().overlay(HarborColor.hairline).padding(.leading, 62)
+                        }
+                        HarborDeviceRow(store: store, device: device, palette: palette,
+                                        showMapping: showMapping)
+                    }
+                }
+                .harborCard()
+            } else {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(ordered) { device in
+                        HarborDeviceCard(store: store, device: device, palette: palette,
+                                         showMapping: showMapping)
+                    }
+                }
+            }
+        }
+        .animation(HarborMotion.list, value: ordered.map(\.id))
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: layout)
+    }
+}
+
+struct RenameDeviceSheet: View {
+    @ObservedObject var store: DeviceStore
+    let device: UIDevice
+    let palette: ThemePalette
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @FocusState private var focused: Bool
+
+    init(store: DeviceStore, device: UIDevice, palette: ThemePalette) {
+        self.store = store
+        self.device = device
+        self.palette = palette
+        _name = State(initialValue: device.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                HarborIconTile(device: device, size: 32, tint: palette.accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("重命名设备").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(HarborColor.ink)
+                    Text("只改显示名称，不影响设备识别、映射或电量读取。")
+                        .font(.system(size: 9.5)).foregroundStyle(HarborColor.tertiary)
+                }
+            }
+            TextField("设备名称", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+                .focused($focused)
+            Text("留空保存会恢复设备原名。")
+                .font(.system(size: 9)).foregroundStyle(HarborColor.tertiary)
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(HarborGlassButtonStyle(height: 27))
+                Button("保存") {
+                    store.renameDevice(device, to: name)
+                    dismiss()
+                }
+                .buttonStyle(HarborPrimaryButtonStyle(tint: palette.accent, height: 27))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+        .onAppear { focused = true }
+    }
+}
+
+struct HarborEmptyState: View {
+    var symbol: String
+    var title: String
+    var detail: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(HarborColor.tertiary)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(HarborColor.ink.opacity(0.05)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(HarborColor.ink)
+                Text(detail).font(.system(size: 9.5)).foregroundStyle(HarborColor.tertiary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .harborCard()
+    }
+}
+
+// MARK: - Layout switcher
+
+struct HarborLayoutSwitcher: View {
+    @ObservedObject var appearance: AppearanceStore
+    let palette: ThemePalette
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(DeviceLayout.allCases) { layout in
+                Button {
+                    appearance.setLayout(layout)
+                } label: {
+                    Image(systemName: layout.symbol)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(appearance.layout == layout ? palette.textColor(for: scheme)
+                                                                     : HarborColor.tertiary)
+                        .frame(width: 24, height: 20)
+                        .background {
+                            if appearance.layout == layout {
+                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    .fill(palette.tintedSurface(for: scheme))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(layout.detail)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+            .fill(HarborColor.surface.opacity(scheme == .dark ? 0.72 : 0.96)))
+        .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+            .strokeBorder(HarborColor.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
+    }
+}

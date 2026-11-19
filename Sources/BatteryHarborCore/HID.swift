@@ -1,0 +1,160 @@
+import Foundation
+import IOKit
+import IOKit.hid
+
+/// A discovered HID interface plus its live IOHIDDevice handle.
+public struct HIDDevice {
+    public let info: HIDDeviceInfo
+    public let handle: IOHIDDevice
+}
+
+public enum HIDEnumerator {
+    /// Every HID device the system currently exposes, with the parent interface number.
+    public static func all() -> [HIDDevice] {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
+        IOHIDManagerSetDeviceMatching(manager, nil)
+        var result: [HIDDevice] = []
+        if let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> {
+            for device in devices {
+                guard let info = describe(device) else { continue }
+                result.append(HIDDevice(info: info, handle: device))
+            }
+        }
+        return result
+    }
+
+    /// Reads the properties the receiver tables match on.
+    public static func describe(_ device: IOHIDDevice) -> HIDDeviceInfo? {
+        func value(_ key: String) -> AnyObject? {
+            IOHIDDeviceGetProperty(device, key as CFString)
+        }
+        guard let vendor = value(kIOHIDVendorIDKey) as? NSNumber,
+              let product = value(kIOHIDProductIDKey) as? NSNumber else { return nil }
+        let interface = IORegistryEntrySearchCFProperty(IOHIDDeviceGetService(device), "IOService",
+                                                        "bInterfaceNumber" as CFString, kCFAllocatorDefault,
+                                                        IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents))
+        return HIDDeviceInfo(
+            vendorID: vendor.uint16Value,
+            productID: product.uint16Value,
+            product: value(kIOHIDProductKey) as? String,
+            transport: value(kIOHIDTransportKey) as? String ?? "",
+            usagePage: (value(kIOHIDPrimaryUsagePageKey) as? NSNumber)?.uint16Value ?? 0,
+            usage: (value(kIOHIDPrimaryUsageKey) as? NSNumber)?.uint16Value ?? 0,
+            locationID: (value(kIOHIDLocationIDKey) as? NSNumber)?.uint32Value ?? 0,
+            interfaceNumber: (interface as? NSNumber)?.intValue,
+            reportDescriptor: value(kIOHIDReportDescriptorKey) as? Data ?? Data()
+        )
+    }
+}
+
+/// Request/response channel over one HID interface. Replies are matched by the caller, so a
+/// stale answer cannot be mistaken for the current one when the caller verifies (see
+/// `exchangeVerified`).
+public final class HIDChannel {
+    private let device: IOHIDDevice
+    private var frames: [(reportID: UInt32, data: Data)] = []
+    private var opened = false
+    private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 1024)
+    private var inputHandler: ((UInt32, Data) -> Void)?
+
+    public var allowedInputReports: Set<UInt32> = []
+    public private(set) var lastError: IOReturn = 0
+    /// Polled while waiting for a reply, so a shutdown does not have to wait out a timeout.
+    public var isCancelled: (() -> Bool)?
+
+    public init(device: IOHIDDevice) {
+        self.device = device
+        IOHIDDeviceRegisterInputReportCallback(device, buffer, 1024, { context, result, _, _, reportID, pointer, length in
+            guard let context else { return }
+            let channel = Unmanaged<HIDChannel>.fromOpaque(context).takeUnretainedValue()
+            channel.receive(result: result, reportID: reportID, pointer: pointer, length: length)
+        }, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    deinit {
+        // Close before freeing: `buffer` is the storage the device's input-report callback
+        // writes into, and the device stays scheduled on a run loop until it is closed.
+        close()
+        buffer.deallocate()
+    }
+
+    private func receive(result: IOReturn, reportID: UInt32, pointer: UnsafeMutablePointer<UInt8>, length: Int) {
+        guard result == kIOReturnSuccess, length > 0, length <= 1024 else { return }
+        if !allowedInputReports.isEmpty && !allowedInputReports.contains(reportID) { return }
+        let data = Data(bytes: pointer, count: length)
+        if ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
+            FileHandle.standardError.write("frame id=\(String(format: "%02x", reportID)) len=\(length) \(data.map { String(format: "%02x", $0) }.joined(separator: " "))\n".data(using: .utf8)!)
+        }
+        inputHandler?(reportID, data)
+        if frames.count < 64 { frames.append((reportID, data)) }
+    }
+
+    public func setInputHandler(_ handler: ((UInt32, Data) -> Void)?) { inputHandler = handler }
+
+    public func open() -> Bool {
+        guard !opened else { return true }
+        lastError = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        guard lastError == kIOReturnSuccess else { return false }
+        opened = true
+        IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+        return true
+    }
+
+    public func close() {
+        guard opened else { return }
+        IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        opened = false
+    }
+
+    /// Writes `payload` as an output report and waits for a matching input report.
+    /// The report ID is the first byte of the buffer, which these receivers require.
+    public func exchange(reportID: UInt8, payload: Data, timeout: TimeInterval = 0.65,
+                         match: (UInt32, Data) -> Bool) -> (reportID: UInt32, data: Data)? {
+        guard opened, isCancelled?() != true else { return nil }
+        frames.removeAll()
+        var packet = Data()
+        if reportID != 0 { packet.append(reportID) }
+        packet.append(payload)
+        lastError = packet.withUnsafeBytes { raw in
+            IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(reportID), raw.bindMemory(to: UInt8.self).baseAddress!, CFIndex(packet.count))
+        }
+        guard lastError == kIOReturnSuccess else { return nil }
+        let deadline = CFAbsoluteTimeGetCurrent() + timeout
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            CFRunLoopRunInMode(.defaultMode, 0.02, true)
+            if isCancelled?() == true { frames.removeAll(); lastError = kIOReturnAborted; return nil }
+            if let hit = frames.first(where: { match($0.reportID, $0.data) }) { return (hit.reportID, hit.data) }
+            frames.removeAll()
+        }
+        lastError = kIOReturnTimeout
+        return nil
+    }
+
+    /// Some receivers release a reply only after the next OUT report, so the first answer can
+    /// belong to the previous request. Drain with a short identical send, then keep the answer
+    /// to a second, identical read-only query.
+    public func exchangeVerified(reportID: UInt8, payload: Data, timeout: TimeInterval = 0.3,
+                                 match: (UInt32, Data) -> Bool) -> (reportID: UInt32, data: Data)? {
+        _ = exchange(reportID: reportID, payload: payload, timeout: min(0.08, timeout), match: match)
+        if let reply = exchange(reportID: reportID, payload: payload, timeout: timeout, match: match) { return reply }
+        return exchange(reportID: reportID, payload: payload, timeout: timeout, match: match)
+    }
+
+    public func featureQuery(_ query: Data, reportID: UInt8 = 0, delay: TimeInterval = 0.05) -> Data? {
+        guard opened, isCancelled?() != true, !query.isEmpty, query.count + 1 <= 1024 else { return nil }
+        var packet = Data()
+        if reportID != 0 { packet.append(reportID) }
+        packet.append(query)
+        lastError = packet.withUnsafeBytes { raw in
+            IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, CFIndex(reportID), raw.bindMemory(to: UInt8.self).baseAddress!, CFIndex(packet.count))
+        }
+        guard lastError == kIOReturnSuccess else { return nil }
+        CFRunLoopRunInMode(.defaultMode, delay, false)
+        var reply = [UInt8](repeating: 0, count: 512)
+        reply[0] = reportID
+        var length = packet.count
+        lastError = IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, CFIndex(reportID), &reply, &length)
+        return lastError == kIOReturnSuccess ? Data(reply.prefix(length)) : nil
+    }
+}

@@ -1,0 +1,177 @@
+import Foundation
+
+/// User defaults and stable identifiers.
+public enum Preferences {
+    public static let bundleIdentifier = "io.github.caigg188.batteryharbor"
+    public static let identityPrefix = "app.batteryharbor."
+
+    public static let intervalKey = "ReportInterval"
+    public static let autoStartKey = "AutoStartEnabled"
+    public static let mappedKey = "MappedDevices"
+    public static let knownKey = "KnownDevices"
+    public static let samplesKey = "CachedReadings"
+    public static let bluetoothKey = "BluetoothBatteryCache"
+    public static let themePresetKey = "ThemePreset"
+    public static let themeCustomHexKey = "ThemeCustomHex"
+    public static let deviceLayoutKey = "DeviceLayoutStyle"
+    public static let deviceGroupingKey = "DeviceGroupingStyle"
+    public static let chargeThresholdKey = "ChargeReminderThreshold"
+    public static let panelScopeKey = "PanelDeviceScope"
+    public static let hiddenDevicesKey = "HiddenDeviceIDs"
+    public static let deviceNamesKey = "DeviceDisplayNames"
+    public static let backgroundImagePathKey = "BackgroundImagePath"
+    public static let backgroundBlurKey = "BackgroundBlur"
+    public static let backgroundDimKey = "BackgroundDim"
+    public static var interval: TimeInterval {
+        get { ReportPolicy.interval(UserDefaults.standard.object(forKey: intervalKey)) }
+        set { UserDefaults.standard.set(newValue, forKey: intervalKey) }
+    }
+    public static var autoStart: Bool {
+        get { UserDefaults.standard.bool(forKey: autoStartKey) }
+        set { UserDefaults.standard.set(newValue, forKey: autoStartKey) }
+    }
+    public static var themePreset: String {
+        get { UserDefaults.standard.string(forKey: themePresetKey) ?? "harbor" }
+        set { UserDefaults.standard.set(newValue, forKey: themePresetKey) }
+    }
+    public static var themeCustomHex: UInt32? {
+        get {
+            guard let number = UserDefaults.standard.object(forKey: themeCustomHexKey) as? NSNumber else {
+                return nil
+            }
+            return number.uint32Value
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(Int(newValue), forKey: themeCustomHexKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: themeCustomHexKey)
+            }
+        }
+    }
+    public static var deviceLayout: String {
+        get { UserDefaults.standard.string(forKey: deviceLayoutKey) ?? "list" }
+        set { UserDefaults.standard.set(newValue, forKey: deviceLayoutKey) }
+    }
+    public static var deviceGrouping: String {
+        get { UserDefaults.standard.string(forKey: deviceGroupingKey) ?? "connection" }
+        set { UserDefaults.standard.set(newValue, forKey: deviceGroupingKey) }
+    }
+    /// Devices below this percentage are counted in the menu bar panel as "needs charging".
+    public static var chargeReminderThreshold: Int {
+        get {
+            let value = UserDefaults.standard.integer(forKey: chargeThresholdKey)
+            return value == 0 ? 20 : value
+        }
+        set { UserDefaults.standard.set(newValue, forKey: chargeThresholdKey) }
+    }
+    public static var panelScope: String {
+        get { UserDefaults.standard.string(forKey: panelScopeKey) ?? "all" }
+        set { UserDefaults.standard.set(newValue, forKey: panelScopeKey) }
+    }
+    /// Device IDs hidden by the user. "Rescan" clears this set so deleted devices return.
+    public static var hiddenDeviceIDs: [String] {
+        get { UserDefaults.standard.stringArray(forKey: hiddenDevicesKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: hiddenDevicesKey) }
+    }
+    /// Display-name overrides keyed by stable device ID.
+    public static var deviceNames: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: deviceNamesKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: deviceNamesKey) }
+    }
+    public static var backgroundImagePath: String? {
+        get { UserDefaults.standard.string(forKey: backgroundImagePathKey) }
+        set { UserDefaults.standard.set(newValue, forKey: backgroundImagePathKey) }
+    }
+    public static var backgroundBlur: Double {
+        get {
+            UserDefaults.standard.object(forKey: backgroundBlurKey) == nil
+                ? 0 : UserDefaults.standard.double(forKey: backgroundBlurKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: backgroundBlurKey) }
+    }
+    public static var backgroundDim: Double {
+        get {
+            UserDefaults.standard.object(forKey: backgroundDimKey) == nil
+                ? 0.30 : UserDefaults.standard.double(forKey: backgroundDimKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: backgroundDimKey) }
+    }
+    public static func mapped(_ identity: String) -> Bool {
+        (UserDefaults.standard.dictionary(forKey: mappedKey)?[identity] as? NSNumber)?.boolValue ?? false
+    }
+    public static func setMapped(_ identity: String, _ enabled: Bool) {
+        var choices = UserDefaults.standard.dictionary(forKey: mappedKey) ?? [:]
+        choices[identity] = enabled
+        UserDefaults.standard.set(choices, forKey: mappedKey)
+    }
+}
+
+/// Publishes accessory batteries through the public IOKit power-source SPI so the system
+/// battery menu can show them, exactly like the previous implementation did.
+public final class PowerSourcePublisher {
+    private typealias CreateFn = @convention(c) (UnsafeMutablePointer<Unmanaged<CFTypeRef>?>?) -> Int32
+    private typealias SetFn = @convention(c) (Unmanaged<CFTypeRef>?, CFDictionary) -> Int32
+    private typealias ReleaseFn = @convention(c) (Unmanaged<CFTypeRef>?) -> Void
+
+    private let create: CreateFn?
+    private let set: SetFn?
+    private let release: ReleaseFn?
+    private var handles: [String: Unmanaged<CFTypeRef>] = [:]
+
+    public init() {
+        let library = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY)
+        func symbol<T>(_ name: String, as type: T.Type) -> T? {
+            library.flatMap { dlsym($0, name) }.map { unsafeBitCast($0, to: T.self) }
+        }
+        // Every symbol has to come from the IOKit handle: `dlsym(nil, …)` does not see this
+        // family (measured: all three resolve through the handle and none through nil).
+        create = symbol("IOPSCreatePowerSource", as: CreateFn.self)
+        set = symbol("IOPSSetPowerSourceDetails", as: SetFn.self)
+        release = symbol("IOPSReleasePowerSource", as: ReleaseFn.self)
+    }
+
+    /// Without a release symbol a withdrawn accessory would stay in the system battery menu
+    /// for the rest of the session, so the resolution result is worth asserting in tests.
+    var canRelease: Bool { release != nil }
+    var liveSourceCount: Int { handles.count }
+
+    deinit {
+        for handle in handles.values { release?(handle) }
+    }
+
+    @discardableResult
+    public func publish(identity: String, name: String, category: String, reading: BatteryReading) -> Bool {
+        guard let create, let set else { return false }
+        // A device on a cable reports charging without a level. Publishing that as 0 % would
+        // put a permanently empty accessory (and its low-battery warning) in the system menu.
+        guard let percent = reading.percent else { return false }
+        var handle = handles[identity]
+        if handle == nil {
+            var created: Unmanaged<CFTypeRef>?
+            guard create(&created) == 0, let created else { return false }
+            handle = created
+            handles[identity] = created
+        }
+        let details: [String: Any] = [
+            "Name": name,
+            "Type": "Accessory Source",
+            "Accessory Category": category,
+            "Accessory Identifier": identity,
+            "Transport Type": "USB",
+            "Current Capacity": percent,
+            "Max Capacity": 100,
+            "Power Source State": reading.charging ? "AC Power" : "Battery Power",
+            "Is Charging": reading.charging,
+            "Is Charged": !reading.charging && reading.full,
+            "Is Present": true,
+            "Low Warn Level": 15,
+        ]
+        return set(handle, details as CFDictionary) == 0
+    }
+
+    public func withdraw(identity: String) {
+        guard let handle = handles.removeValue(forKey: identity) else { return }
+        release?(handle)
+    }
+}

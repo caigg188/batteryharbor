@@ -1,0 +1,455 @@
+import AppKit
+import SwiftUI
+import BatteryHarborCore
+
+private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.0"
+
+// MARK: - Headless commands (used by scripts and for verification)
+
+private func dumpJSON(_ engine: BatteryEngine, displays: DisplayController, bluetooth: BluetoothBattery) {
+    func entry(_ row: WirelessRow) -> [String: Any] {
+        var item: [String: Any] = ["name": row.name, "identity": row.id, "physical": row.physical,
+                                   "category": row.category, "status": row.status,
+                                   "connected": row.connected, "fresh": row.fresh,
+                                   "mapped": row.mapped, "published": row.published]
+        if let sample = row.sample {
+            item["percent"] = sample.percent as Any
+            item["charging"] = sample.charging
+            item["full"] = sample.full
+            item["updated"] = sample.updated.timeIntervalSince1970
+        }
+        return item
+    }
+    let payload: [String: Any] = [
+        "version": appVersion,
+        "hidAccess": Int(engine.hidAccess.rawValue),
+        "wireless": engine.snapshot.map(entry),
+        "displays": displays.snapshot.map { ["name": $0.name, "connected": $0.connected, "status": $0.status,
+                                             "brightness": $0.brightness?.percent as Any,
+                                             "volume": $0.volume?.percent as Any] },
+        "bluetooth": bluetooth.snapshot.map { ["name": $0.name, "percent": $0.sample.percent as Any,
+                                               "status": $0.status, "connected": $0.connected] },
+    ]
+    let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .withoutEscapingSlashes])
+    print(data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}")
+}
+
+private func runHeadless(seconds: Double) {
+    let engine = BatteryEngine()
+    let displays = DisplayController()
+    let bluetooth = BluetoothBattery()
+    engine.start()
+    displays.start()
+    bluetooth.start()
+    RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    dumpJSON(engine, displays: displays, bluetooth: bluetooth)
+    engine.stop()
+    displays.stop()
+    bluetooth.stop()
+}
+
+// MARK: - Screenshot helper (a real key window; ImageRenderer drops AppKit controls)
+
+private final class SnapshotWindow: NSWindow {
+    // A borderless window refuses key status by default, which renders every control inactive.
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+@MainActor
+private final class SnapshotDelegate: NSObject, NSApplicationDelegate {
+    private let view: AnyView
+    private let size: CGSize
+    private let path: String
+    private let appearance: NSAppearance.Name
+    private var window: NSWindow?
+
+    init(view: AnyView, size: CGSize, path: String, appearance: NSAppearance.Name) {
+        self.view = view
+        self.size = size
+        self.path = path
+        self.appearance = appearance
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        let hosting = NSHostingView(rootView: view)
+        let window = SnapshotWindow(contentRect: NSRect(origin: .zero, size: size),
+                                    styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.backgroundColor = .windowBackgroundColor
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.frame = NSRect(origin: .zero, size: size)
+        window.setFrameOrigin(NSPoint(x: 80, y: 80))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        self.window = window
+
+        // Give SwiftUI one run-loop pass so controls draw in their active state.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.capture()
+        }
+    }
+
+    private func capture() {
+        guard let window, let hosting = window.contentView else {
+            print("render failed: no window")
+            exit(1)
+        }
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+            print("render failed: no bitmap")
+            exit(1)
+        }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            print("render failed: no PNG")
+            exit(1)
+        }
+        do {
+            try png.write(to: URL(fileURLWithPath: path))
+        } catch {
+            print("write failed: \(error.localizedDescription)")
+            exit(1)
+        }
+        window.orderOut(nil)
+        print("rendered \(path)")
+        exit(0)
+    }
+}
+
+@MainActor
+private func runSnapshot<V: View>(_ view: V, size: CGSize, to path: String,
+                                 appearance: NSAppearance.Name = .aqua) -> Never {
+    let app = NSApplication.shared
+    let delegate = SnapshotDelegate(view: AnyView(view), size: size, path: path, appearance: appearance)
+    app.delegate = delegate
+    app.run()
+    exit(0)
+}
+
+// A borderless snapshot window has no traffic lights; draw them only for documentation renders.
+private struct SnapshotChrome<Content: View>: View {
+    let content: Content
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            content
+            HStack(spacing: 6) {
+                Circle().fill(Color(hex: 0xFF5F57)).frame(width: 10, height: 10)
+                Circle().fill(Color(hex: 0xFEBC2E)).frame(width: 10, height: 10)
+                Circle().fill(Color(hex: 0x28C840)).frame(width: 10, height: 10)
+            }
+            .padding(.leading, 16).padding(.top, 15)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+private func argument(after flag: String, fallback: String) -> String {
+    let index = CommandLine.arguments.firstIndex(of: flag).map { $0 + 1 }
+    guard let index, index < CommandLine.arguments.count else { return fallback }
+    return CommandLine.arguments[index]
+}
+
+// MARK: - App delegate
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let engine = BatteryEngine()
+    private let displays = DisplayController()
+    private let bluetooth = BluetoothBattery()
+    private let appearance = AppearanceStore(readingDefaults: true)
+    private let router = AppRouter()
+    private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth)
+    private var statusItem: NSStatusItem!
+    private var window: NSWindow?
+    private var panelController: StatusPanelController!
+    private var timer: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        engine.start()
+        displays.start()
+        bluetooth.start()
+        LoginItem.applyStoredPreference()
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = Self.menuBarImage()
+        statusItem.button?.image?.isTemplate = true
+        statusItem.button?.setAccessibilityLabel("BatteryHarbor")
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePanel)
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+
+        panelController = StatusPanelController(
+            store: store,
+            appearance: appearance,
+            router: router,
+            openWindow: { [weak self] in
+                self?.panelController.hide()
+                self?.showWindow(section: .overview)
+            },
+            openSettings: { [weak self] in
+                self?.panelController.hide()
+                self?.showWindow(section: .appearance)
+            },
+            quit: { NSApp.terminate(nil) }
+        )
+
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.updateTooltip() }
+        }
+        RunLoop.main.add(timer!, forMode: .common)
+        updateTooltip()
+        if CommandLine.arguments.contains("--show-panel") {
+            // Verification hook: opens the status panel and reports whether it is on screen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, let button = self.statusItem.button else { return }
+                self.panelController.toggle(relativeTo: button)
+                FileHandle.standardError.write("panel shown=\(self.panelController.isShown)\n".data(using: .utf8)!)
+            }
+        }
+        if !UserDefaults.standard.bool(forKey: "hasLaunched") {
+            UserDefaults.standard.set(true, forKey: "hasLaunched")
+            showWindow(section: .overview)
+        }
+        if CommandLine.arguments.contains("--show-window") {
+            let section = MainSection(rawValue: argument(after: "--section", fallback: "overview")) ?? .overview
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                self?.showWindow(section: section)
+                FileHandle.standardError.write("window shown=\(self?.window?.isVisible ?? false) section=\(section.rawValue)\n".data(using: .utf8)!)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        engine.stop()
+        displays.stop()
+        bluetooth.stop()
+        timer?.invalidate()
+    }
+
+    /// The Berth mark ships as a 4x template PNG; the system tints it for either menu bar.
+    private static func menuBarImage() -> NSImage? {
+        if let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
+           let image = NSImage(contentsOf: url) {
+            image.size = NSSize(width: 18, height: 18)
+            return image
+        }
+        return NSImage(systemSymbolName: "battery.75percent", accessibilityDescription: "BatteryHarbor")
+    }
+
+    private func updateTooltip() {
+        let interval = ReportPolicy.label(Preferences.interval)
+        statusItem?.button?.toolTip = "BatteryHarbor \(appVersion) · 设备状态与显示器控制 · 每\(interval)上报"
+    }
+
+    // MARK: window
+    @objc func showWindow() { showWindow(section: .overview) }
+
+    func showWindow(section: MainSection) {
+        router.section = section
+        if section == .devices, router.group == nil {
+            router.group = store.groups(for: appearance.grouping).first?.key
+        }
+        NSApp.setActivationPolicy(.regular)
+        if window == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable,
+                                              .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.title = "BatteryHarbor"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = false
+            window.contentMinSize = NSSize(width: 920, height: 640)
+            window.isReleasedWhenClosed = false
+            window.backgroundColor = .windowBackgroundColor
+            window.center()
+            window.setContentSize(NSSize(width: 1000, height: 800))
+            window.setFrameAutosaveName("BatteryHarborMainWindow")
+            let root = RootView(store: store, appearance: appearance, router: router)
+                .environmentObject(appearance)
+            window.contentView = NSHostingView(rootView: root)
+            window.delegate = self
+            self.window = window
+        }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc func quit() { NSApp.terminate(nil) }
+    @objc func refreshAll() { store.refreshAll() }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow(section: .overview)
+        return true
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        displays.refreshMediaKeyAuthorization()
+        store.reload()
+    }
+
+    // MARK: status panel
+
+    @objc private func togglePanel() {
+        guard let button = statusItem.button else { return }
+        panelController.toggle(relativeTo: button)
+    }
+}
+
+extension AppDelegate: NSWindowDelegate {
+    /// Closing the window returns the app to menu-bar-only mode.
+    func windowWillClose(_ notification: Notification) {
+        panelController?.hide()
+        NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+// MARK: - Entry point
+
+
+let arguments = CommandLine.arguments
+if arguments.contains("--version") {
+    print(appVersion)
+    exit(0)
+}
+if arguments.contains("--dump") {
+    let index = arguments.firstIndex(of: "--dump").map { $0 + 1 }
+    let seconds = index.flatMap { $0 < arguments.count ? Double(arguments[$0]) : nil } ?? 8
+    runHeadless(seconds: seconds)
+    exit(0)
+}
+if arguments.contains("--snapshot-demo") {
+    let path = argument(after: "--snapshot-demo", fallback: "/tmp/batteryharbor-demo.png")
+    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: Preferences.themePreset)) ?? .harbor
+    let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: Preferences.deviceLayout)) ?? .list
+    let section = MainSection(rawValue: argument(after: "--section", fallback: "overview")) ?? .overview
+    let dark = arguments.contains("--dark")
+    let store = DeviceStore(demo: true)
+    let appearance = AppearanceStore(preset: theme, layout: layout, persist: false)
+    let router = AppRouter(section: section)
+    let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
+        .environmentObject(appearance)
+        .environment(\.harborMaterialOnly, true)
+        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .clipped())
+        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .clipped()
+    runSnapshot(view, size: CGSize(width: 1000, height: 800),
+                to: path, appearance: dark ? .darkAqua : .aqua)
+}
+if arguments.contains("--snapshot-panel-demo") {
+    let path = argument(after: "--snapshot-panel-demo", fallback: "/tmp/batteryharbor-panel-demo.png")
+    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: Preferences.themePreset)) ?? .harbor
+    let dark = arguments.contains("--dark")
+    let store = DeviceStore(demo: true)
+    let appearance = AppearanceStore(preset: theme, layout: .list, persist: false)
+    let view = StatusPanelSnapshot(store: store, appearance: appearance)
+        .environmentObject(appearance)
+        .environment(\.harborMaterialOnly, true)
+    runSnapshot(view, size: CGSize(width: 448, height: 640),
+                to: path, appearance: dark ? .darkAqua : .aqua)
+}
+if arguments.contains("--render-panel") {
+    let index = arguments.firstIndex(of: "--render-panel").map { $0 + 1 }
+    let path = index.flatMap { $0 < arguments.count ? arguments[$0] : nil } ?? "/tmp/batteryharbor-panel.png"
+    let engine = BatteryEngine()
+    let displays = DisplayController()
+    let bluetooth = BluetoothBattery()
+    engine.start(); displays.start(); bluetooth.start()
+    let store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth)
+    RunLoop.main.run(until: Date().addingTimeInterval(3))
+    store.reload()
+    let appearance = AppearanceStore(readingDefaults: true)
+    let view = StatusPanelSnapshot(store: store, appearance: appearance)
+        .environmentObject(appearance)
+        .environment(\.harborMaterialOnly, true)
+    runSnapshot(view, size: CGSize(width: 448, height: 640), to: path)
+}
+if arguments.contains("--render") {
+    // Offscreen render of the real window content, used for visual checks.
+    let index = arguments.firstIndex(of: "--render").map { $0 + 1 }
+    let path = index.flatMap { $0 < arguments.count ? arguments[$0] : nil } ?? "/tmp/batteryharbor.png"
+    let engine = BatteryEngine()
+    let displays = DisplayController()
+    let bluetooth = BluetoothBattery()
+    engine.start(); displays.start(); bluetooth.start()
+    let store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth)
+    RunLoop.main.run(until: Date().addingTimeInterval(3))
+    store.reload()
+    let appearance = AppearanceStore(readingDefaults: true)
+    let router = AppRouter(section: .overview)
+    let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
+        .environmentObject(appearance)
+        .environment(\.harborMaterialOnly, true)
+        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .clipped())
+        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .clipped()
+    runSnapshot(view, size: CGSize(width: 1000, height: 800), to: path)
+}
+if arguments.contains("--ddc") {
+    let controller = DisplayController()
+    print(controller.debugDescription())
+    exit(0)
+}
+if arguments.contains("--probe") {
+    let devices = HIDEnumerator.all()
+    guard let device = devices.first(where: { ReceiverTable.kind(for: $0.info) == .logitech }) else {
+        print("no logitech receiver"); exit(1)
+    }
+    let channel = HIDChannel(device: device.handle)
+    channel.allowedInputReports = [0x10, 0x11]
+    let opened = channel.open()
+    print("open=\(opened) err=\(String(format: "0x%08x", channel.lastError))")
+    var message = [UInt8](repeating: 0, count: 6)
+    message[0] = 1; message[1] = 0; message[2] = 0x0d; message[3] = 0x10; message[4] = 0x04
+    let reply = channel.exchange(reportID: 0x10, payload: Data(message), timeout: 1.5) { _, _ in true }
+    print("reply=\(reply.map { "id=\(String(format: "%02x", $0.reportID)) len=\($0.data.count) \($0.data.map { String(format: "%02x", $0) }.joined(separator: " "))" } ?? "none") err=\(String(format: "0x%08x", channel.lastError))")
+    channel.close()
+    exit(0)
+}
+if arguments.contains("--hid") {
+    for device in HIDEnumerator.all() {
+        let kind = ReceiverTable.kind(for: device.info)
+        print(String(format: "%04x:%04x iface=%@ page=0x%04x usage=%u transport=%@ product=%@ kind=%@",
+                     device.info.vendorID, device.info.productID,
+                     device.info.interfaceNumber.map(String.init) ?? "-",
+                     device.info.usagePage, device.info.usage, device.info.transport,
+                     device.info.product ?? "-", String(describing: kind)))
+    }
+    exit(0)
+}
+if arguments.contains("--request-permissions") {
+    // First-run setup: ask the system for both grants at once instead of hunting
+    // through System Settings. The dialogs name the app because it runs from its bundle.
+    let listen = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+    let post = IOHIDRequestAccess(kIOHIDRequestTypePostEvent)
+    let prompt = ["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary
+    let trusted = AXIsProcessTrustedWithOptions(prompt)
+    print("inputMonitoring=\(listen) deviceControl=\(post) accessibility=\(trusted)")
+    // Stay alive briefly so the system dialogs can appear before the process exits.
+    RunLoop.main.run(until: Date().addingTimeInterval(3))
+    exit(0)
+}
+if arguments.contains("--diagnose-permissions") {
+    let report: [String: Any] = [
+        "version": appVersion,
+        "accessibilityTrusted": AXIsProcessTrusted(),
+        "inputMonitoringAccess": Int(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent).rawValue),
+        "deviceControlAccess": Int(IOHIDCheckAccess(kIOHIDRequestTypePostEvent).rawValue),
+    ]
+    let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted])
+    print(data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}")
+    exit(0)
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()
