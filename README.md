@@ -164,7 +164,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 
 ## 兼容的接收器协议
 
-下表是 `ReceiverTable` 目前实现的全部协议族。**「已实现」指代码与测试都在，不等于真机验证过**；只有标了 ✅ 的两行在开发机上实测过。
+下表是 `ReceiverTable` 目前实现的全部协议族。**「已实现」指代码与测试都在，不等于真机验证过**；只有标了 ✅ 的协议族在开发机上实测过。
 
 | 协议族 | 覆盖品牌 / 机型 | 匹配依据 | 状态 |
 | --- | --- | --- | --- |
@@ -178,11 +178,21 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | ASUS ROG | Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96（OMNI 接收器，含配对键盘名解析）、ROG Harpe II Ace / Extreme | `0x0b05` + 双通道（配对查询 + 键盘通道） | ⚠️ 仅代码 + 测试 |
 | Glorious 系 | Glorious Model O Wireless、LAMZU Maya X 8K、WLmouse Beast X 系列 | `0xffff` 集合 + 64 字节特性报文 | ⚠️ 仅代码 + 测试 |
 | YJX / XUNSHE | 迅声系鼠标 | `0xa8a5:0x2255` + 描述符签名 | ⚠️ 仅代码 + 测试 |
-| ATK（键盘） | ATK V75X、VGN S99（Evision 平台） | `0x320f:0x5088` + vendor `0xFF1C/0x92` + report 4；31 / 63 字节两种报文 | ✅ 实机（VGN S99） |
+| VGN S99（Evision 平台） | VGN S99 键盘，以及同平台共用 `0x320f:0x5088` 的机型 | `0xFF1C/0x92` 厂商集合 + report 4（63 字节）；帧 `[seq,seq,0x1a,…]`，电量@7、状态@8 | ✅ 实机（2.4G） |
+| ATK V75X（键盘） | ATK V75X 2.4G dongle | 与上一行同帧，但 report 4 为 31 字节 | ⚠️ 仅代码 + 测试 |
 | Endgame Gear | XM2w / OP1W 无线接收器 | `0x3367` + `0xFF01` + 64 字节 feature `0xA1`，含状态码与电压 | ⚠️ 仅代码 + 测试 |
 | VAXEE / ZYGEN | VAXEE / ZYGEN 无线（含 4K 接收器） | `0x3057` + `0xFF05` + feature `0x0E`，5% 步长 | ⚠️ 仅代码 + 测试 |
 | Nordic 方案 | VID `0x1915` 的通用 2.4G 接收器 | `0xFFA0` + 32 字节 feature 5 | ⚠️ 仅代码 + 测试 |
 | 标准 HID 电量 | **任何**在描述符里声明 Battery Strength（`0x0006/0x0020` 等）的接收器 | 报告描述符解析，无需私有协议 | ⚠️ 仅代码 + 测试 |
+
+**ATK / VGN 的实测边界**（同品牌不等于全系兼容）：
+
+- ✅ **VGN S99 · 2.4G**：Evision 平台 63 字节帧，实机读到 99–100%
+- ✅ **VGN S99 · 蓝牙**：BLE `0x180F / 0x2A19`，实机读到 98–100%
+- ✅ **ATK A9 Pro · 2.4G**：Compx report 8，实机读到 85%
+- ⚠️ **ATK V75X · 2.4G**：同一帧族的 31 字节版本，只有代码 + 测试，未实机
+- ⚠️ **VGN 其他型号**（Dragonfly / VXE R1 / X1 / Fire X 等）：按 Compx 实现，均未实机
+- ⚠️ **ATK / VGN 鼠标的蓝牙模式**：多数不暴露 `0x180F`，不在已支持范围
 
 **还没覆盖的场景**（按 Mac 用户基数排）：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream（K70 / K100 / M75）、HyperX，以及各大厂的 2.4G 手柄与飞行摇杆 dongle。
 
@@ -229,6 +239,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 - **多显示器按身份匹配**：用 UUID、EDID 型号 / 序列号和 IORegistry 位置定位通道，无法唯一对应时宁可禁用，也不按枚举顺序猜。
 - **蓝牙只读**：不参与系统电量映射，也不会伪造充电状态。
 - **Keychron K3 Max 只能走 BLE**：2.4G 与有线固件都不回应电量查询。
+- **测 2.4G 前先断开蓝牙**：同一台设备同时保持蓝牙链路时，2.4G dongle 的厂商通道可能只回错误帧（实测 VGN S99 对任何命令都回 `01 00 FF`，断开蓝牙后同一条命令立即返回电量）。2.4G 读不到时，先确认设备的蓝牙已断开。
 
 ## 开发
 
