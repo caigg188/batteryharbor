@@ -285,7 +285,12 @@ struct HarborDeviceRow: View {
                     .font(.system(size: 19, weight: .bold).monospacedDigit())
                     .foregroundStyle(tint)
                     .contentTransition(.numericText())
-                HarborLevelBar(percent: device.percent, color: tint, height: 3, width: 64)
+                HStack(spacing: 5) {
+                    if let charge = device.chargeIndicator {
+                        HarborChargeBolt(charge: charge, size: 11)
+                    }
+                    HarborLevelBar(percent: device.percent, color: tint, height: 3, width: 64)
+                }
             }
             if showMapping && device.selectable && !device.isBluetooth {
                 VStack(spacing: 2) {
@@ -373,9 +378,14 @@ struct HarborDeviceCard: View {
                     .foregroundStyle(tint)
                     .contentTransition(.numericText())
             }
-            HarborLevelBar(percent: device.percent, color: tint, height: 3)
+            HStack(spacing: 5) {
+                if let charge = device.chargeIndicator {
+                    HarborChargeBolt(charge: charge, size: 12)
+                }
+                HarborLevelBar(percent: device.percent, color: tint, height: 3)
+            }
             HStack(spacing: 6) {
-                Text(device.batteryDetail ?? offline?.compact ?? device.chargeText)
+                Text(device.batteryDetail ?? offline?.compact ?? device.caption)
                     .font(.system(size: 9))
                     .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
                     .lineLimit(1)

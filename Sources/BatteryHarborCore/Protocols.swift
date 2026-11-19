@@ -1,14 +1,19 @@
 import Foundation
 
 /// One battery sample decoded from a vendor reply.
+///
+/// `charging` / `full` are optional on purpose: several protocols (and BLE battery level)
+/// simply cannot report charge state. `nil` means "this source did not tell us", which the UI
+/// must render as *absent* rather than as "not charging" — showing "未充电" for a device that
+/// may well be plugged in is a false statement, not a display detail.
 public struct BatteryReading: Equatable, Sendable {
     public var percent: Int?
-    public var charging: Bool = false
-    public var full: Bool = false
+    public var charging: Bool?
+    public var full: Bool?
     public var approximate: Bool = false
     public var online: Bool?
 
-    public init(percent: Int?, charging: Bool = false, full: Bool = false, approximate: Bool = false, online: Bool? = nil) {
+    public init(percent: Int?, charging: Bool? = nil, full: Bool? = nil, approximate: Bool = false, online: Bool? = nil) {
         self.percent = percent
         self.charging = charging
         self.full = full
@@ -16,9 +21,41 @@ public struct BatteryReading: Equatable, Sendable {
         self.online = online
     }
 
+    /// Convenience for protocols that report a level and a charge flag but no explicit "full"
+    /// bit. `full` stays unknown instead of being guessed from `percent == 100`.
     static func percent(_ level: UInt8, charging: Bool) -> BatteryReading? {
         guard level <= 100 else { return nil }
-        return BatteryReading(percent: Int(level), charging: charging, full: level == 100 && !charging)
+        return BatteryReading(percent: Int(level), charging: charging)
+    }
+}
+
+/// The charge state carried by one reading, collapsed to what the UI can honestly show.
+public enum ChargeState: Equatable, Sendable {
+    case charging
+    case full
+    case discharging
+    /// Source cannot report charge state; the UI shows nothing rather than "未充电".
+    case unknown
+
+    public init(charging: Bool?, full: Bool?) {
+        switch (charging, full) {
+        case (true, _): self = .charging
+        case (_, true): self = .full
+        case (false, false): self = .discharging
+        case (false, nil): self = .discharging
+        case (nil, false): self = .discharging
+        default: self = .unknown
+        }
+    }
+
+    /// Chinese label, or nil when there is nothing honest to show.
+    public var label: String? {
+        switch self {
+        case .charging: return "充电中"
+        case .full: return "已充满"
+        case .discharging: return "未充电"
+        case .unknown: return nil
+        }
     }
 }
 

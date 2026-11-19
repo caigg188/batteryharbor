@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import BatteryHarborCore
 
 // MARK: - Tokens (BoardUI neutral scale + semantic feedback colors)
 
@@ -476,5 +477,43 @@ struct HarborSectionHeader<Trailing: View>: View {
 extension HarborSectionHeader where Trailing == EmptyView {
     init(_ title: String, count: Int? = nil) {
         self.init(title, count: count) { EmptyView() }
+    }
+}
+/// A single green bolt marking a device that is on power. No badge, no text: "正在充电" pulses
+/// (a slow breathing glow so it reads as live without being noisy), "已充满" is steady. Anything
+/// else — not charging, or a protocol that cannot report charge state — draws nothing at all.
+struct HarborChargeBolt: View {
+    let charge: ChargeState
+    var size: CGFloat = 12
+    /// Only the charging state breathes; "full" stays calm so a desk full of fully-charged gear
+    /// is not a field of pulsing lights.
+    private var breathing: Bool { charge == .charging }
+
+    @State private var pulse = false
+
+    var body: some View {
+        BoltShape(progress: breathing ? (pulse ? 1 : 0) : 0, size: size)
+            .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: pulse)
+            .onAppear { if breathing { pulse = true } }
+            .onChange(of: breathing) { _, on in pulse = on }
+            .help(charge == .charging ? "正在充电" : "已充满")
+    }
+}
+
+/// The bolt's visual at a given 0…1 breathing progress, drawn without any animation so the same
+/// styling can be rendered at an exact phase (snapshots, GIF frames). `progress` == 0 is the dim
+/// trough, 1 the bright peak: opacity 0.55→1, glow 0.15→0.85, scale 0.94→1.12.
+struct BoltShape: View {
+    var progress: Double
+    var size: CGFloat = 12
+
+    var body: some View {
+        Image(systemName: "bolt.fill")
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(Color.harborGreen)
+            .shadow(color: Color.harborGreen.opacity(0.15 + 0.70 * progress),
+                    radius: size * (0.15 + 0.40 * progress))
+            .opacity(0.55 + 0.45 * progress)
+            .scaleEffect(0.94 + 0.18 * progress)
     }
 }

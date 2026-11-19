@@ -13,8 +13,8 @@ struct UIDevice: Identifiable, Equatable {
     var category: String
     var status: String
     var percent: Int?
-    var charging: Bool
-    var full: Bool
+    var charging: Bool?
+    var full: Bool?
     var fresh: Bool
     var connected: Bool
     var mapped: Bool
@@ -51,11 +51,17 @@ struct UIDevice: Identifiable, Equatable {
         return fresh || isBluetooth ? "更新于 \(clock)" : "上次读取 \(clock)"
     }
 
-    var chargeText: String {
-        guard connected, fresh || isBluetooth else { return "电量未知" }
-        if charging { return "正在充电" }
-        if full || percent == 100 { return "已充满" }
-        return "未充电"
+    var charge: ChargeState { ChargeState(charging: charging, full: full) }
+
+    /// The charge state worth drawing a bolt for. "未充电" is the normal resting state and
+    /// "unknown" means the protocol told us nothing — neither deserves a marker, so they collapse
+    /// to nil and the UI simply draws nothing. Only on-power states (charging / full) show a bolt.
+    var chargeIndicator: ChargeState? {
+        guard connected, fresh || isBluetooth else { return nil }
+        switch charge {
+        case .charging, .full: return charge
+        case .discharging, .unknown: return nil
+        }
     }
 }
 
@@ -180,7 +186,7 @@ final class DeviceStore: ObservableObject {
         guard !isDemo else { return }
         let displays = customize(displayController.snapshot.map { row in
             UIDevice(id: row.id, kind: .display, name: row.name, category: "Display", status: row.status,
-                     percent: nil, charging: false, full: false, fresh: row.connected,
+                     percent: nil, charging: nil, full: nil, fresh: row.connected,
                      connected: row.connected, mapped: row.mappingEnabled, selectable: true,
                      updated: row.updated,
                      brightness: row.brightness?.percent, volume: row.volume?.percent,
@@ -190,8 +196,8 @@ final class DeviceStore: ObservableObject {
         })
         let wireless = customize(engine.snapshot.map { row in
             UIDevice(id: row.id, kind: .wireless, name: row.name, category: row.category, status: row.status,
-                     percent: row.sample?.percent, charging: row.sample?.charging ?? false,
-                     full: row.sample?.full ?? false, fresh: row.fresh, connected: row.connected,
+                     percent: row.sample?.percent, charging: row.sample?.charging,
+                     full: row.sample?.full, fresh: row.fresh, connected: row.connected,
                      mapped: row.mapped, selectable: row.selectable, updated: row.sample?.updated,
                      brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
         })

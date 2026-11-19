@@ -161,9 +161,9 @@ public final class PowerSourcePublisher {
             "Transport Type": "USB",
             "Current Capacity": percent,
             "Max Capacity": 100,
-            "Power Source State": reading.charging ? "AC Power" : "Battery Power",
-            "Is Charging": reading.charging,
-            "Is Charged": !reading.charging && reading.full,
+            "Power Source State": (reading.charging ?? false) ? "AC Power" : "Battery Power",
+            "Is Charging": reading.charging ?? false,
+            "Is Charged": (reading.full ?? false) && !(reading.charging ?? false),
             "Is Present": true,
             "Low Warn Level": 15,
         ]

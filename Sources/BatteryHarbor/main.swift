@@ -14,8 +14,9 @@ private func dumpJSON(_ engine: BatteryEngine, displays: DisplayController, blue
                                    "mapped": row.mapped, "published": row.published]
         if let sample = row.sample {
             item["percent"] = sample.percent as Any
-            item["charging"] = sample.charging
-            item["full"] = sample.full
+            if let charging = sample.charging { item["charging"] = charging }
+            if let full = sample.full { item["full"] = full }
+            item["charge"] = sample.charge.label as Any
             item["updated"] = sample.updated.timeIntervalSince1970
         }
         return item
@@ -354,6 +355,17 @@ if arguments.contains("--snapshot-panel-demo") {
         .environment(\.harborMaterialOnly, true)
     runSnapshot(view, size: CGSize(width: 448, height: 640),
                 to: path, appearance: dark ? .darkAqua : .aqua)
+}
+if arguments.contains("--snapshot-bolt") {
+    // Render one breathing frame of the charge bolt at an exact 0…1 phase, for assembling an
+    // animated preview. Transparent background so frames composite over any surface.
+    let path = argument(after: "--snapshot-bolt", fallback: "/tmp/batteryharbor-bolt.png")
+    let progress = Double(argument(after: "--progress", fallback: "1")) ?? 1
+    let side = Double(argument(after: "--side", fallback: "160")) ?? 160
+    let view = BoltShape(progress: progress, size: 90)
+        .frame(width: side, height: side)
+        .background(Color.white)
+    runSnapshot(view, size: CGSize(width: side, height: side), to: path)
 }
 if arguments.contains("--render-panel") {
     let index = arguments.firstIndex(of: "--render-panel").map { $0 + 1 }

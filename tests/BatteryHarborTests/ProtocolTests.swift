@@ -502,3 +502,51 @@ final class PolicyTests: XCTestCase {
     }
 
 }
+
+final class ChargeStateTests: XCTestCase {
+    func testChargingWins() {
+        XCTAssertEqual(ChargeState(charging: true, full: false), .charging)
+        XCTAssertEqual(ChargeState(charging: true, full: nil), .charging)
+        XCTAssertEqual(ChargeState(charging: true, full: true), .charging)
+    }
+
+    func testFullOnlyWhenExplicit() {
+        XCTAssertEqual(ChargeState(charging: false, full: true), .full)
+        XCTAssertEqual(ChargeState(charging: nil, full: true), .full)
+    }
+
+    func testDischargingRequiresAnExplicitFalse() {
+        XCTAssertEqual(ChargeState(charging: false, full: false), .discharging)
+        XCTAssertEqual(ChargeState(charging: false, full: nil), .discharging)
+        XCTAssertEqual(ChargeState(charging: nil, full: false), .discharging)
+    }
+
+    /// The crux: a protocol that reports neither flag must read as unknown, never as "未充电".
+    func testUnknownWhenNeitherFlagIsReported() {
+        XCTAssertEqual(ChargeState(charging: nil, full: nil), .unknown)
+        XCTAssertNil(ChargeState(charging: nil, full: nil).label)
+    }
+
+    func testLabels() {
+        XCTAssertEqual(ChargeState.charging.label, "充电中")
+        XCTAssertEqual(ChargeState.full.label, "已充满")
+        XCTAssertEqual(ChargeState.discharging.label, "未充电")
+        XCTAssertNil(ChargeState.unknown.label)
+    }
+
+    /// Razer and BLE report only a level: the reading must not claim a charge state.
+    func testVendorReadingWithoutChargeInfoStaysUnknown() {
+        let reading = BatteryReading(percent: 55)
+        XCTAssertNil(reading.charging)
+        XCTAssertNil(reading.full)
+        XCTAssertEqual(ChargeState(charging: reading.charging, full: reading.full), .unknown)
+    }
+
+    /// Convenience builder no longer fabricates "full" from a 100% level.
+    func testPercentBuilderDoesNotGuessFull() {
+        let reading = BatteryReading.percent(100, charging: false)
+        XCTAssertEqual(reading?.percent, 100)
+        XCTAssertNil(reading?.full)
+        XCTAssertEqual(ChargeState(charging: reading?.charging, full: reading?.full), .discharging)
+    }
+}

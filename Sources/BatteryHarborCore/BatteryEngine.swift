@@ -3,8 +3,8 @@ import IOKit.hid
 
 public struct DeviceSample: Equatable, Sendable {
     public var percent: Int?
-    public var charging: Bool = false
-    public var full: Bool = false
+    public var charging: Bool?
+    public var full: Bool?
     public var approximate: Bool = false
     public var updated: Date
 
@@ -15,6 +15,8 @@ public struct DeviceSample: Equatable, Sendable {
         approximate = reading.approximate
         updated = date
     }
+
+    public var charge: ChargeState { ChargeState(charging: charging, full: full) }
 }
 
 public struct WirelessRow: Identifiable, Equatable, Sendable {
@@ -1051,8 +1053,8 @@ public final class BatteryEngine: @unchecked Sendable {
                 guard stamp > 0 else { continue }
                 samples[identity] = DeviceSample(
                     reading: BatteryReading(percent: percent,
-                                            charging: (reading["charging"] as? NSNumber)?.boolValue ?? false,
-                                            full: (reading["full"] as? NSNumber)?.boolValue ?? false,
+                                            charging: (reading["charging"] as? NSNumber)?.boolValue,
+                                            full: (reading["full"] as? NSNumber)?.boolValue,
                                             approximate: (reading["approximate"] as? NSNumber)?.boolValue ?? false),
                     at: Date(timeIntervalSince1970: stamp))
             }
@@ -1067,9 +1069,11 @@ public final class BatteryEngine: @unchecked Sendable {
             knownOut[identity] = ["identity": identity, "physical": info.physical, "name": info.name, "category": info.category]
         }
         for (identity, sample) in samples {
-            samplesOut[identity] = ["percent": sample.percent as Any, "charging": sample.charging,
-                                    "full": sample.full, "approximate": sample.approximate,
-                                    "updated": sample.updated.timeIntervalSince1970]
+            var entry: [String: Any] = ["percent": sample.percent as Any, "approximate": sample.approximate,
+                                        "updated": sample.updated.timeIntervalSince1970]
+            if let charging = sample.charging { entry["charging"] = charging }
+            if let full = sample.full { entry["full"] = full }
+            samplesOut[identity] = entry
         }
         lock.unlock()
         UserDefaults.standard.set(knownOut, forKey: Preferences.knownKey)
@@ -1090,8 +1094,9 @@ public final class BatteryEngine: @unchecked Sendable {
                                             "connected": row.connected, "fresh": row.fresh, "mapped": row.mapped]
                 if let sample = row.sample {
                     entry["percent"] = sample.percent as Any
-                    entry["charging"] = sample.charging
-                    entry["full"] = sample.full
+                    entry["charge"] = sample.charge.label as Any
+                    if let charging = sample.charging { entry["charging"] = charging }
+                    if let full = sample.full { entry["full"] = full }
                     entry["updated"] = sample.updated.timeIntervalSince1970
                 }
                 return entry

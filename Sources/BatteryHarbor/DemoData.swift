@@ -8,31 +8,42 @@ enum DemoData {
 
     private static func battery(
         id: String, kind: UIDevice.Kind, name: String, category: String, status: String,
-        percent: Int, charging: Bool = false, full: Bool = false, mapped: Bool, selectable: Bool = true
+        percent: Int?, charging: Bool? = nil, full: Bool? = nil, mapped: Bool, selectable: Bool = true,
+        connected: Bool = true, fresh: Bool = true, updated: Date? = nil
     ) -> UIDevice {
         UIDevice(id: id, kind: kind, name: name, category: category, status: status,
-                 percent: percent, charging: charging, full: full, fresh: true, connected: true,
-                 mapped: mapped, selectable: selectable, updated: updated,
+                 percent: percent, charging: charging, full: full, fresh: fresh, connected: connected,
+                 mapped: mapped, selectable: selectable, updated: updated ?? self.updated,
                  brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
     }
 
     private static var displays: [UIDevice] {
         [UIDevice(id: "display:demo-dell-s2725qs", kind: .display, name: "Dell S2725QS",
-                  category: "Display", status: "DDC 已读取", percent: nil, charging: false, full: false,
+                  category: "Display", status: "DDC 已读取", percent: nil, charging: nil, full: nil,
                   fresh: true, connected: true, mapped: true, selectable: true, updated: updated,
                   brightness: 65, volume: 40, brightnessEnabled: true, volumeEnabled: true, scanning: false)]
     }
 
+    private static let minutesAgo = { (m: Double) in Date().addingTimeInterval(-m * 60) }
+
     private static var wireless: [UIDevice] {
         [
+            // Charge state known and charging.
             battery(id: "demo:046d:c547:1", kind: .wireless, name: "G304 X LIGHTSPEED",
-                    category: "Mouse", status: "已映射到系统电量", percent: 87, mapped: true),
+                    category: "Mouse", status: "已映射到系统电量", percent: 87, charging: true, mapped: true),
+            // Razer: vendor dongle reports no charge state → no chip shown (not "未充电").
             battery(id: "demo:1532:00c1:0", kind: .wireless, name: "Razer Viper V3 Pro",
                     category: "Mouse", status: "已读取，未选择映射", percent: 18, mapped: false),
+            // Full is a protocol state bit here.
             battery(id: "demo:3837:1015:0", kind: .wireless, name: "MCHOSE K87 V3",
                     category: "Keyboard", status: "已映射到系统电量", percent: 100, full: true, mapped: true),
+            // Discharging, known.
             battery(id: "demo:3710:5406:0", kind: .wireless, name: "Pulsar X2 CrazyLight Mini",
-                    category: "Mouse", status: "已读取，未选择映射", percent: 64, mapped: false),
+                    category: "Mouse", status: "已读取，未选择映射", percent: 64, charging: false, mapped: false),
+            // Offline: receiver present, device asleep; stale sample two hours old.
+            battery(id: "demo:046d:c548:2", kind: .wireless, name: "MX Master 3S",
+                    category: "Mouse", status: "上次读取", percent: 42, charging: false,
+                    mapped: false, connected: true, fresh: false, updated: minutesAgo(122)),
         ]
     }
 

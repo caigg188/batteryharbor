@@ -70,16 +70,12 @@ struct StatusPanel: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private static let clock: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
     private var onlineCount: Int { store.all.filter(PanelMetrics.isOnline).count }
     private var totalCount: Int { store.all.count }
     private var chargeCount: Int {
-        store.all.filter { ($0.percent ?? 100) < store.chargeReminderThreshold }.count
+        // Only devices we can actually see right now: a stale cached level must not nag the
+        // user to charge a device that may not even be plugged in.
+        store.all.filter { PanelMetrics.isOnline($0) && ($0.percent ?? 100) < store.chargeReminderThreshold }.count
     }
 
     private var visibleWireless: [UIDevice] {
@@ -275,6 +271,10 @@ struct StatusPanel: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            if let charge = device.chargeIndicator {
+                HarborChargeBolt(charge: charge, size: 12)
+                    .padding(.trailing, 1)
+            }
             Text(device.percent.map { "\($0)%" } ?? "—")
                 .font(.system(size: 15.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(tint)
@@ -302,8 +302,9 @@ struct StatusPanel: View {
                 : (device.connected ? "DDC 已读取" : "未连接")
             return (text, HarborColor.tertiary)
         }
-        guard let updated = device.updated else { return ("尚未读取", HarborColor.tertiary) }
-        return ("\(Self.clock.string(from: updated)) 更新", HarborColor.tertiary)
+        guard device.updated != nil else { return ("尚未读取", HarborColor.tertiary) }
+        let age = DeviceOrder.signalAge(device) ?? "刚刚"
+        return ("更新于 \(age)", HarborColor.tertiary)
     }
 
     private var displayGroup: some View {
