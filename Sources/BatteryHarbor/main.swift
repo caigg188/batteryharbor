@@ -411,18 +411,62 @@ if arguments.contains("--ddc") {
     exit(0)
 }
 if arguments.contains("--probe") {
+    // Protocol diagnostic for Logitech receivers: walk every slot, print the battery-related
+    // feature indices and their raw replies. Read-only; meant for issue reports.
     let devices = HIDEnumerator.all()
     guard let device = devices.first(where: { ReceiverTable.kind(for: $0.info) == .logitech }) else {
         print("no logitech receiver"); exit(1)
     }
+    func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined(separator: " ")
+    }
     let channel = HIDChannel(device: device.handle)
     channel.allowedInputReports = [0x10, 0x11]
-    let opened = channel.open()
-    print("open=\(opened) err=\(String(format: "0x%08x", channel.lastError))")
-    var message = [UInt8](repeating: 0, count: 6)
-    message[0] = 1; message[1] = 0; message[2] = 0x0d; message[3] = 0x10; message[4] = 0x04
-    let reply = channel.exchange(reportID: 0x10, payload: Data(message), timeout: 1.5) { _, _ in true }
-    print("reply=\(reply.map { "id=\(String(format: "%02x", $0.reportID)) len=\($0.data.count) \($0.data.map { String(format: "%02x", $0) }.joined(separator: " "))" } ?? "none") err=\(String(format: "0x%08x", channel.lastError))")
+    print("receiver=\(device.info.physicalID) product=\(device.info.product ?? "-") open=\(channel.open())")
+    guard channel.lastError == kIOReturnSuccess else {
+        print("open failed err=\(String(format: "0x%08x", channel.lastError))"); exit(1)
+    }
+    func short(slot: UInt8, feature: UInt8, function: UInt8, params: [UInt8] = []) -> Data {
+        var message = [UInt8](repeating: 0, count: 6)
+        message[0] = slot; message[1] = feature; message[2] = (function << 4) | 0x0d
+        for (i, v) in params.prefix(3).enumerated() { message[3 + i] = v }
+        return Data(message)
+    }
+    func featureIndex(slot: UInt8, feature: UInt16) -> UInt8 {
+        let query = short(slot: slot, feature: 0, function: 0, params: [UInt8(feature >> 8), UInt8(feature & 0xff)])
+        let reply = channel.exchange(reportID: 0x10, payload: query, timeout: 0.4) { _, _ in true }
+        guard let reply else { return 0 }
+        var payload = [UInt8](reply.data)
+        if let first = payload.first, first == UInt8(truncatingIfNeeded: reply.reportID) { payload.removeFirst() }
+        guard payload.count >= 6, payload[1] == 0x00 else { return 0 }
+        if payload[2] != 0x0d { return 0 }
+        return payload[3]
+    }
+    for slot in UInt8(1)...UInt8(6) {
+        var found: [String] = []
+        for feature: UInt16 in [0x0005, 0x1000, 0x1001, 0x1004, 0x1810] {
+            let index = featureIndex(slot: slot, feature: feature)
+            if index != 0 { found.append(String(format: "0x%04x→%u", feature, index)) }
+        }
+        if found.isEmpty { continue }
+        print("slot \(slot): \(found.joined(separator: " "))")
+        for feature: UInt16 in [0x1000, 0x1001, 0x1004] {
+            let index = featureIndex(slot: slot, feature: feature)
+            guard index != 0 else { continue }
+            let function: UInt8 = feature == 0x1004 ? 1 : 0
+            let reply = channel.exchange(reportID: 0x10,
+                                         payload: short(slot: slot, feature: index, function: function),
+                                         timeout: 0.5) { _, _ in true }
+            print("  read 0x\(String(format: "%04x", feature)) fn\(function) → \(reply.map { hex($0.data) } ?? "timeout")")
+        }
+        // HID++ 1.0 registers 0x07 (status, four levels) and 0x0D (voltage), read-only get.
+        for register: UInt8 in [0x07, 0x0d] {
+            var message = [UInt8](repeating: 0, count: 6)
+            message[0] = slot; message[1] = 0x81; message[2] = register
+            let reply = channel.exchange(reportID: 0x10, payload: Data(message), timeout: 0.4) { _, _ in true }
+            print("  hidpp1 reg 0x\(String(format: "%02x", register)) → \(reply.map { hex($0.data) } ?? "timeout")")
+        }
+    }
     channel.close()
     exit(0)
 }

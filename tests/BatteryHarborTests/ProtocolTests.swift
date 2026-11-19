@@ -474,6 +474,16 @@ final class ProtocolTests: XCTestCase {
         expect(NordicDongle.decode(Data(frame)) == nil, "wrong echo rejected")
         expect(NordicDongle.decode(Data(frame.prefix(8))) == nil, "short reply rejected")
     }
+
+    /// Captured from a real G304 behind a 046d:c53f nano receiver: the device has no 0x1004,
+    /// so this 0x1000 reply (level 0x5a = 90, next 0x32, status 0 discharging) is the only
+    /// source. A slot whose 0x1004 lookup fails must still try 0x1000 or this reading is lost.
+    func testG304BatteryStatusReply() {
+        let payload = Data([0x5a, 0x32, 0x00])
+        let decoded = Logitech.decodeBattery(payload, feature: 0x1000)
+        expect(decoded?.percent == 90, "G304 captured 0x1000 reply is 90 percent")
+        expect(decoded?.charging == false && decoded?.full == false, "discharging, not full")
+    }
 }
 
 final class PolicyTests: XCTestCase {

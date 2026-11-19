@@ -89,7 +89,7 @@ public enum ReceiverTable {
         // localised product string, so accept their well-known IDs — but only when the vendor
         // collection really carries the 6-byte HID++ short report.
         let hidppShort = HIDReportMatcher.matches(descriptor, reportID: 0x10, mainTag: 9, payloadLength: 6)
-        let knownReceiver = hidppShort && [0xc52b, 0xc532, 0xc539, 0xc548].contains(pid)
+        let knownReceiver = hidppShort && [0xc52b, 0xc532, 0xc539, 0xc548, 0xc53f].contains(pid)
         if vid == 0x046d, page == 0xff00, usage == 1, namedReceiver || superstrike || knownReceiver {
             return ReceiverProfile(kind: .logitech, name: name.isEmpty ? "Logitech Receiver" : name, category: "Mouse")
         }

@@ -106,4 +106,15 @@ final class EngineSchedulingTests: XCTestCase {
     func testEntryWithoutTimestampIsIgnored() {
         XCTAssertNil(BluetoothBattery.row(identity: "bt:1", entry: ["percent": 50], linked: true, now: 100))
     }
+
+    // MARK: Bluetooth category
+
+    func testRemoteNameIsNotAKeyboard() {
+        XCTAssertTrue(BluetoothBattery.looksLikeRemote("小米蓝牙语音遥控器"))
+        XCTAssertTrue(BluetoothBattery.looksLikeRemote("Xiaomi Bluetooth Remote"))
+        XCTAssertTrue(BluetoothBattery.looksLikeRemote("Apple TV Remote"))
+        XCTAssertFalse(BluetoothBattery.looksLikeRemote("Keychron K3 Max"))
+        XCTAssertFalse(BluetoothBattery.looksLikeRemote("MX Master 3S"))
+        XCTAssertFalse(BluetoothBattery.looksLikeRemote("Remote-Controlled Mouse"))
+    }
 }

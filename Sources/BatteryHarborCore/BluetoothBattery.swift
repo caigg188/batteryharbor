@@ -167,9 +167,25 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
         UserDefaults.standard.set(copy, forKey: Preferences.bluetoothKey)
     }
 
+    /// A BLE remote presents itself as a keyboard HID collection (it sends media/voice keys),
+    /// so the usage alone would file it under "Keyboard". Name and consumer-page hints are the
+    /// only way to tell the two apart before the descriptor is inspected in depth.
+    static func looksLikeRemote(_ product: String) -> Bool {
+        if product.contains("遥控") { return true }
+        let lower = product.lowercased()
+        // Whole word only: "Remote-Controlled Mouse" must not become a remote.
+        let words = lower.split { !$0.isLetter }
+        guard words.contains("remote") else { return false }
+        return !lower.contains("mouse") && !lower.contains("keyboard")
+    }
+
     /// Category from the matching BLE HID interface, so the icon reflects the device class.
     private func category(forProduct product: String) -> String {
         if let cached = categoryCache[product] { return cached }
+        if Self.looksLikeRemote(product) {
+            categoryCache[product] = "Remote"
+            return "Remote"
+        }
         var result = "Accessory"
         for device in HIDEnumerator.all() {
             guard device.info.transport == "Bluetooth Low Energy", device.info.product == product else { continue }
@@ -255,7 +271,9 @@ extension BluetoothBattery: CBPeripheralDelegate {
             entry["charging"] = false
             entry["full"] = percent == 100
             entry["updated"] = Date().timeIntervalSince1970
-            if entry["category"] == nil, let name = entry["name"] as? String {
+            // Always re-derive: an older build may have cached a wrong category (a remote
+            // stored as "Keyboard"), and the per-product cache makes this cheap.
+            if let name = entry["name"] as? String {
                 entry["category"] = category(forProduct: name)
             }
             lock.lock(); cache[identity] = entry; lock.unlock()

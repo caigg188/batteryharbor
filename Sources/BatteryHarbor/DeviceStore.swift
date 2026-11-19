@@ -39,6 +39,7 @@ struct UIDevice: Identifiable, Equatable {
         case "System": return "computermouse"
         case "Gamepad": return "gamecontroller"
         case "Joystick": return "arcade.stick.console"
+        case "Remote": return "appletvremote.gen1"
         case "Headset": return "headphones"
         case "Trackpad": return "rectangle.and.hand.point.up.left"
         default: return "cable.connector"

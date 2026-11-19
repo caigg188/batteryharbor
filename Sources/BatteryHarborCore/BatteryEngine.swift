@@ -714,39 +714,77 @@ public final class BatteryEngine: @unchecked Sendable {
         lock.lock(); features[identity]?.removeValue(forKey: feature); lock.unlock()
     }
 
-    private func featureIndex(_ channel: HIDChannel, slot: UInt8, feature: UInt16,
-                              identity: String, timeout: TimeInterval) -> UInt8 {
-        if let cached = cachedFeature(identity, feature), cached != 0 { return cached }
-        let index = HIDPP.featureIndex(channel, slot: slot, feature: feature, timeout: timeout)
-        if index != 0 {
-            lock.lock(); features[identity, default: [:]][feature] = index; lock.unlock()
-        }
-        return index
+    /// Outcome of asking a receiver for one feature index.
+    private enum FeatureProbe {
+        case index(UInt8)
+        /// The receiver answered but the feature is not present on this device.
+        case absent
+        /// The receiver answered with an error frame for this *slot* (no device there).
+        case rejected
     }
 
-    /// Reads one battery feature, using the cached index first and re-resolving once when the
-    /// cached index went stale (a re-paired device keeps its slot but not its feature table).
-    private func readLogitechBattery(_ channel: HIDChannel, slot: UInt8, feature: UInt16,
-                                     identity: String, timeout: TimeInterval) -> BatteryReading? {
-        let hadCache = cachedFeature(identity, feature) != nil
-        var index = featureIndex(channel, slot: slot, feature: feature, identity: identity, timeout: timeout)
-        guard index != 0 else { return nil }
-        let function: UInt8 = feature == 0x1004 ? 1 : 0
-        if let payload = HIDPP.call(channel, slot: slot, feature: index, function: function, timeout: timeout),
-           let decoded = Logitech.decodeBattery(payload, feature: feature) {
-            return decoded
+    /// Asks for a feature index without letting the channel-wide `rejected` flag leak into the
+    /// caller's control flow. A device that lacks 0x1004 but has 0x1000 (the G304 is one) must
+    /// still be read, so "feature absent" and "slot empty" are separate outcomes.
+    private func probeFeature(_ channel: HIDChannel, slot: UInt8, feature: UInt16,
+                              identity: String, timeout: TimeInterval) -> FeatureProbe {
+        if let cached = cachedFeature(identity, feature), cached != 0 { return .index(cached) }
+        let sub = Logitech.subID(0)
+        let query = HIDPP.short(slot: slot, feature: 0, function: 0,
+                                params: [UInt8(feature >> 8), UInt8(feature & 0xff)])
+        let reply = channel.exchangeVerified(reportID: 0x10, payload: query, timeout: timeout, match: { _, data in
+            guard let envelope = Logitech.envelope(data, reportID: 0x11) ?? Logitech.envelope(data, reportID: 0x10) else { return false }
+            return envelope.slot == Int(slot) && envelope.feature == 0 && envelope.function == Int(sub)
+        }, reject: { _, data in Logitech.isError(data, slot: slot, subID: sub) })
+        if channel.rejected { return .rejected }
+        guard let reply,
+              let envelope = Logitech.envelope(reply.data, reportID: UInt8(truncatingIfNeeded: reply.reportID)),
+              let first = envelope.payload.first else { return .absent }
+        guard first != 0 else { return .absent }
+        lock.lock(); features[identity, default: [:]][feature] = first; lock.unlock()
+        return .index(first)
+    }
+
+    /// One slot's battery answer.
+    private enum BatteryProbe {
+        case reading(BatteryReading)
+        /// Slot is alive but no supported battery feature answered.
+        case absent
+        /// Every feature query was answered with an error frame: nothing is paired to the slot.
+        case rejected
+    }
+
+    /// Tries 0x1004 (unified battery) then 0x1000 (battery status) on one slot. Both are tried
+    /// regardless of the first one being absent — that is the difference between a G304, which
+    /// only has 0x1000, reading reliably and reading only when a lookup happens to time out.
+    private func readLogitechBattery(_ channel: HIDChannel, slot: UInt8,
+                                     identity: String, timeout: TimeInterval) -> BatteryProbe {
+        var sawRejection = false
+        for feature: UInt16 in [0x1004, 0x1000] {
+            switch probeFeature(channel, slot: slot, feature: feature, identity: identity, timeout: timeout) {
+            case .rejected:
+                sawRejection = true
+                continue
+            case .absent:
+                continue
+            case .index(let index):
+                let function: UInt8 = feature == 0x1004 ? 1 : 0
+                if let payload = HIDPP.call(channel, slot: slot, feature: index, function: function, timeout: timeout),
+                   let decoded = Logitech.decodeBattery(payload, feature: feature) {
+                    return .reading(decoded)
+                }
+                // A cached index can go stale after re-pairing: drop it and resolve once more.
+                guard cachedFeature(identity, feature) != nil else { continue }
+                dropFeature(identity, feature)
+                if case .index(let retry) = probeFeature(channel, slot: slot, feature: feature,
+                                                         identity: identity, timeout: timeout),
+                   let payload = HIDPP.call(channel, slot: slot, feature: retry, function: function, timeout: timeout),
+                   let decoded = Logitech.decodeBattery(payload, feature: feature) {
+                    return .reading(decoded)
+                }
+            }
         }
-        guard !channel.rejected else {
-            // The receiver says this slot is empty: the cached index is worthless.
-            dropFeature(identity, feature)
-            return nil
-        }
-        guard hadCache else { return nil }
-        dropFeature(identity, feature)
-        index = featureIndex(channel, slot: slot, feature: feature, identity: identity, timeout: timeout)
-        guard index != 0,
-              let payload = HIDPP.call(channel, slot: slot, feature: index, function: function, timeout: timeout) else { return nil }
-        return Logitech.decodeBattery(payload, feature: feature)
+        return sawRejection ? .rejected : .absent
     }
 
     private func queryLogitech(_ channel: HIDChannel, physical: String, fullSweep: Bool, targets: Set<String>) {
@@ -772,20 +810,18 @@ public final class BatteryEngine: @unchecked Sendable {
             // Slots with no history are probed with a short timeout: an awake device answers
             // in milliseconds, so waiting the full window per empty slot only delays the UI.
             let timeout: TimeInterval = knownSlots.contains(slot) ? 0.3 : 0.15
-            var reading: BatteryReading?
-            for feature: UInt16 in [0x1004, 0x1000] {
-                reading = readLogitechBattery(channel, slot: slot, feature: feature, identity: identity, timeout: timeout)
-                if reading != nil || channel.rejected { break }
+            switch readLogitechBattery(channel, slot: slot, identity: identity, timeout: timeout) {
+            case .reading(let reading):
+                let device = logitechDevice(channel, slot: slot, identity: identity, timeout: timeout)
+                    ?? (name: "Logitech 设备 \(slot)", category: "Accessory")
+                store(reading, physical: physical, slot: Int(slot), name: device.name, category: device.category)
+                found = true
+                if !fullSweep { return }
+            case .rejected:
+                rejected += 1
+            case .absent:
+                break
             }
-            if reading == nil {
-                if channel.rejected { rejected += 1 }
-                continue
-            }
-            let device = logitechDevice(channel, slot: slot, identity: identity, timeout: timeout)
-                ?? (name: "Logitech 设备 \(slot)", category: "Accessory")
-            store(reading!, physical: physical, slot: Int(slot), name: device.name, category: device.category)
-            found = true
-            if !fullSweep { break }
         }
         if found {
             errors.removeValue(forKey: physical)
@@ -801,8 +837,8 @@ public final class BatteryEngine: @unchecked Sendable {
     private func logitechDevice(_ channel: HIDChannel, slot: UInt8, identity: String,
                                 timeout: TimeInterval) -> (name: String, category: String)? {
         if let cached = lock.withLock({ names[identity] }) { return cached }
-        let index = featureIndex(channel, slot: slot, feature: 0x0005, identity: identity, timeout: timeout)
-        guard index != 0,
+        guard case .index(let index) = probeFeature(channel, slot: slot, feature: 0x0005,
+                                                    identity: identity, timeout: timeout),
               let countPayload = HIDPP.call(channel, slot: slot, feature: index, function: 0, timeout: timeout),
               let count = countPayload.first, count >= 1, count <= 96 else { return nil }
         var name = [UInt8]()

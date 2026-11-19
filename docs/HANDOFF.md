@@ -29,13 +29,13 @@ Sources/BatteryHarbor/        进程外壳
   DemoData.swift             截图 / UI 预览用固定演示数据
   LoginItem.swift            SMAppService 登录项
   main.swift                 AppDelegate + CLI（--dump / --hid / --ddc / --probe / --snapshot…）
-tests/BatteryHarborTests/     57 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好 + 标准 HID 电量）
+tests/BatteryHarborTests/     66 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好 + 标准 HID 电量）
 ```
 
 ## 常用命令
 
 ```bash
-swift test                     # 57 项测试
+swift test                     # 66 项测试
 ./build.sh                     # release 编译 + 组装 + Apple Development 签名
 ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/BatteryHarbor.app && xattr -cr /Applications/BatteryHarbor.app
 ```
@@ -67,7 +67,7 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 - 状态栏面板可弹出，主窗口正常显示
 - 自定义玻璃面板实机弹出（`panel shown=true`），NSGlassEffectView + behind-window 模糊可见；主窗口实机显示，侧栏 / hero / 面板布局正常
 - `codesign --verify --strict` 通过；`./build.sh` 产出可运行 app
-- 57 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
+- 66 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
 
 ## 已知问题与坑
 
@@ -157,6 +157,19 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 - **三家新协议**（参数来自 `2.4G-battery-viewer` 的实测表）：Endgame Gear（`0x3367`/`0xFF01`/feature `0xA1`，状态码 0x01 有效 / 0x03 忙 / 0x07 不支持 / 0x08 休眠，电量@16、电压@17–18，首读只唤醒需重发）；VAXEE（`0x3057`/`0xFF05`/feature `0x0E`，5% 步长）；Nordic 通用（`0x1915`/`0xFFA0`/32 字节 feature 5，电量@9）。
 - **踩坑记录**：报告描述符解析里 Logical Maximum 的 HID 全局项标签是 **0x2**（不是 6，6 是 Unit），Logical Minimum 是 1。最初写成 5/6 导致标准电量字段永远解析不到，靠 `testStandardBatteryDescriptorParsing` 抓出来。
 - 测试：57 项（新增 Endgame / VAXEE / Nordic 解码、标准电量描述符解析与缩放、罗技状态位全覆盖）。`--hid` 实机确认本机两个接收器识别结果与改动前一致，没有误认。
+
+## 实机：G304 与小米遥控器暴露的两个 bug（2026-11-19 晚）
+
+用户接入 Logitech G304（2.4G，nano 接收器 `046d:c53f`）与小米蓝牙语音遥控器后实测，发现并修复两个真问题。
+
+- **`channel.rejected` 是粘性状态，导致 G304 偶发读不到**。`HIDChannel.rejected` 在每次 `exchange` 开头清零，但会一直保留到下一次收发；`queryLogitech` 里用 `if reading != nil || channel.rejected { break }` 决定是否继续试下一个电量特性。G304 只有 `0x1000`、没有 `0x1004`，查询 `0x1004` 时接收器回错误帧把 `rejected` 置 true，于是**直接跳过 `0x1000`**。能不能读到取决于那次查询是“快速报错”还是“超时”——实测清空缓存后必现读不到，而用户先前那次碰巧读到了 90%。
+  - 修法：新增 `FeatureProbe { index / absent / rejected }` 与 `BatteryProbe { reading / absent / rejected }`，把「特性不存在」和「槽位没设备」拆成两种结果；两个电量特性无论前一个是否被拒都要试。`probeFeature` 不再让通道级 `rejected` 外溢到调用方的控制流。
+  - 实机证据：`11 01 00 0d 00`（0x1004 不存在）→ `11 01 00 0d 05`（0x1000 = index 5）→ `11 01 05 0d 5a 32 00`（0x5a = 90%）。名称走 `0x0005` → index 3。
+- **小米遥控器被分到「键盘」组**。BLE 遥控器通常枚举成 Keyboard HID（usage page 1 / usage 6），`BluetoothBattery.category(forProduct:)` 按 usage 判定就会归成 Keyboard，图标和分组都不对。
+  - 修法：新增 `looksLikeRemote(_:)`（`遥控` 或整词 `remote`，并排除名字里含 mouse/keyboard 的），命中则归为新的 `Remote` 品类；`DeviceCategoryCatalog` 与 `UIDevice.symbol` 同步（SF Symbol `appletvremote.gen1`，已确认 macOS 上存在）。
+  - 同时把 `didUpdateValueFor` 里的品类改成**每次重算**（按产品名缓存，代价可忽略），这样旧版本存下的错误品类会自愈，不用清缓存。实测缓存从 `Keyboard` 变为 `Remote`。
+- **附带**：`ReceiverTable` 的罗技知名接收器 PID 补上 `c53f`（G304 的 nano 接收器，实测带 HID++ 短报文）；`--probe` 从“发一帧”扩成逐槽位协议诊断（特性索引 + 原始回包 + HID++ 1.0 寄存器 0x07/0x0D），已写进 README 命令行表。
+- 测试：57 → 66，新增 G304 捕获回包、遥控器命名判定。
 
 ## 尚未完成 / 可继续的方向
 

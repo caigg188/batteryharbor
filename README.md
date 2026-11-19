@@ -93,7 +93,7 @@
 git clone https://github.com/caigg188/batteryharbor.git
 cd batteryharbor
 
-swift test                 # 57 项协议 / 调度 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
+swift test                 # 66 项协议 / 调度 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
 ./build.sh                 # release 构建 + 组装 .app + 签名
 open build.noindex/BatteryHarbor.app
 ```
@@ -151,11 +151,13 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | 设备 | 链路 | 状态 |
 | --- | --- | --- |
 | Logitech PRO X Wireless | HID++ 2.0 `0x1004`，LIGHTSPEED 接收器 | 电量可读，可映射到系统 |
+| Logitech G304 | HID++ 2.0 `0x1000`（该型号没有 `0x1004`），nano 接收器 `046d:c53f` | 电量与 `0x0005` 设备名均可读 |
 | ATK A9 Pro / 8K dongle | Compx report 8 | 电量可读，可映射到系统 |
 | Keychron K3 Max | BLE `0x180F / 0x2A19` | 只读展示；2.4G 固件不回报电量 |
+| 小米蓝牙语音遥控器 | BLE `0x180F / 0x2A19` | 只读展示，归类为「遥控器」 |
 | VX2457-2K-PRO | DDC/CI `0x10` / `0x62` | 亮度与音量可读写 |
 
-上面四台是开发机上真正跑过的设备，其余品牌和型号**都没有实机验证**。
+上面六台是开发机上真正跑过的设备，其余品牌和型号**都没有实机验证**。
 
 **同品牌、相近型号、共享 USB 标识都不等于兼容。** 引擎只认精确的接收器与协议组合，没列出来的型号不会被按品牌整体放开。手上是别的外设时，用 `--hid` 抓一份输出再提 issue，比任何猜测都有用。
 
@@ -199,6 +201,7 @@ $APP --version                  # 版本
 $APP --dump 12                  # 等 12 秒，输出设备快照 JSON
 $APP --hid                      # 枚举 HID 接口与协议识别结果
 $APP --ddc                      # 显示器、DDC 通道与 IORegistry 细节
+$APP --probe                    # 罗技接收器逐槽位打印特性表与原始回包
 $APP --diagnose-permissions     # 输入监控 / 辅助功能 / 设备控制状态
 ```
 
@@ -206,6 +209,7 @@ $APP --diagnose-permissions     # 输入监控 / 辅助功能 / 设备控制状�
 | --- | --- |
 | `--dump [秒数]` | 无界面运行一段时间后输出 JSON：无线、显示器、蓝牙、权限 |
 | `--hid` | 每个 HID 接口一行：VID/PID、接口号、Usage、传输方式、识别到的协议 |
+| `--probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器读取 |
 | `--ddc` | 屏幕、DDC 通道、符号加载结果；不写显示器 |
 | `--snapshot-demo <png>` | 用固定演示数据渲染主界面 |
 | `--snapshot-panel-demo <png>` | 用固定演示数据渲染菜单栏面板 |
@@ -231,7 +235,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 swift test
 ```
 
-57 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
+66 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
 
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
@@ -257,7 +261,7 @@ Sources/
     StatusPanelWindow.swift       无边框玻璃 NSPanel
     DeviceStore.swift             Core 快照 -> UIDevice
     DemoData.swift                截图用的固定演示数据
-tests/BatteryHarborTests/         57 项 XCTest
+tests/BatteryHarborTests/         66 项 XCTest
 Assets/                           应用图标、菜单栏图标、设备字形
 docs/BRAND.md                     品牌规范与素材再生成方式
 ```
