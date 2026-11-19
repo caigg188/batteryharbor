@@ -298,6 +298,9 @@ public final class BatteryEngine: @unchecked Sendable {
                 // vendor collection must not shadow the interface that carries the protocol.
                 if ReceiverTable.looksLikeReceiver(info), !present.contains(info.physicalID),
                    unrecognized.insert(info.physicalID).inserted {
+                    // It must count as present, or the placeholder row says "receiver not
+                    // connected" while the dongle is sitting in a port.
+                    present.insert(info.physicalID)
                     remember(identity: logicalID(info.physicalID, 0), physical: info.physicalID,
                              name: info.product ?? "USB Receiver", category: "Accessory")
                 }
@@ -543,8 +546,10 @@ public final class BatteryEngine: @unchecked Sendable {
             reading = MCHOSE.decode(reply, reportID: reportID)
         case .atkKeyboard:
             let sequence = UInt16.random(in: 1...65535)
-            _ = channel.exchange(reportID: 4, payload: ATKKeyboard.query(sequence: sequence)) { _, data in
-                reading = ATKKeyboard.decode(data, reportID: 4, sequence: sequence); return reading != nil
+            let length = profile.payloadLength ?? 31
+            _ = channel.exchange(reportID: 4, payload: ATKKeyboard.query(sequence: sequence, length: length)) { _, data in
+                reading = ATKKeyboard.decode(data, reportID: 4, sequence: sequence, length: length)
+                return reading != nil
             }
         case .asusMouse:
             _ = channel.exchange(reportID: 3, payload: ASUS.query(keyboard: false)) { _, data in

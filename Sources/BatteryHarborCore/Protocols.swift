@@ -604,15 +604,18 @@ public enum MCHOSE {
 // MARK: - ATK keyboard (V75X)
 
 public enum ATKKeyboard {
-    public static func query(sequence: UInt16) -> Data {
-        var packet = [UInt8](repeating: 0, count: 31)
+    /// ATK V75X speaks this over a 31-byte report; the VGN S99 dongle (same 320f:5088 ID,
+    /// same 0xFF1C/0x92 vendor collection) uses the identical frame in a 63-byte report.
+    public static func query(sequence: UInt16, length: Int = 31) -> Data {
+        var packet = [UInt8](repeating: 0, count: length)
         packet[0] = UInt8(sequence & 0xff); packet[1] = UInt8(sequence >> 8); packet[2] = 0x1a
         return Data(packet)
     }
-    public static func decode(_ report: Data?, reportID: UInt8, sequence: UInt16) -> BatteryReading? {
+    public static func decode(_ report: Data?, reportID: UInt8, sequence: UInt16,
+                              length: Int = 31) -> BatteryReading? {
         guard reportID == 4, var payload = report.map(bytes), !payload.isEmpty else { return nil }
-        if payload.count == 32 && payload[0] == reportID { payload.removeFirst() }
-        guard payload.count == 31, payload[0] == UInt8(sequence & 0xff), payload[1] == UInt8(sequence >> 8),
+        if payload.count == length + 1 && payload[0] == reportID { payload.removeFirst() }
+        guard payload.count == length, payload[0] == UInt8(sequence & 0xff), payload[1] == UInt8(sequence >> 8),
               payload[2] == 0x1a, payload[3] == 0, payload[4] == 0, payload[5] == 0, payload[6] == 0,
               payload[8] <= 2 else { return nil }
         return BatteryReading.percent(payload[7], charging: payload[8] == 1 || payload[8] == 2)

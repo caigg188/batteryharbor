@@ -46,11 +46,15 @@ public struct ReceiverProfile: Equatable, Sendable {
     public var reportID: UInt8?
     /// Where and how the standard-HID battery field is read (`.standardHID` only).
     public var standard: StandardBattery.Field?
+    /// Output report payload length for protocols that exist in more than one report size.
+    public var payloadLength: Int?
 
     public init(kind: ReceiverKind, name: String, category: String, transaction: UInt8? = nil,
-                reportID: UInt8? = nil, standard: StandardBattery.Field? = nil) {
+                reportID: UInt8? = nil, standard: StandardBattery.Field? = nil,
+                payloadLength: Int? = nil) {
         self.kind = kind; self.name = name; self.category = category
-        self.transaction = transaction; self.reportID = reportID; self.standard = standard
+        self.transaction = transaction; self.reportID = reportID
+        self.standard = standard; self.payloadLength = payloadLength
     }
 }
 
@@ -64,10 +68,30 @@ public enum ReceiverTable {
     /// A vendor HID collection whose product name says "receiver"/"dongle" but that no protocol
     /// recognises. Surfacing it turns "nothing happens when I plug it in" into a report we can
     /// act on, without opening or querying the device.
+    ///
+    /// Keyboards hide their vendor collection behind a normal keyboard top-level usage, so the
+    /// primary usage page alone is not enough: a dongle whose descriptor declares any vendor
+    /// page (0xFF00 and up) counts even when the interface presents as a keyboard.
     public static func looksLikeReceiver(_ device: HIDDeviceInfo) -> Bool {
-        guard device.isUSB, device.usagePage >= 0xff00 else { return false }
+        guard device.isUSB else { return false }
         let name = (device.product ?? "").lowercased()
-        return name.contains("receiver") || name.contains("dongle")
+        guard name.contains("receiver") || name.contains("dongle") else { return false }
+        if device.usagePage >= 0xff00 { return true }
+        return hasVendorCollection(device.reportDescriptor)
+    }
+
+    /// True when the descriptor declares at least one vendor usage page (0xFF00–0xFFFF).
+    public static func hasVendorCollection(_ descriptor: Data) -> Bool {
+        let bytes = [UInt8](descriptor)
+        var index = 0
+        while index + 2 < bytes.count {
+            // Usage Page (Global item, tag 0): 0x06 lo hi
+            if bytes[index] == 0x06, bytes[index + 2] >= 0xff {
+                return true
+            }
+            index += 1
+        }
+        return false
     }
 
     public static func profile(for device: HIDDeviceInfo) -> ReceiverProfile? {        guard device.isUSB else { return nil }
@@ -224,10 +248,24 @@ public enum ReceiverTable {
             if vid == 0x2023, pid == 0xf013 || pid == 0xf015 { name = "MCHOSE A5 Pro Max" }
             if let name { return ReceiverProfile(kind: .glorious, name: name, category: "Mouse") }
         }
-        if vid == 0x320f, pid == 0x5088, device.product == "ATK V75X 2.4G Dongle", page == 0xff1c, usage == 0x92,
+        if vid == 0x320f, pid == 0x5088,
            HIDReportMatcher.matches(descriptor, reportID: 4, mainTag: 9, payloadLength: 31),
            HIDReportMatcher.matches(descriptor, reportID: 4, mainTag: 8, payloadLength: 31) {
-            return ReceiverProfile(kind: .atkKeyboard, name: "ATK V75X", category: "Keyboard")
+            return ReceiverProfile(kind: .atkKeyboard, name: "ATK V75X", category: "Keyboard",
+                                   reportID: 4, payloadLength: 31)
+        }
+        // Same Evision-platform keyboard protocol in a 63-byte report: VGN S99 and siblings.
+        // The vendor collection is a secondary collection here, so match the descriptor, not
+        // the interface's primary usage.
+        if vid == 0x320f, pid == 0x5088,
+           HIDReportMatcher.matches(descriptor, reportID: 4, mainTag: 9, payloadLength: 63),
+           HIDReportMatcher.matches(descriptor, reportID: 4, mainTag: 8, payloadLength: 63),
+           hasVendorCollection(descriptor) {
+            let product = device.product ?? ""
+            let name = product.contains("S99") ? "VGN S99"
+                : (product.isEmpty ? "VGN / ATK 2.4G Keyboard" : product)
+            return ReceiverProfile(kind: .atkKeyboard, name: name, category: "Keyboard",
+                                   reportID: 4, payloadLength: 63)
         }
         // Endgame Gear: VID 0x3367, usage page 0xFF01, 64-byte feature report 0xA1.
         if vid == 0x3367, page == 0xff01, usage == 1,

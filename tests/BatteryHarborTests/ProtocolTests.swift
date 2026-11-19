@@ -484,6 +484,30 @@ final class ProtocolTests: XCTestCase {
         expect(decoded?.percent == 90, "G304 captured 0x1000 reply is 90 percent")
         expect(decoded?.charging == false && decoded?.full == false, "discharging, not full")
     }
+
+    /// VGN S99 speaks the ATK keyboard frame but in a 63-byte report. Captured reply:
+    /// `04 01 00 1a 00 00 00 00 64 00 …` — seq echo, command 0x1a, level 0x64 = 100 %.
+    func testVGNKeyboardUsesTheATKFrameInA63ByteReport() {
+        let query31 = ATKKeyboard.query(sequence: 0x0102)
+        let query63 = ATKKeyboard.query(sequence: 0x0102, length: 63)
+        expect(query31.count == 31 && query63.count == 63, "both report sizes can be built")
+        expect(query63[0] == 0x02 && query63[1] == 0x01 && query63[2] == 0x1a, "same header in both")
+
+        var frame = [UInt8](repeating: 0, count: 64)
+        frame[0] = 4; frame[1] = 0x02; frame[2] = 0x01; frame[3] = 0x1a; frame[8] = 0x64
+        let decoded = ATKKeyboard.decode(Data(frame), reportID: 4, sequence: 0x0102, length: 63)
+        expect(decoded?.percent == 100, "VGN captured reply decodes to 100 percent")
+        expect(decoded?.charging == false, "status byte 0 is discharging")
+
+        frame[9] = 1
+        expect(ATKKeyboard.decode(Data(frame), reportID: 4, sequence: 0x0102, length: 63)?.charging == true,
+               "status byte 1 is charging")
+        frame[9] = 3
+        expect(ATKKeyboard.decode(Data(frame), reportID: 4, sequence: 0x0102, length: 63) == nil,
+               "unknown power state rejected")
+        expect(ATKKeyboard.decode(Data(frame), reportID: 4, sequence: 0x0103, length: 63) == nil,
+               "stale sequence rejected")
+    }
 }
 
 final class PolicyTests: XCTestCase {

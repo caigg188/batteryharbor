@@ -100,7 +100,9 @@ final class ReceiverTableTests: XCTestCase {
         var consumer = dongle
         consumer.product = "Wireless Dongle"
         consumer.usagePage = 0x000c
-        XCTAssertFalse(ReceiverTable.looksLikeReceiver(consumer), "only vendor collections are considered")
+        consumer.reportDescriptor = Data([0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0xc0])
+        XCTAssertFalse(ReceiverTable.looksLikeReceiver(consumer),
+                       "a name is not evidence: without a vendor page there is nothing to report")
     }
 
     /// A vendor dongle nobody has mapped still gets read when its descriptor declares a
@@ -126,5 +128,44 @@ final class ReceiverTableTests: XCTestCase {
                             page: 0xff00, usage: 1, descriptor: hidppShortDescriptor)
         XCTAssertEqual(ReceiverTable.kind(for: dongle), .none)
         XCTAssertTrue(ReceiverTable.looksLikeReceiver(dongle), "still surfaced as a placeholder row")
+    }
+
+    /// A keyboard dongle with a vendor collection behind a normal keyboard usage must still be
+    /// surfaced — the VGN S99 2.4G dongle (320f:5088) is exactly this shape and used to vanish.
+    func testKeyboardShapedDongleWithVendorCollectionIsSurfaced() {
+        // 05 01 09 06 … 06 1c ff 09 92 … : keyboard top-level usage + vendor page 0xFF1C.
+        let descriptor = Data([0x05, 0x01, 0x09, 0x06, 0xa1, 0x01,
+                               0x06, 0x1c, 0xff, 0x09, 0x92, 0xa1, 0x01, 0xc0, 0xc0])
+        let dongle = device(vendor: 0x320f, product: 0x5088, name: "VGN S99 2.4G Dongle",
+                            page: 0x0001, usage: 6, interface: 1, descriptor: descriptor)
+        XCTAssertEqual(ReceiverTable.kind(for: dongle), .none, "no decoder yet, so never matched")
+        XCTAssertTrue(ReceiverTable.looksLikeReceiver(dongle), "but the row must be visible")
+        XCTAssertTrue(ReceiverTable.hasVendorCollection(descriptor))
+    }
+
+    func testPlainKeyboardWithoutVendorPageIsNotAReceiver() {
+        let descriptor = Data([0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0xc0])
+        let keyboard = device(vendor: 0x1234, product: 0x0001, name: "USB Dongle",
+                              page: 0x0001, usage: 6, interface: 0, descriptor: descriptor)
+        XCTAssertFalse(ReceiverTable.hasVendorCollection(descriptor))
+        XCTAssertFalse(ReceiverTable.looksLikeReceiver(keyboard), "a name alone is not evidence")
+    }
+
+    /// The VGN S99 dongle: same 320f:5088 ID as the ATK V75X, but its vendor collection is a
+    /// secondary collection (primary usage is keyboard) and its report 4 is 63 bytes.
+    func testVGNKeyboardDongleMatchesTheATKFamilyWith63ByteReports() {
+        var descriptor: [UInt8] = []
+        // Report 4 vendor collection: 63-byte output + 63-byte input.
+        descriptor += [0x06, 0x1c, 0xff, 0x09, 0x92, 0xa1, 0x01, 0x85, 0x04,
+                       0x19, 0x00, 0x2a, 0xff, 0x00, 0x15, 0x00, 0x26, 0xff, 0x00,
+                       0x75, 0x08, 0x95, 0x3f, 0x91, 0x00, 0x19, 0x00, 0x2a, 0xff, 0x00,
+                       0x81, 0x00, 0xc0]
+        let dongle = device(vendor: 0x320f, product: 0x5088, name: "VGN S99 2.4G Dongle",
+                            page: 0x0001, usage: 6, interface: 1, descriptor: Data(descriptor))
+        let profile = ReceiverTable.profile(for: dongle)
+        XCTAssertEqual(profile?.kind, .atkKeyboard)
+        XCTAssertEqual(profile?.payloadLength, 63)
+        XCTAssertEqual(profile?.name, "VGN S99")
+        XCTAssertEqual(profile?.category, "Keyboard")
     }
 }

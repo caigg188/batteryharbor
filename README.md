@@ -93,7 +93,7 @@
 git clone https://github.com/caigg188/batteryharbor.git
 cd batteryharbor
 
-swift test                 # 66 项协议 / 调度 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
+swift test                 # 70 项协议 / 调度 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
 ./build.sh                 # release 构建 + 组装 .app + 签名
 open build.noindex/BatteryHarbor.app
 ```
@@ -155,9 +155,10 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | ATK A9 Pro / 8K dongle | Compx report 8 | 电量可读，可映射到系统 |
 | Keychron K3 Max | BLE `0x180F / 0x2A19` | 只读展示；2.4G 固件不回报电量 |
 | 小米蓝牙语音遥控器 | BLE `0x180F / 0x2A19` | 只读展示，归类为「遥控器」 |
+| VGN S99 | **2.4G** · Evision 平台 `0x320f:0x5088`，`0xFF1C/0x92` vendor collection，report 4（63 字节） | 电量可读（同 ATK V75X 帧，长度不同） |
 | VX2457-2K-PRO | DDC/CI `0x10` / `0x62` | 亮度与音量可读写 |
 
-上面六台是开发机上真正跑过的设备，其余品牌和型号**都没有实机验证**。
+上面七台是开发机上真正跑过的设备，其余品牌和型号**都没有实机验证**。
 
 **同品牌、相近型号、共享 USB 标识都不等于兼容。** 引擎只认精确的接收器与协议组合，没列出来的型号不会被按品牌整体放开。手上是别的外设时，用 `--hid` 抓一份输出再提 issue，比任何猜测都有用。
 
@@ -177,7 +178,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | ASUS ROG | Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96（OMNI 接收器，含配对键盘名解析）、ROG Harpe II Ace / Extreme | `0x0b05` + 双通道（配对查询 + 键盘通道） | ⚠️ 仅代码 + 测试 |
 | Glorious 系 | Glorious Model O Wireless、LAMZU Maya X 8K、WLmouse Beast X 系列 | `0xffff` 集合 + 64 字节特性报文 | ⚠️ 仅代码 + 测试 |
 | YJX / XUNSHE | 迅声系鼠标 | `0xa8a5:0x2255` + 描述符签名 | ⚠️ 仅代码 + 测试 |
-| ATK（键盘） | ATK V75X 2.4G dongle | `0x320f:0x5088` + report 4 | ⚠️ 仅代码 + 测试 |
+| ATK（键盘） | ATK V75X、VGN S99（Evision 平台） | `0x320f:0x5088` + vendor `0xFF1C/0x92` + report 4；31 / 63 字节两种报文 | ✅ 实机（VGN S99） |
 | Endgame Gear | XM2w / OP1W 无线接收器 | `0x3367` + `0xFF01` + 64 字节 feature `0xA1`，含状态码与电压 | ⚠️ 仅代码 + 测试 |
 | VAXEE / ZYGEN | VAXEE / ZYGEN 无线（含 4K 接收器） | `0x3057` + `0xFF05` + feature `0x0E`，5% 步长 | ⚠️ 仅代码 + 测试 |
 | Nordic 方案 | VID `0x1915` 的通用 2.4G 接收器 | `0xFFA0` + 32 字节 feature 5 | ⚠️ 仅代码 + 测试 |
@@ -235,7 +236,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 swift test
 ```
 
-66 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
+70 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
 
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
@@ -261,7 +262,7 @@ Sources/
     StatusPanelWindow.swift       无边框玻璃 NSPanel
     DeviceStore.swift             Core 快照 -> UIDevice
     DemoData.swift                截图用的固定演示数据
-tests/BatteryHarborTests/         66 项 XCTest
+tests/BatteryHarborTests/         70 项 XCTest
 Assets/                           应用图标、菜单栏图标、设备字形
 docs/BRAND.md                     品牌规范与素材再生成方式
 ```

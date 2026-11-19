@@ -29,13 +29,13 @@ Sources/BatteryHarbor/        进程外壳
   DemoData.swift             截图 / UI 预览用固定演示数据
   LoginItem.swift            SMAppService 登录项
   main.swift                 AppDelegate + CLI（--dump / --hid / --ddc / --probe / --snapshot…）
-tests/BatteryHarborTests/     66 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好 + 标准 HID 电量）
+tests/BatteryHarborTests/     70 项 XCTest（协议 + 策略 + 每设备调度 + 设备身份迁移 + 蓝牙行状态 + 电源源 + 接收器表 + 外观偏好 + 标准 HID 电量）
 ```
 
 ## 常用命令
 
 ```bash
-swift test                     # 66 项测试
+swift test                     # 70 项测试
 ./build.sh                     # release 编译 + 组装 + Apple Development 签名
 ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/BatteryHarbor.app && xattr -cr /Applications/BatteryHarbor.app
 ```
@@ -67,7 +67,7 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 - 状态栏面板可弹出，主窗口正常显示
 - 自定义玻璃面板实机弹出（`panel shown=true`），NSGlassEffectView + behind-window 模糊可见；主窗口实机显示，侧栏 / hero / 面板布局正常
 - `codesign --verify --strict` 通过；`./build.sh` 产出可运行 app
-- 66 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
+- 70 项 XCTest 全绿；浅色 / 深色、列表 / 卡片、四主题截图已生成
 
 ## 已知问题与坑
 
@@ -170,6 +170,17 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
   - 同时把 `didUpdateValueFor` 里的品类改成**每次重算**（按产品名缓存，代价可忽略），这样旧版本存下的错误品类会自愈，不用清缓存。实测缓存从 `Keyboard` 变为 `Remote`。
 - **附带**：`ReceiverTable` 的罗技知名接收器 PID 补上 `c53f`（G304 的 nano 接收器，实测带 HID++ 短报文）；`--probe` 从“发一帧”扩成逐槽位协议诊断（特性索引 + 原始回包 + HID++ 1.0 寄存器 0x07/0x0D），已写进 README 命令行表。
 - 测试：57 → 66，新增 G304 捕获回包、遥控器命名判定。
+
+## VGN S99 的 2.4G 电量（2026-11-19 深夜）
+
+- **现象**：S99 插上 2.4G dongle 后，2.4G 页什么都不显示（连占位行都没有），只能看到蓝牙那条。
+- **dongle 身份**：`320f:5088`，产品串 “VGN S99 2.4G Dongle”。两个接口的**主 Usage 都是键盘（0x0001/6）**，但接口 1 的描述符里还有一个次级厂商集合 `06 1c ff 09 92`（Usage Page `0xFF1C` / Usage `0x92` / Report ID 4，63 字节输入+输出）。`0x320F` 是 Evision 半导体平台 VID，VGN / ATK / CIDOO / IQUNIX / Ajazz / EPOMAKER 共用。
+- **两个坑**：
+  1. `looksLikeReceiver` 原来要求主 Usage Page ≥ 0xFF00，键盘形态的 dongle 因此被整个跳过，连占位行都没有。改为：名字含 receiver/dongle **且**描述符里出现任意厂商 Usage Page（`hasVendorCollection`）就算接收器。注意还必须把它的 physicalID 插入 `present`，否则占位行会显示“接收器未连接”。
+  2. 协议本身：**VGN S99 复用 ATK V75X 的帧**（`[seq_lo, seq_hi, 0x1a, 0,0,0,0]`，电量在 payload[7]、状态在 payload[8]），只是报文长度是 **63 字节而不是 31**。`ATKKeyboard.query/decode` 增加 `length` 参数，`ReceiverProfile` 增加 `payloadLength`。
+- **探测过程的关键教训**：键盘还连着蓝牙时，向 2.4G vendor collection 发任何命令都只回 `01 00 FF`（所有命令字 0x00–0x20 都一样）；切到纯 2.4G 后再发，`0x1a` 立刻返回 `04 01 00 1a 00 00 00 00 64 00`（100%）。**测 2.4G 协议前必须确认蓝牙链路已断**，否则会误判成“不支持”。
+- **实机结果**：VGN S99 2.4G 读到 100%，品类 Keyboard，名称显示 “VGN S99”。
+- 测试：70 项（新增 63 字节 ATK/VGN 编解码、VGN dongle 匹配、键盘形态 dongle 的占位判定）。
 
 ## 尚未完成 / 可继续的方向
 

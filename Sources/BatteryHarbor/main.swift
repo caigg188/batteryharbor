@@ -471,6 +471,7 @@ if arguments.contains("--probe") {
     exit(0)
 }
 if arguments.contains("--hid") {
+    let full = arguments.contains("--descriptors")
     for device in HIDEnumerator.all() {
         let kind = ReceiverTable.kind(for: device.info)
         print(String(format: "%04x:%04x iface=%@ page=0x%04x usage=%u transport=%@ product=%@ kind=%@",
@@ -478,6 +479,9 @@ if arguments.contains("--hid") {
                      device.info.interfaceNumber.map(String.init) ?? "-",
                      device.info.usagePage, device.info.usage, device.info.transport,
                      device.info.product ?? "-", String(describing: kind)))
+        if full, !device.info.reportDescriptor.isEmpty {
+            print("    descriptor: " + device.info.reportDescriptor.map { String(format: "%02x", $0) }.joined(separator: " "))
+        }
     }
     exit(0)
 }
