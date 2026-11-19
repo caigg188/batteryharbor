@@ -151,7 +151,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | 设备 | 链路 | 状态 |
 | --- | --- | --- |
 | Logitech PRO X Wireless | HID++ 2.0 `0x1004`，LIGHTSPEED 接收器 | 电量可读，可映射到系统 |
-| Logitech G304 | HID++ 2.0 `0x1000`（该型号没有 `0x1004`），nano 接收器 `046d:c53f` | 电量与 `0x0005` 设备名均可读 |
+| Logitech G304 | **2.4G（LIGHTSPEED）** · HID++ 2.0 `0x1000`（该型号没有 `0x1004`），nano 接收器 `046d:c53f` | 电量 90% 与 `0x0005` 设备名均可读 |
 | ATK A9 Pro / 8K dongle | Compx report 8 | 电量可读，可映射到系统 |
 | Keychron K3 Max | BLE `0x180F / 0x2A19` | 只读展示；2.4G 固件不回报电量 |
 | 小米蓝牙语音遥控器 | BLE `0x180F / 0x2A19` | 只读展示，归类为「遥控器」 |
