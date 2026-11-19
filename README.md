@@ -146,57 +146,56 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 
 > TCC 记录绑定签名身份。`build.sh` 优先用本机的 Apple Development 证书，没有证书会退化成 ad-hoc 签名，重新构建后可能要重新授权。
 
-## 实机验证过的设备
+## 真机测试
 
-| 设备 | 链路 | 状态 |
-| --- | --- | --- |
-| Logitech PRO X Wireless | HID++ 2.0 `0x1004`，LIGHTSPEED 接收器 | 电量可读，可映射到系统 |
-| Logitech G304 | **2.4G（LIGHTSPEED）** · HID++ 2.0 `0x1000`（该型号没有 `0x1004`），nano 接收器 `046d:c53f` | 电量 90% 与 `0x0005` 设备名均可读 |
-| ATK A9 Pro / 8K dongle | Compx report 8 | 电量可读，可映射到系统 |
-| Keychron K3 Max | BLE `0x180F / 0x2A19` | 只读展示；2.4G 固件不回报电量 |
-| 小米蓝牙语音遥控器 | BLE `0x180F / 0x2A19` | 只读展示，归类为「遥控器」 |
-| VGN S99 | **2.4G** · Evision 平台 `0x320f:0x5088`，`0xFF1C/0x92` vendor collection，report 4（63 字节） | 电量可读（同 ATK V75X 帧，长度不同） |
-| VX2457-2K-PRO | DDC/CI `0x10` / `0x62` | 亮度与音量可读写 |
+下表是开发机上真正接过的设备，以及每项能力实际验证到什么程度。**没列出的型号都没有实机验证。**
 
-上面七台是开发机上真正跑过的设备，其余品牌和型号**都没有实机验证**。
+| 设备 | 连接方式 | 名称读取 | 电量读取 | 充电状态 | 系统映射 | 实测记录 |
+| --- | --- | :---: | :---: | :---: | :---: | --- |
+| Logitech PRO X Wireless（GPX） | 2.4G · LIGHTSPEED | ✅ | ✅ 94% | ✅ 未充电 | ✅ 已映射 | 接收器 `046d:c547`，HID++ `0x1004` |
+| Logitech G304 | 2.4G · nano 接收器 | ✅ | ✅ 90–99% | ✅ 未充电 | 支持（未测） | 接收器 `046d:c53f`，HID++ `0x1000`（该型号无 `0x1004`） |
+| ATK A9 Pro | 2.4G · 8K dongle | ✅ | ✅ 85% | ✅ 未充电 | ✅ 已映射 | Compx report 8 |
+| VGN S99 | 2.4G · 原装 dongle | ✅ | ✅ 99–100% | ✅ 未充电 | 支持（未测） | Evision 平台，63 字节帧 |
+| VGN S99 | 蓝牙 | ✅ | ✅ 98–100% | — | —（蓝牙只读） | BLE `0x180F / 0x2A19` |
+| Keychron K3 Max | 蓝牙 | ✅ | ✅ 62–68% | — | —（蓝牙只读） | 2.4G 与有线固件都不回报电量 |
+| 小米蓝牙语音遥控器 | 蓝牙 | ✅ | ✅ 77% | — | —（蓝牙只读） | 归类为「遥控器」，不误判为键盘 |
+| VX2457-2K-PRO | HDMI / DisplayPort（DDC） | — | — | — | — | 亮度 49–51%、音量 54% 可读写 |
 
-**同品牌、相近型号、共享 USB 标识都不等于兼容。** 引擎只认精确的接收器与协议组合，没列出来的型号不会被按品牌整体放开。手上是别的外设时，用 `--hid` 抓一份输出再提 issue，比任何猜测都有用。
+说明：
+
+- **系统映射**指把电量发布到 macOS 配件电源列表；蓝牙按设计只读，不参与映射。
+- 同一台设备在 2.4G 和蓝牙下是两条独立记录，名称、电量各自读取。
+- 「未测」表示功能本身具备、但这台设备没有实际点开验证过。
 
 ## 兼容的接收器协议
 
-下表是 `ReceiverTable` 目前实现的全部协议族。**「已实现」指代码与测试都在，不等于真机验证过**；只有标了 ✅ 的协议族在开发机上实测过。
+按协议组列出已实现的接收器类型。**「支持」指代码里有对应解码器，不等于真机验证过**；真机结果见上一节。
 
-| 协议族 | 覆盖品牌 / 机型 | 匹配依据 | 状态 |
-| --- | --- | --- | --- |
-| Logitech HID++ 2.0 | LIGHTSPEED / Unifying / Bolt 接收器全系（GPX、G502、MX Keys、MX Master 等） | `0x046d` + 厂商集合 + HID++ 短报文；知名 PID `c52b/c532/c539/c548`，`c547/c54d` 另按名称与描述符匹配 | ✅ 实机（PRO X Wireless） |
-| Compx | ATK / VXE（R1 SE+、X1 Pro、A9 Pro、Fire X 8K）、Pulsar（X2 系列、Xlite V3、CrazyLight）、VGN Dragonfly、Teevolution Terra Pro、Corsair SABRE v2 PRO、Hitscan Hyperlight | report 8，16 字节特性报文 | ✅ 实机（ATK A9 Pro） |
-| Razer HyperSpeed | 黑寡妇 V3/V4（含 Mini/TKL）、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4 Pro、蝰蛇 V3/V4、巴塞利斯 V3 Pro、眼镜蛇 Pro 等 14 款 | 精确 PID + 控制接口号 | ⚠️ 仅代码 + 测试 |
-| SteelSeries | Aerox 3 / 5 / 9 Wireless（`0x92`/`0xD2` 双命令）、Prime 系列 | `0x1038` + `0xffc0` 集合；5% 步长 | ⚠️ 仅代码 + 测试 |
-| Keychron | Link dongle（`0xd030/d031`，QMK raw HID）、Ultra-Link 8K（M5 / M6，`0xd028`） | raw HID 帧 `0xa7` / `0xb3` | ⚠️ 仅代码 + 测试 |
-| AULA | F75 键盘、SC580 鼠标 | `0x3554` / `0x089d` + 报告长度 | ⚠️ 仅代码 + 测试 |
-| MCHOSE | K87 V3（QHW 帧）、L7 / M7、A7 V2 Ultra、A5 Pro Max | `0x5253:0x1020` / `0x3837:0x100b` / `0x2023` + report 0x11 / 0x12 | ⚠️ 仅代码 + 测试 |
-| ASUS ROG | Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96（OMNI 接收器，含配对键盘名解析）、ROG Harpe II Ace / Extreme | `0x0b05` + 双通道（配对查询 + 键盘通道） | ⚠️ 仅代码 + 测试 |
-| Glorious 系 | Glorious Model O Wireless、LAMZU Maya X 8K、WLmouse Beast X 系列 | `0xffff` 集合 + 64 字节特性报文 | ⚠️ 仅代码 + 测试 |
-| YJX / XUNSHE | 迅声系鼠标 | `0xa8a5:0x2255` + 描述符签名 | ⚠️ 仅代码 + 测试 |
-| VGN S99（Evision 平台） | VGN S99 键盘，以及同平台共用 `0x320f:0x5088` 的机型 | `0xFF1C/0x92` 厂商集合 + report 4（63 字节）；帧 `[seq,seq,0x1a,…]`，电量@7、状态@8 | ✅ 实机（2.4G） |
-| ATK V75X（键盘） | ATK V75X 2.4G dongle | 与上一行同帧，但 report 4 为 31 字节 | ⚠️ 仅代码 + 测试 |
-| Endgame Gear | XM2w / OP1W 无线接收器 | `0x3367` + `0xFF01` + 64 字节 feature `0xA1`，含状态码与电压 | ⚠️ 仅代码 + 测试 |
-| VAXEE / ZYGEN | VAXEE / ZYGEN 无线（含 4K 接收器） | `0x3057` + `0xFF05` + feature `0x0E`，5% 步长 | ⚠️ 仅代码 + 测试 |
-| Nordic 方案 | VID `0x1915` 的通用 2.4G 接收器 | `0xFFA0` + 32 字节 feature 5 | ⚠️ 仅代码 + 测试 |
-| 标准 HID 电量 | **任何**在描述符里声明 Battery Strength（`0x0006/0x0020` 等）的接收器 | 报告描述符解析，无需私有协议 | ⚠️ 仅代码 + 测试 |
+| 协议组 | 支持的设备 |
+| --- | --- |
+| Logitech HID++ 2.0 | LIGHTSPEED / Unifying / Bolt 接收器；PRO X Wireless、G304、G502、MX Keys、MX Master 等 |
+| Compx | ATK / VXE（R1 SE+、X1 Pro、A9 Pro、Fire X 8K）、Pulsar（X2 系列、Xlite V3、CrazyLight）、VGN Dragonfly、Teevolution Terra Pro、Corsair SABRE v2 PRO、Hitscan Hyperlight |
+| Evision 平台 | VGN S99、ATK V75X，以及同平台共用 `0x320F` 的 CIDOO / IQUNIX / Ajazz / EPOMAKER 机型 |
+| Razer HyperSpeed | 黑寡妇 V3/V4（含 Mini / TKL）、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4 Pro、蝰蛇 V3/V4、巴塞利斯 V3 Pro、眼镜蛇 Pro 等 14 款 |
+| SteelSeries | Aerox 3 / 5 / 9 Wireless、Prime 系列 |
+| Keychron | Link dongle、Ultra-Link 8K（M5 / M6） |
+| AULA | F75 键盘、SC580 鼠标 |
+| MCHOSE | K87 V3、L7 / M7、A7 V2 Ultra、A5 Pro Max |
+| ASUS ROG | Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96、Harpe II Ace / Extreme |
+| Glorious 系 | Glorious Model O Wireless、LAMZU Maya X 8K、WLmouse Beast X 系列 |
+| YJX / XUNSHE | 迅声系鼠标 |
+| Endgame Gear | XM2w / OP1W 无线接收器 |
+| VAXEE / ZYGEN | VAXEE / ZYGEN 无线（含 4K 接收器） |
+| Nordic | VID `0x1915` 的通用 2.4G 接收器 |
+| 标准 HID 电量 | 任何在报告描述符里声明 Battery Strength（`0x0006/0x0020` 等）的接收器 |
 
-**ATK / VGN 的实测边界**（同品牌不等于全系兼容）：
+匹配依据（VID/PID、Usage Page、报告描述符、报文长度）和逐型号协议细节见 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md)。
 
-- ✅ **VGN S99 · 2.4G**：Evision 平台 63 字节帧，实机读到 99–100%
-- ✅ **VGN S99 · 蓝牙**：BLE `0x180F / 0x2A19`，实机读到 98–100%
-- ✅ **ATK A9 Pro · 2.4G**：Compx report 8，实机读到 85%
-- ⚠️ **ATK V75X · 2.4G**：同一帧族的 31 字节版本，只有代码 + 测试，未实机
-- ⚠️ **VGN 其他型号**（Dragonfly / VXE R1 / X1 / Fire X 等）：按 Compx 实现，均未实机
-- ⚠️ **ATK / VGN 鼠标的蓝牙模式**：多数不暴露 `0x180F`，不在已支持范围
+**同品牌不等于全系兼容**：ATK V75X 的 31 字节帧、VGN Dragonfly / VXE R1 等走 Compx 的鼠标，目前都只有代码 + 测试，没有实机。
 
 **还没覆盖的场景**（按 Mac 用户基数排）：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream（K70 / K100 / M75）、HyperX，以及各大厂的 2.4G 手柄与飞行摇杆 dongle。
 
-协议参数来源与致谢：SteelSeries 的 5% 步长与 `0x92`/`0xD2` 双命令、罗技 HID++ 状态位语义参考 [rivalcfg](https://github.com/flozz/rivalcfg) 与 [sanshoku](https://github.com/ushineko/sanshoku)；Endgame Gear / VAXEE / Nordic 的报文参数来自 [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) 的实测表；标准 HID 电量字段的 Usage 列表取自同一项目的 `BATTERY_USAGES`。这些参数都经过我们的解码器重写与测试，**仍全部未在本机实机验证**。
+协议参数来源与致谢：SteelSeries 的 5% 步长与 `0x92`/`0xD2` 双命令、罗技 HID++ 状态位语义参考 [rivalcfg](https://github.com/flozz/rivalcfg) 与 [sanshoku](https://github.com/ushineko/sanshoku)；Endgame Gear / VAXEE / Nordic 的报文参数来自 [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) 的实测表；标准 HID 电量字段的 Usage 列表取自同一项目的 `BATTERY_USAGES`。上述 SteelSeries / Endgame Gear / VAXEE / Nordic 的参数都经过解码器重写与测试，但**仍未在本机实机验证**。
 
 **蓝牙侧的三个盲区**（属能力边界，不是 bug）：BT Classic 键鼠（CoreBluetooth 看不见）、不暴露 `0x180F` 的游戏外设（罗技 G 系蓝牙模式、雷蛇、赛睿）、已配对但未连接的设备（目前不主动扫描广播）。
 
