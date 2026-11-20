@@ -93,7 +93,7 @@
 git clone https://github.com/caigg188/batteryharbor.git
 cd batteryharbor
 
-swift test                 # 78 项协议 / 调度 / 删除策略 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
+swift test                 # 80 项协议 / 调度 / 删除策略 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
 ./build.sh                 # release 构建 + 组装 .app + 签名
 open build.noindex/BatteryHarbor.app
 ```
@@ -157,6 +157,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | ATK A9 Pro | ✅ | — | ✅ | Compx report 8 |
 | VGN S99 | ✅ | ✅ | ✅ | 2.4G：Evision 平台 63 字节帧；蓝牙：BLE `0x180F / 0x2A19` |
 | Keychron K3 Max | ✅ | ✅ | ✅ | BLE `0x180F / 0x2A19`（固件 0.2.2）；2.4G 连接正常，原厂固件不报电量 |
+| PMO80 | ✅ | — | ✅ | 2.4G 接收器 `36b0:3002`；PMO HUB `0x30` 电量协议，实测 90% → 89% |
 | 小米蓝牙语音遥控器 | — | ✅ | ✅ | 归类为「遥控器」，不误判为键盘 |
 
 说明：
@@ -177,6 +178,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Razer HyperSpeed | 黑寡妇 V3/V4（含 Mini / TKL）、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4 Pro、蝰蛇 V3/V4、巴塞利斯 V3 Pro、眼镜蛇 Pro 等 14 款 |
 | SteelSeries | Aerox 3 / 5 / 9 Wireless、Prime 系列 |
 | Keychron | Link dongle（K3 Max 实测仅接收器状态，无电量）、Ultra-Link 8K（M5 / M6） |
+| PMO / WOBKEY | PMO80（`36b0:3002`，PMO HUB `0xAA/0x10/0x30/0x11`） |
 | AULA | F75 键盘、SC580 鼠标 |
 | MCHOSE | K87 V3、L7 / M7、A7 V2 Ultra、A5 Pro Max |
 | ASUS ROG | Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96、Harpe II Ace / Extreme |
@@ -210,6 +212,7 @@ $APP --dump 12                  # 等 12 秒，输出设备快照 JSON
 $APP --hid                      # 枚举 HID 接口与协议识别结果
 $APP --ble 8                    # 列出已连接 BLE 设备的 GATT 服务与可读特征
 $APP --keychron                 # Keychron Link 接收器：Raw HID 命令与接收器状态
+$APP --pmo                     # PMO80 2.4G 接收器：PMO HUB 电池探测
 $APP --ddc                      # 显示器、DDC 通道与 IORegistry 细节
 $APP --probe                    # 罗技接收器逐槽位打印特性表与原始回包
 $APP --diagnose-permissions     # 输入监控 / 辅助功能 / 设备控制状态
@@ -221,6 +224,7 @@ $APP --diagnose-permissions     # 输入监控 / 辅助功能 / 设备控制状�
 | `--hid` | 每个 HID 接口一行：VID/PID、接口号、Usage、传输方式、识别到的协议 |
 | `--ble [秒数]` | 列出已连接 BLE 设备的 GATT 服务 / 特征 / 可读值（只读，不发写；新设备接入时用） |
 | `--keychron` | Keychron Link 接收器只读诊断：`0xFF60` Raw HID 命令（`0xA0–0xC0`，含电池/状态探测）与 `0xB1/0xB2/0xB3` 接收器状态 |
+| `--pmo` | PMO80 2.4G 接收器只读电池探测：PMO HUB `0xAA/0x10/0x30/0x11` |
 | `--probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器读取 |
 | `--ddc` | 屏幕、DDC 通道、符号加载结果；不写显示器 |
 | `--snapshot-demo <png>` | 用固定演示数据渲染主界面 |
@@ -248,7 +252,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 swift test
 ```
 
-78 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、删除与重扫策略、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
+80 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、删除与重扫策略、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
 
 协议、开源实现与后续可扩展能力（DPI / 灯效 / 按键）的资料整理见
 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md)。
@@ -278,7 +282,7 @@ Sources/
     StatusPanelWindow.swift       无边框玻璃 NSPanel
     DeviceStore.swift             Core 快照 -> UIDevice
     DemoData.swift                截图用的固定演示数据
-tests/BatteryHarborTests/         78 项 XCTest
+tests/BatteryHarborTests/         80 项 XCTest
 Assets/                           应用图标、菜单栏图标、设备字形
 docs/BRAND.md                     品牌规范与素材再生成方式
 ```

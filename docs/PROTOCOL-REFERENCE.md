@@ -19,6 +19,7 @@
 | `$APP --hid --descriptors` | 同上，并打印完整报告描述符（十六进制），逆向新设备的第一步 |
 | `$APP --ble 8` | 列出已连接 BLE 设备的 GATT 服务、特征属性与可读值；只读，不写入 |
 | `$APP --keychron` | Keychron Link 接收器只读诊断：`0xFF60` Raw HID 命令与 `0xB1/0xB2/0xB3` 接收器状态 |
+| `$APP --pmo` | PMO80 2.4G 接收器只读电池探测：PMO HUB `0xAA/0x10/0x30/0x11` |
 | `$APP --probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器 0x07/0x0D |
 | `$APP --dump 12` | 无界面跑 12 秒，输出设备快照 JSON（2.4G / 蓝牙 / 显示器 / 权限） |
 | `BB_DEBUG=1 $APP --dump 5 2>hid.log` | 打印所有收发的 HID 帧，排查协议时最有用 |
@@ -44,6 +45,7 @@
 | VGN S99 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 98–100% |
 | Keychron K3 Max | 蓝牙 | BLE `0x180F/0x2A19`；180A 设备信息；Telink SPP/OTA | ✅ 实机 60–63%，固件 0.2.2；无厂商控制服务 |
 | Keychron K3 Max | 2.4G（`3434:d031` Keychron Link） | 接收器 `0xB1/0xB2/0xB3`；`0xFF60` Raw HID | ⚠️ 连接正常（slot status=1），无电量、Raw HID 无应答 |
+| PMO80 | 2.4G（`36b0:3002`，PMO HUB） | `0xAA/0x10/0x30/0x11`，32 字节 | ✅ 实机 90% → 89%，充电 0 |
 | 小米蓝牙语音遥控器 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 77% |
 | ATK V75X | 2.4G | ATK 帧（31 字节） | ⚠️ 仅代码 + 测试 |
 | Razer / SteelSeries / ASUS / MCHOSE / AULA / Keychron 2.4G / Endgame / VAXEE / Nordic | 2.4G | 各自 | ⚠️ 仅代码 + 测试 |
@@ -191,6 +193,7 @@
 | MCHOSE 通用 | report `0x11`（20 字节）或 `0x12`（64 字节），payload 全部按位取反后解析 |
 | Keychron Ultra-Link 8K | report `0xB3` 请求 / `0xB4` 应答，63 字节 |
 | Keychron Link（QMK raw HID） | report `0`，`0xA7 0x30/0x31`；多数固件只主动推送不应答（K3 Max 的 `0xA7 0x31` 无应答，只支持接收器 `0xB1/0xB2/0xB3`，见 3.9） |
+| PMO80（PMO HUB） | `0xAA` 头，32 字节；`0x10` start、`0x30` battery、`0x11` stop；电量@8，充电@9 |
 | AULA F75 | report `0x13`，19 字节，末字节校验和 |
 | AULA SC580 | report `0x0F`，33 字节，回复含 `"M137"` 标识 |
 | Glorious / LAMZU / WLmouse | report `0`，64 字节特性报文 |
@@ -233,6 +236,24 @@
 - `0xA7 0x31` 电量查询无应答，`--dump` 也没有 Keychron 电量；K3 Max 的 2.4G 固件不提供电量上报。
 - **根因不是命令写法**：`0xA7 + 0x31` 是 Keychron Launcher 里的 `KC_USER_CMD_NAPE_GET_BAT_REPORT`，但 Keychron 官方 QMK `keychron_raw_hid.c` 没有电池命令（见 issue #471）；2.4G dongle 不转发 host→keyboard 的 Raw HID 下行，主机“问”、键盘“答”的模式在 2.4G 不成立。社区 PR #504/#505 通过新增 `KC_GET_BATTERY_LEVEL = 0xA4` + 无线 push 解决，K10 HE 的 [k10he-battery-firmware](https://github.com/OutersGIT/k10he-battery-firmware) 也验证了这条路；另有 K3 Max 专用社区固件 [bluish/keychron-k3-max-firmware](https://github.com/bluish/keychron-k3-max-firmware)，补丁后 2.4G Raw HID 可用，`C0 01` 返回电量、USB 供电和传输方式。但 K3 Max 原厂固件未包含，且该项目只在 ANSI RGB（`0x0A30`）验证，本机 ANSI White（`0x0A38`）需自行移植。
 - 原厂固件下，改键/灯效等 QMK 控制只能有线 USB；2.4G dongle 的 `0xFF60` 只是接收器命令通道，不是键盘 Raw HID。刷社区固件后才可把 Raw HID 透传到 2.4G。
+
+### 3.10 PMO80 的 2.4G（实机）
+
+设备：`Wireless 2.4G Dongle`，VID:PID `36b0:3002`；实际键盘为 PMO80。接口 1 是 raw HID `0xFF60/0x61`，32 字节报告，report ID 0。
+
+PMO HUB 的 32 字节帧格式：
+
+| 字节 | 含义 |
+| --- | --- |
+| 0 | `0xAA` 固定头 |
+| 1 | 命令：`0x10` start、`0x30` 取 24 字节电池记录、`0x11` stop |
+| 2–3 | 偏移（电池命令为 0） |
+| 4 | 长度（电池命令为 `24`） |
+| 5… | 数据，按需填充 |
+
+实测应答：`aa 30 00 00 18 00 00 55 5a 00 …` → `payload[7] == 0x55` 成功，`payload[8] == 90`（电量 90%），`payload[9] == 0`（未充电）。四次采样 90% → 89%，`--dump` 已能显示 `PMO80 键盘`。
+
+PMO HUB 使用同一通道还可做改键、灯光等控制，但本项目只实现只读电量。
 
 ---
 
