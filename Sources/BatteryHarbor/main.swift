@@ -470,6 +470,81 @@ if arguments.contains("--probe") {
     channel.close()
     exit(0)
 }
+if arguments.contains("--keychron") {
+    // Read-only probe for a Keychron Link receiver: ask the 0xFF60/0x61 endpoint for QMK
+    // raw-HID feature bits, then use the receiver protocol 0xB1/0xB2/0xB3 on the same report.
+    func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined(separator: " ")
+    }
+    let devices = HIDEnumerator.all().filter {
+        $0.info.vendorID == 0x3434 && ($0.info.productID == 0xd030 || $0.info.productID == 0xd031)
+    }
+    print("keychron interfaces: \(devices.count)")
+    for device in devices {
+        let info = device.info
+        print(String(format: "iface=%@ page=0x%04x usage=%u product=%@", info.interfaceNumber.map(String.init) ?? "-", info.usagePage, info.usage, info.product ?? "-"))
+    }
+    func probeRawHID(_ device: HIDDevice) {
+        let channel = HIDChannel(device: device.handle)
+        channel.allowedInputReports = [0]
+        guard channel.open() else { print("raw open failed 0x\(String(format: "%08x", channel.lastError))"); return }
+        defer { channel.close() }
+        let commands: [(String, [UInt8])] = [
+            ("0xA0 protocol", [0xa0]),
+            ("0xA1 firmware", [0xa1]),
+            ("0xA2 features", [0xa2]),
+            ("0xA3 layer", [0xa3]),
+            ("0xA4 battery", [0xa4]),
+            ("0xC0.01 status", [0xc0, 0x01]),
+            ("0xA7.01 misc", [0xa7, 0x01]),
+            ("0xA7.31 battery", [0xa7, 0x31]),
+            ("0xAB.05 transport", [0xab, 0x05]),
+            ("0xAB.08 build", [0xab, 0x08]),
+        ]
+        for (name, bytes) in commands {
+            var frame = [UInt8](repeating: 0, count: 32)
+            for (i, byte) in bytes.enumerated() { frame[i] = byte }
+            let reply = channel.exchange(reportID: 0, payload: Data(frame), timeout: 0.6) { _, data in
+                !data.isEmpty && data[0] == bytes[0]
+            }
+            print("raw \(name) → \(reply.map { hex($0.data) } ?? "timeout")")
+        }
+    }
+    func probeReceiver(_ device: HIDDevice) {
+        let channel = HIDChannel(device: device.handle)
+        channel.allowedInputReports = [0]
+        guard channel.open() else { print("receiver open failed 0x\(String(format: "%08x", channel.lastError))"); return }
+        defer { channel.close() }
+        for command: UInt8 in [0xb1, 0xb2, 0xb3] {
+            var frame = [UInt8](repeating: 0, count: 32)
+            frame[0] = command
+            let reply = channel.exchange(reportID: 0, payload: Data(frame), timeout: 0.8) { _, data in
+                !data.isEmpty && data[0] == command
+            }
+            print(String(format: "receiver 0x%02X → %@", command, reply.map { hex($0.data) } ?? "timeout"))
+        }
+    }
+    let receiverOnly = arguments.contains("--receiver-only")
+    if let raw = devices.first(where: { $0.info.usagePage == 0xff60 && $0.info.usage == 0x61 }) {
+        if !receiverOnly {
+            probeRawHID(raw)
+        }
+        probeReceiver(raw)
+    }
+    exit(0)
+}
+if arguments.contains("--ble") {
+    // Read-only GATT inventory for connected BLE peripherals: services, characteristics,
+    // properties and readable values. No writes, no notifications toggled.
+    let index = arguments.firstIndex(of: "--ble").map { $0 + 1 }
+    let seconds = index.flatMap { $0 < arguments.count ? Double(arguments[$0]) : nil } ?? 8
+    let bluetooth = BluetoothBattery()
+    bluetooth.debugGATT = true
+    bluetooth.start()
+    RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    bluetooth.stop()
+    exit(0)
+}
 if arguments.contains("--hid") {
     let full = arguments.contains("--descriptors")
     for device in HIDEnumerator.all() {

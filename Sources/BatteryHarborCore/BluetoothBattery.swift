@@ -32,6 +32,9 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     private let battery = CBUUID(string: "2A19")
     private let model = CBUUID(string: "2A24")
     private let genericAccess = CBUUID(string: "180A")
+    /// CLI-only GATT inventory: discover every service and read every readable characteristic.
+    /// No writes and no notification changes; used by `--ble` when adding a new device.
+    public var debugGATT = false
 
     private var central: CBCentralManager?
     private var cache: [String: [String: Any]] = [:]
@@ -214,7 +217,10 @@ extension BluetoothBattery: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        peripheral.discoverServices([service, genericAccess])
+        if debugGATT {
+            print("didConnect \(peripheral.name ?? "-") id=\(peripheral.identifier.uuidString)")
+        }
+        peripheral.discoverServices(debugGATT ? nil : [service, genericAccess])
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -238,12 +244,28 @@ extension BluetoothBattery: CBCentralManagerDelegate {
 extension BluetoothBattery: CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         for service in peripheral.services ?? [] {
+            if debugGATT {
+                print("service [\(peripheral.name ?? "-")] \(service.uuid.uuidString)")
+            }
             peripheral.discoverCharacteristics(nil, for: service)
         }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         for characteristic in service.characteristics ?? [] {
+            if debugGATT {
+                let properties = characteristic.properties
+                var flags: [String] = []
+                if properties.contains(.read) { flags.append("read") }
+                if properties.contains(.write) { flags.append("write") }
+                if properties.contains(.writeWithoutResponse) { flags.append("writeNoResp") }
+                if properties.contains(.notify) { flags.append("notify") }
+                if properties.contains(.indicate) { flags.append("indicate") }
+                print("  [\(peripheral.name ?? "-")] \(service.uuid.uuidString) / \(characteristic.uuid.uuidString) props=[\(flags.joined(separator: ","))]")
+                if properties.contains(.read) {
+                    peripheral.readValue(for: characteristic)
+                }
+            }
             if characteristic.uuid == battery {
                 batteryCharacteristic[peripheral.identifier] = characteristic
                 peripheral.readValue(for: characteristic)
@@ -257,6 +279,15 @@ extension BluetoothBattery: CBPeripheralDelegate {
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        if debugGATT {
+            if let error {
+                print("  value [\(peripheral.name ?? "-")] \(characteristic.uuid.uuidString) error=\(error.localizedDescription)")
+            } else {
+                let data = characteristic.value ?? Data()
+                let hex = data.map { String(format: "%02x", $0) }.joined(separator: " ")
+                print("  value [\(peripheral.name ?? "-")] \(characteristic.uuid.uuidString) len=\(data.count) [\(hex)]")
+            }
+        }
         guard error == nil, let value = characteristic.value, !value.isEmpty else { return }
         let identity = "bt:" + peripheral.identifier.uuidString
         lock.lock()
