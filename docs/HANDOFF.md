@@ -117,7 +117,7 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 
 - `AppleBattery.swift`：`AppleBatteryScanner` 每 60 秒在后台跑 `/usr/sbin/system_profiler SPBluetoothDataType -json`，解析 `device_batteryLevelLeft / Right / Case`（也兼容 `device_batteryLevel`），生成 `UIDevice(kind: .bluetooth, category: "Headset")` 并写入 `batteryDetail`；连接状态取自 `device_connected`。在 `DeviceStore.reload` 里按名字去掉重复的标准 BLE 行后合并。iPhone / Apple Watch 没有电池字段，不处理。
 - `DeviceOrder.offlineState` 区分「接收器在线、设备离线」与「接收器未连接」，并用 `signalAge` 生成「25 小时 / 35 分钟 / 3 天」；主窗口行、卡片与面板共用。
-- 设备管理：`Preferences.deviceNames`（`DeviceDisplayNames`）与 `Preferences.hiddenDeviceIDs`（`HiddenDeviceIDs`）；`DeviceStore.renameDevice / deleteDevice / rescan`。右键菜单在 `HarborDeviceRow` / `HarborDeviceCard`，重命名 sheet 为 `RenameDeviceSheet`；rescan 按钮在 `HarborRescanButton`（概览、分组、显示器页头）。
+- 设备管理：`Preferences.deviceNames`（`DeviceDisplayNames`）与 `Preferences.deletedDevices`（`DeletedDevices`，值为删除时是否在线）；`DeviceStore.renameDevice / deleteDevice / rescan`，删除状态机在 `BatteryHarborCore/DeviceDeletion.swift`。右键菜单在 `HarborDeviceRow` / `HarborDeviceCard`，重命名 sheet 为 `RenameDeviceSheet`；rescan 按钮在 `HarborRescanButton`（概览、分组、显示器页头）。
 - 应用内壁纸：`AppearanceStore.setBackgroundImage / clearBackground` 复制到 Application Support；`HarborCustomBackground` + `harborOnPhoto` 环境值；设置卡在外观页 `backgroundSection`。快照 store（`persist:false`）不会加载用户背景。
 - 动效：`HarborMotion`（selection / hover / list）；侧栏 `navSelection` matched geometry；`HarborDeviceCard` hover；列表 `ordered.map(\.id)`。
 - **页面切换不要整页淡入淡出**：之前 `page` 上挂 `.transition(.opacity + .scale)` 和 `.animation(value: router.section)`，切「概览 ↔ 显示器」时新旧两页的标题和右上角按钮会重叠半透明，看起来像整页闪一下；而「2.4G ↔ 蓝牙」是同一个页面只换数据，所以不会。现在 `page` 用 `.transition(.identity)` 一帧换完，标题和按钮直接换文字/内容，与分组切换一致。

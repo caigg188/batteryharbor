@@ -31,6 +31,18 @@ struct UIDevice: Identifiable, Equatable {
 
     var isBluetooth: Bool { kind == .bluetooth }
 
+    /// Whether the device itself is connected right now, as opposed to being a cached row.
+    /// A 2.4G receiver can be present while its paired device is asleep; that is not "connected"
+    /// for the delete / rescan rules. Bluetooth link state is reported directly by CoreBluetooth.
+    /// A display row is only trusted after the current scan finishes (scanning == false).
+    var isLive: Bool {
+        switch kind {
+        case .display: return connected && !scanning
+        case .bluetooth: return connected
+        case .wireless: return connected && fresh
+        }
+    }
+
     var symbol: String {
         switch category {
         case "Display": return "display"
@@ -166,6 +178,7 @@ final class DeviceStore: ObservableObject {
             DemoData.apply(to: self)
             return
         }
+        Preferences.migrateHiddenDevicesIfNeeded()
         appleBattery.start()
         appleCancellable = appleBattery.$devices
             .receive(on: RunLoop.main)
@@ -185,38 +198,15 @@ final class DeviceStore: ObservableObject {
 
     func reload() {
         guard !isDemo else { return }
-        let displays = customize(displayController.snapshot.map { row in
-            UIDevice(id: row.id, kind: .display, name: row.name, category: "Display", status: row.status,
-                     percent: nil, charging: nil, full: nil, fresh: row.connected,
-                     connected: row.connected, mapped: row.mappingEnabled, selectable: true,
-                     updated: row.updated,
-                     brightness: row.brightness?.percent, volume: row.volume?.percent,
-                     brightnessEnabled: row.brightness != nil && row.brightnessError == nil && !row.scanning,
-                     volumeEnabled: row.volume != nil && row.volumeError == nil && !row.scanning,
-                     scanning: row.scanning)
-        })
-        let wireless = customize(engine.snapshot.map { row in
-            UIDevice(id: row.id, kind: .wireless, name: row.name, category: row.category, status: row.status,
-                     percent: row.sample?.percent, charging: row.sample?.charging,
-                     full: row.sample?.full, fresh: row.fresh, connected: row.connected,
-                     mapped: row.mapped, selectable: row.selectable, updated: row.sample?.updated,
-                     brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
-        })
-        var bluetoothRows = bluetoothBattery.snapshot.map { row in
-            UIDevice(id: row.id, kind: .bluetooth, name: row.name, category: row.category, status: row.status,
-                     percent: row.sample.percent, charging: row.sample.charging, full: row.sample.full,
-                     fresh: row.fresh, connected: row.connected, mapped: false, selectable: false,
-                     updated: row.sample.updated, brightness: nil, volume: nil,
-                     brightnessEnabled: false, volumeEnabled: false, scanning: false)
-        }
-        // Apple audio devices come from system_profiler; drop a duplicate BLE row with
-        // the same name so AirPods don't appear twice.
-        let appleNames = Set(appleBattery.devices.map { $0.name.lowercased() })
-        if !appleNames.isEmpty {
-            bluetoothRows.removeAll { appleNames.contains($0.name.lowercased()) }
-            bluetoothRows.append(contentsOf: appleBattery.devices)
-        }
-        let bluetooth = customize(bluetoothRows)
+        let rawDisplays = displayDevices()
+        let rawWireless = wirelessDevices()
+        let rawBluetooth = bluetoothDevices()
+        // A deleted-while-offline device comes back on its own once it truly connects. This is
+        // what makes a never-connected placeholder appear on its first successful connection.
+        restoreReconnectedDeletions(in: rawDisplays + rawWireless + rawBluetooth)
+        let displays = customize(rawDisplays)
+        let wireless = customize(rawWireless)
+        let bluetooth = customize(rawBluetooth)
         // A 1 Hz reload that republishes identical arrays redraws the whole window every
         // second; compare first so an idle app costs nothing.
         assign(\.displays, displays)
@@ -234,21 +224,103 @@ final class DeviceStore: ObservableObject {
         assign(\.panelScope, PanelDeviceScope(rawValue: Preferences.panelScope) ?? .all)
     }
 
+    // MARK: raw device snapshots
+
+    private func displayDevices() -> [UIDevice] {
+        displayController.snapshot.map { row in
+            UIDevice(id: row.id, kind: .display, name: row.name, category: "Display", status: row.status,
+                     percent: nil, charging: nil, full: nil, fresh: row.connected,
+                     connected: row.connected, mapped: row.mappingEnabled, selectable: true,
+                     updated: row.updated,
+                     brightness: row.brightness?.percent, volume: row.volume?.percent,
+                     brightnessEnabled: row.brightness != nil && row.brightnessError == nil && !row.scanning,
+                     volumeEnabled: row.volume != nil && row.volumeError == nil && !row.scanning,
+                     scanning: row.scanning)
+        }
+    }
+
+    private func wirelessDevices() -> [UIDevice] {
+        engine.snapshot.map { row in
+            UIDevice(id: row.id, kind: .wireless, name: row.name, category: row.category, status: row.status,
+                     percent: row.sample?.percent, charging: row.sample?.charging,
+                     full: row.sample?.full, fresh: row.fresh, connected: row.connected,
+                     mapped: row.mapped, selectable: row.selectable, updated: row.sample?.updated,
+                     brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
+        }
+    }
+
+    private func bluetoothDevices() -> [UIDevice] {
+        var rows = bluetoothBattery.snapshot.map { row in
+            UIDevice(id: row.id, kind: .bluetooth, name: row.name, category: row.category, status: row.status,
+                     percent: row.sample.percent, charging: row.sample.charging, full: row.sample.full,
+                     fresh: row.fresh, connected: row.connected, mapped: false, selectable: false,
+                     updated: row.sample.updated, brightness: nil, volume: nil,
+                     brightnessEnabled: false, volumeEnabled: false, scanning: false)
+        }
+        // Apple audio devices come from system_profiler; drop a duplicate BLE row with
+        // the same name so AirPods don't appear twice.
+        let appleNames = Set(appleBattery.devices.map { $0.name.lowercased() })
+        if !appleNames.isEmpty {
+            rows.removeAll { appleNames.contains($0.name.lowercased()) }
+            rows.append(contentsOf: appleBattery.devices)
+        }
+        return rows
+    }
+
+    private func rawDevices() -> [UIDevice] {
+        displayDevices() + wirelessDevices() + bluetoothDevices()
+    }
+
     private func assign<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<DeviceStore, T>, _ value: T) {
         if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
     }
 
-    /// Applies user renames and removes devices hidden with "delete". Kept in reload so
-    /// every engine snapshot goes through the same filter.
+    /// Applies user renames and removes devices the user deleted. Kept in reload so every
+    /// source snapshot goes through the same filter.
     private func customize(_ devices: [UIDevice]) -> [UIDevice] {
-        let hidden = Set(Preferences.hiddenDeviceIDs)
+        let deleted = Preferences.deletedDevices
         let names = Preferences.deviceNames
         return devices.compactMap { device in
-            guard !hidden.contains(device.id) else { return nil }
+            guard deleted[device.id] == nil else { return nil }
             var copy = device
             if let name = names[device.id], !name.isEmpty { copy.name = name }
             return copy
         }
+    }
+
+    /// Automatic reloads only clear `untilReconnect` records. `untilRescan` records survive
+    /// ordinary scans so a device deleted while connected does not pop back on the next tick.
+    private func restoreReconnectedDeletions(in devices: [UIDevice]) {
+        let online = Set(devices.filter(\.isLive).map(\.id))
+        var deleted = Preferences.deletedDevices
+        let reconnected = deleted.compactMap { identity, wasOnline in
+            !wasOnline && online.contains(identity) ? identity : nil
+        }
+        guard !reconnected.isEmpty else { return }
+        for identity in reconnected { deleted.removeValue(forKey: identity) }
+        Preferences.deletedDevices = deleted
+    }
+
+    /// An explicit rescan is the only thing that may restore a device deleted while online.
+    /// If that device is offline by now, hold it until it reconnects instead of bringing back
+    /// a stale row.
+    private func applyRescanToDeletions() {
+        let online = Set(rawDevices().filter(\.isLive).map(\.id))
+        var deleted = Preferences.deletedDevices
+        var restorable: [String] = []
+        var waiting: [String] = []
+        for (identity, wasOnline) in deleted {
+            let state: DeviceDeletionState = wasOnline ? .untilRescan : .untilReconnect
+            switch DeviceDeletionPolicy.rescanOutcome(state, isOnlineNow: online.contains(identity)) {
+            case .restore: restorable.append(identity)
+            case .waitForReconnect: waiting.append(identity)
+            case .keep: break
+            }
+        }
+        guard !restorable.isEmpty || !waiting.isEmpty else { return }
+        for identity in restorable { deleted.removeValue(forKey: identity) }
+        for identity in waiting { deleted[identity] = false }
+        Preferences.deletedDevices = deleted
     }
 
     func renameDevice(_ device: UIDevice, to name: String) {
@@ -261,21 +333,46 @@ final class DeviceStore: ObservableObject {
     }
 
     func deleteDevice(_ device: UIDevice) {
-        var hidden = Set(Preferences.hiddenDeviceIDs)
-        hidden.insert(device.id)
-        Preferences.hiddenDeviceIDs = Array(hidden)
+        guard !isDemo else { return }
+        let state = DeviceDeletionPolicy.state(isOnline: device.isLive)
+        var deleted = Preferences.deletedDevices
+        deleted[device.id] = state == .untilRescan
+        Preferences.deletedDevices = deleted
+        disableSystemMapping(for: device)
         reload()
     }
 
-    /// Clears the delete list, rescans every source, and restores devices that are still
-    /// present. User renames are kept.
+    /// A deleted device must also leave the macOS battery list; otherwise it stays visible in
+    /// the system UI even though the app has removed it.
+    private func disableSystemMapping(for device: UIDevice) {
+        switch device.kind {
+        case .display:
+            displayController.setMapping(false, identity: device.id)
+        case .wireless:
+            Preferences.setMapped(device.id, false)
+            engine.settingsChanged()
+        case .bluetooth:
+            break
+        }
+    }
+
+    /// Explicitly re-discovers every source. Deletions made while a device was online may be
+    /// restored here, but only if the device is really online after the refresh. Deletions
+    /// made while offline are never touched. Renames and mapping choices are kept.
     func rescan() {
-        Preferences.hiddenDeviceIDs = []
         engine.kick()
         displayController.refreshControls()
         bluetoothBattery.refresh()
         appleBattery.refresh()
         reload()
+        // The engines answer asynchronously (HID enumeration, DDC, CoreBluetooth). Give them
+        // one beat, then decide which online deletions are really back.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self else { return }
+            self.applyRescanToDeletions()
+            self.reload()
+        }
     }
 
     var all: [UIDevice] { displays + wireless + bluetooth }

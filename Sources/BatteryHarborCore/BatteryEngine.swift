@@ -95,6 +95,7 @@ public final class BatteryEngine: @unchecked Sendable {
     public var snapshot: [WirelessRow] { lock.lock(); defer { lock.unlock() }; return rows }
 
     public init() {
+        Preferences.migrateHiddenDevicesIfNeeded()
         loadPersisted()
     }
 
@@ -422,11 +423,7 @@ public final class BatteryEngine: @unchecked Sendable {
             names[new] = custom
             Preferences.deviceNames = names
         }
-        var hidden = Preferences.hiddenDeviceIDs
-        if let index = hidden.firstIndex(of: old) {
-            hidden[index] = new
-            Preferences.hiddenDeviceIDs = hidden
-        }
+        Preferences.moveDeletion(from: old, to: new)
     }
 
     private func invalidateCaches(physical: String) {

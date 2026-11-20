@@ -336,7 +336,9 @@ struct HarborDeviceRow: View {
             Button("删除设备", role: .destructive) { store.deleteDevice(device) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("删除后可以在页面右上角用「重新扫描」找回。")
+            Text(device.isLive
+                 ? "删除后可以在页面右上角用「重新扫描」找回。"
+                 : "该设备当前未连接，重新扫描不会添加；如果它以后重新连接，会自动出现。")
         }
     }
 }
@@ -420,7 +422,9 @@ struct HarborDeviceCard: View {
             Button("删除设备", role: .destructive) { store.deleteDevice(device) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("删除后可以在页面右上角用「重新扫描」找回。")
+            Text(device.isLive
+                 ? "删除后可以在页面右上角用「重新扫描」找回。"
+                 : "该设备当前未连接，重新扫描不会添加；如果它以后重新连接，会自动出现。")
         }
     }
 }

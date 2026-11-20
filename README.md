@@ -35,7 +35,7 @@
 - **蓝牙外设**：BLE Battery Service `0x180F / 0x2A19`，键盘、鼠标、耳机等只要广播标准电量就能读到；AirPods / Beats 的左 / 右 / 盒电量另从 `system_profiler` 补齐。只展示，不映射。
 - **未识别也能报**：插上一只没有协议实现的接收器时，会显示一条「未识别该接收器的电量协议」的占位行（不可映射、不会去读），配合 `--hid` 直接把 `VID:PID` 和描述符发 issue 即可。
 - **刷新策略**：30 分钟 / 1 小时 / 2 小时 / 3 小时，支持单设备刷新。每台接收器各自计时（成功读数后按周期，并在一轮内打散），没读到就 60 秒后重试一轮、最多退避到 120 秒；一轮查询有 2 秒预算，慢设备不会拖住其他设备。
-- **设备管理**：右键重命名或删除，删除后点「重新扫描」找回；名称与隐藏状态存在本机，换 USB 口后会自动认回原设备。
+- **设备管理**：右键重命名或删除。在线设备删除后可点「重新扫描」找回；离线设备删除后重新扫描不会复活，要等它再次真正连接时自动出现。名称与删除状态存在本机，换 USB 口后会自动认回原设备。
 
 **显示器**
 
@@ -93,7 +93,7 @@
 git clone https://github.com/caigg188/batteryharbor.git
 cd batteryharbor
 
-swift test                 # 70 项协议 / 调度 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
+swift test                 # 78 项协议 / 调度 / 删除策略 / 蓝牙 / 接收器表 / 电源源 / 偏好测试
 ./build.sh                 # release 构建 + 组装 .app + 签名
 open build.noindex/BatteryHarbor.app
 ```
@@ -244,7 +244,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 swift test
 ```
 
-70 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
+78 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、每设备调度与退避、删除与重扫策略、设备身份迁移、蓝牙行状态、电源源发布和外观偏好；用公开报文和构造帧，不碰真实硬件。沙箱或 CI 里如果 SwiftPM 的 manifest 编译被拦，用 `swift test --disable-sandbox`。
 
 协议、开源实现与后续可扩展能力（DPI / 灯效 / 按键）的资料整理见
 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md)。
@@ -262,6 +262,7 @@ Sources/
     BluetoothBattery.swift        BLE 电量读取与缓存
     Preferences.swift             UserDefaults 键与发布 SPI
     Policy.swift                  刷新周期、新鲜度、错误宽限
+    DeviceDeletion.swift          删除 / 重扫 / 重连恢复策略
   BatteryHarbor/                  进程外壳与 SwiftUI
     main.swift                    菜单栏、主窗口、CLI、截图工具
     Theme.swift                   主题、布局、外观持久化
@@ -273,7 +274,7 @@ Sources/
     StatusPanelWindow.swift       无边框玻璃 NSPanel
     DeviceStore.swift             Core 快照 -> UIDevice
     DemoData.swift                截图用的固定演示数据
-tests/BatteryHarborTests/         70 项 XCTest
+tests/BatteryHarborTests/         78 项 XCTest
 Assets/                           应用图标、菜单栏图标、设备字形
 docs/BRAND.md                     品牌规范与素材再生成方式
 ```

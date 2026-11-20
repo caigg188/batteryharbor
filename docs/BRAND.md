@@ -60,8 +60,8 @@ BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自�
 
 - 两个独立状态：`connected` 是接收器 / 主机的连接，`fresh` 是设备最近是否上报。`DeviceOrder.isOnline` 要求两者同时成立（显示器只看 `connected`）。
 - 离线文案由 `DeviceOrder.offlineState` 统一生成：接收器在线、设备离线时说明「25 小时没有收到信号 · 上次 22:58」；接收器断开时说明「接收器未连接」；避免把「接收器插着」误判成设备在线。
-- 右键设备：重命名、重新读取、删除。重命名只改显示名，写入 `DeviceDisplayNames`；删除把稳定 ID 写入 `HiddenDeviceIDs`，列表立即隐藏。
-- 「重新扫描」清空隐藏列表并重新 kick 引擎 / 蓝牙 / Apple 扫描，误删设备会回来；重命名保留。删除确认框里写明这一点。
+- 右键设备：重命名、重新读取、删除。重命名只改显示名，写入 `DeviceDisplayNames`；删除把稳定 ID 与“删除时是否在线”写入 `DeletedDevices`，列表立即隐藏，并关闭该设备的系统电量映射。
+- 「重新扫描」只恢复“删除时在线、扫描时仍在线”的设备；删除时已离线的设备不会被扫描复活，而是在下一次真正连接时自动出现。重命名保留。删除确认框里按设备当前状态写明对应结果。
 - AirPods 与 Beats 来自 `system_profiler SPBluetoothDataType -json`（左 / 右 / 盒字段），每 60 秒和手动刷新时更新；iPhone / Apple Watch 不提供电池字段，因此不显示。
 
 ## 应用内壁纸与动效

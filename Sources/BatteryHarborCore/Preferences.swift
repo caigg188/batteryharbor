@@ -17,7 +17,9 @@ public enum Preferences {
     public static let deviceGroupingKey = "DeviceGroupingStyle"
     public static let chargeThresholdKey = "ChargeReminderThreshold"
     public static let panelScopeKey = "PanelDeviceScope"
+    /// Legacy key; migrated into `deletedDevices` on launch.
     public static let hiddenDevicesKey = "HiddenDeviceIDs"
+    public static let deletedDevicesKey = "DeletedDevices"
     public static let deviceNamesKey = "DeviceDisplayNames"
     public static let backgroundImagePathKey = "BackgroundImagePath"
     public static let backgroundBlurKey = "BackgroundBlur"
@@ -69,10 +71,42 @@ public enum Preferences {
         get { UserDefaults.standard.string(forKey: panelScopeKey) ?? "all" }
         set { UserDefaults.standard.set(newValue, forKey: panelScopeKey) }
     }
-    /// Device IDs hidden by the user. "Rescan" clears this set so deleted devices return.
-    public static var hiddenDeviceIDs: [String] {
-        get { UserDefaults.standard.stringArray(forKey: hiddenDevicesKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: hiddenDevicesKey) }
+    /// Devices removed by the user, keyed by stable identity.
+    /// `true`  = deleted while connected: an explicit rescan may restore it.
+    /// `false` = deleted while offline: it stays hidden until the device really connects again.
+    public static var deletedDevices: [String: Bool] {
+        get {
+            guard let raw = UserDefaults.standard.dictionary(forKey: deletedDevicesKey) else { return [:] }
+            return raw.compactMapValues { value in
+                if let number = value as? NSNumber { return number.boolValue }
+                return value as? Bool
+            }
+        }
+        set { UserDefaults.standard.set(newValue, forKey: deletedDevicesKey) }
+    }
+
+    /// Older builds stored a flat hidden-ID array whose only escape hatch was clearing it on
+    /// every rescan. Move those entries to the new state model once. Without knowing whether
+    /// the device was online at delete time, treat it as "keep hidden until it reconnects";
+    /// a currently connected legacy deletion will surface again on the next reload.
+    public static func migrateHiddenDevicesIfNeeded() {
+        guard let legacy = UserDefaults.standard.stringArray(forKey: hiddenDevicesKey), !legacy.isEmpty else {
+            return
+        }
+        var deleted = deletedDevices
+        for identity in legacy where deleted[identity] == nil {
+            deleted[identity] = false
+        }
+        deletedDevices = deleted
+        UserDefaults.standard.removeObject(forKey: hiddenDevicesKey)
+    }
+
+    /// Keep a deletion attached to its device when a receiver moves to another USB port.
+    public static func moveDeletion(from old: String, to new: String) {
+        var deleted = deletedDevices
+        guard let wasOnline = deleted.removeValue(forKey: old) else { return }
+        deleted[new] = wasOnline
+        deletedDevices = deleted
     }
     /// Display-name overrides keyed by stable device ID.
     public static var deviceNames: [String: String] {

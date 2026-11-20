@@ -350,7 +350,7 @@ struct HarborRescanButton: View {
             }
         }
         .buttonStyle(HarborGlassButtonStyle())
-        .help("重新发现设备，并恢复已删除的设备")
+        .help("重新发现设备；只恢复当前在线、已删除的设备")
     }
 }
 
