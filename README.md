@@ -165,12 +165,12 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 - 同一台设备两种连接都测过就同时打勾。
 - 显示器单独测试：VX2457-2K-PRO（HDMI / DisplayPort，DDC），亮度与音量可读写。
 
-### Keychron K3 Max（蓝牙 / 2.4G，2026-11-20 实测）
+### Keychron K3 Max（蓝牙 / 2.4G 实测）
 
 - **蓝牙**：设备 `3434:0A38`，固件 `0.2.2`。`--ble` 读到型号 `Keychron K3 Max`、序列号、制造商 `Keychron`；电量走标准 Battery Service `0x180F / 0x2A19`（read + notify），多次采样稳定在 60–63%；系统蓝牙菜单本身不显示这行电量，应用是直接读 GATT。
 - **2.4G**：Keychron Link 接收器 `3434:d031`，接收器固件 `c.3.0`。接收器协议 `0xB1/0xB2/0xB3` 可读，`0xB2` 返回 `3434:0000 status=1`（在线）；但状态里只有 VID/PID/在线位，没有电量字段。
 - **2.4G 电量/控制**：`0xFF60/0x61` Raw HID 接口存在，但 `0xA0 / 0xA1 / 0xA2 / 0xA3 / 0xA4 / 0xA7.01 / 0xA7.31 / 0xAB.05 / 0xAB.08 / 0xC0.01` 全部超时；`--dump` 读不到电量。**原厂固件下 2.4G 不支持电量上报，也没有可用的改键/灯效通道**；电量只能走 BLE，改键/宏/背光只能走有线 USB。
-- 根因、协议证据和社区自定义固件方案见 [PROTOCOL-REFERENCE 3.9](docs/PROTOCOL-REFERENCE.md#39-keychron-k3-max-的-24g实机-2026-11-20)；本项目不采用刷机方案。
+- 根因、协议证据和社区自定义固件方案见 [PROTOCOL-REFERENCE 3.9](docs/PROTOCOL-REFERENCE.md#39-keychron-k3-max-的-24g实机)；本项目不采用刷机方案。
 
 ## 兼容的接收器协议
 
@@ -246,7 +246,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 - **DDC 不一定透传**：部分 Mac HDMI 端口、扩展坞、KVM、DisplayLink 链路不传 DDC，HDR 也可能锁住亮度。写入或回读失败时控件会自动停用。
 - **多显示器按身份匹配**：用 UUID、EDID 型号 / 序列号和 IORegistry 位置定位通道，无法唯一对应时宁可禁用，也不按枚举顺序猜。
 - **蓝牙只读**：不参与系统电量映射，也不会伪造充电状态。
-- **Keychron K3 Max 只能通过 BLE 读电量**：2.4G 接收器能确认键盘在线（`0xB2` 槽位 status=1），但原厂固件没有电量上报；BLE 不提供充电状态、改键或灯效控制，QMK/VIA 配置仅限有线 USB。详见 [PROTOCOL-REFERENCE 3.9](docs/PROTOCOL-REFERENCE.md#39-keychron-k3-max-的-24g实机-2026-11-20)。
+- **Keychron K3 Max 只能通过 BLE 读电量**：2.4G 接收器能确认键盘在线（`0xB2` 槽位 status=1），但原厂固件没有电量上报；BLE 不提供充电状态、改键或灯效控制，QMK/VIA 配置仅限有线 USB。详见 [PROTOCOL-REFERENCE 3.9](docs/PROTOCOL-REFERENCE.md#39-keychron-k3-max-的-24g实机)。
 - **测 2.4G 前先断开蓝牙**：同一台设备同时保持蓝牙链路时，2.4G dongle 的厂商通道可能只回错误帧（实测 VGN S99 对任何命令都回 `01 00 FF`，断开蓝牙后同一条命令立即返回电量）。2.4G 读不到时，先确认设备的蓝牙已断开。
 
 ## 开发

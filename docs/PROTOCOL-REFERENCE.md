@@ -200,7 +200,7 @@
 | YJX / XUNSHE | 描述符签名匹配，report `0xAB` / `0xF0` |
 | 标准 HID 电量 | 描述符声明 `0x0006/0x0020`（Battery Strength）等，按 Logical Max 缩放 |
 
-### 3.8 Keychron K3 Max 的 BLE GATT（实机 2026-11-20）
+### 3.8 Keychron K3 Max 的 BLE GATT（实机）
 
 设备 `3434:0A38`，广播名 `Keychron K3 Max`，固件 `0.2.2`。`--ble` 实测：
 
@@ -216,7 +216,7 @@
 - 没有 `0x2B18` / `0x2BED` Battery Level Status，BLE 只报百分比，不报充电状态。
 - QMK/VIA/Keychron Launcher 的改键、宏、RGB 背光只支持有线 USB（官方文档明确 Launcher 不识别蓝牙/2.4G）；2.4G dongle 不转发 QMK Raw HID（见 3.9）。
 
-### 3.9 Keychron K3 Max 的 2.4G（实机 2026-11-20）
+### 3.9 Keychron K3 Max 的 2.4G（实机）
 
 设备 Keychron Link 接收器 `3434:d031`，接收器固件 `c.3.0`。`--keychron` 实测：
 
