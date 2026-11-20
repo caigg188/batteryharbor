@@ -46,6 +46,7 @@
 | Keychron K3 Max | 蓝牙 | BLE `0x180F/0x2A19`；180A 设备信息；Telink SPP/OTA | ✅ 实机 60–63%，固件 0.2.2；无厂商控制服务 |
 | Keychron K3 Max | 2.4G（`3434:d031` Keychron Link） | 接收器 `0xB1/0xB2/0xB3`；`0xFF60` Raw HID | ⚠️ 连接正常（slot status=1），无电量、Raw HID 无应答 |
 | PMO80 | 2.4G（`36b0:3002`，PMO HUB） | `0xAA/0x10/0x30/0x11`，32 字节 | ✅ 实机 90% → 89%，充电 0 |
+| PMO80 | 蓝牙 | BLE `0x180F/0x2A19`；180A 设备信息 | ✅ 实机 89% → 88%，标准电池服务 |
 | 小米蓝牙语音遥控器 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 77% |
 | ATK V75X | 2.4G | ATK 帧（31 字节） | ⚠️ 仅代码 + 测试 |
 | Razer / SteelSeries / ASUS / MCHOSE / AULA / Keychron 2.4G / Endgame / VAXEE / Nordic | 2.4G | 各自 | ⚠️ 仅代码 + 测试 |
@@ -254,6 +255,14 @@ PMO HUB 的 32 字节帧格式：
 实测应答：`aa 30 00 00 18 00 00 55 5a 00 …` → `payload[7] == 0x55` 成功，`payload[8] == 90`（电量 90%），`payload[9] == 0`（未充电）。四次采样 90% → 89%，`--dump` 已能显示 `PMO80 键盘`。
 
 PMO HUB 使用同一通道还可做改键、灯光等控制，但本项目只实现只读电量。
+
+### 3.11 PMO80 的 BLE（实机）
+
+蓝牙名称以 `RGB-3` 结尾，GATT 只有标准 Device Information `0x180A` 和 Battery Service `0x180F`：
+
+- Battery Level `0x2A19`：read / notify，四次采样 89% → 88%
+- 没有 `0x1812` HID GATT、`0x2B18` / `0x2BED` 充电状态或厂商控制服务
+- 因此蓝牙侧只能读电量；改键、灯光等配置走 PMO HUB / VIA 的有线 USB 或 2.4G 通道
 
 ---
 
