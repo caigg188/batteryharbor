@@ -470,16 +470,46 @@ if arguments.contains("--probe") {
     channel.close()
     exit(0)
 }
+if arguments.contains("--pmo") {
+    // Read-only PMO receiver probe: PMO HUB uses the 0xFF60/0x61 raw-HID collection
+    // (32-byte report, report ID 0) with 0xAA/0x10 start, 0xAA/0x30 battery, 0xAA/0x11 stop.
+    func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined(separator: " ")
+    }
+    guard let device = HIDEnumerator.all().first(where: {
+        $0.info.vendorID == 0x36b0 && $0.info.productID == 0x3002 && $0.info.interfaceNumber == 1
+    }) else { print("no PMO receiver interface 1"); exit(1) }
+    let channel = HIDChannel(device: device.handle)
+    channel.allowedInputReports = [0]
+    guard channel.open() else { print("PMO open failed 0x\(String(format: "%08x", channel.lastError))"); exit(1) }
+    defer { channel.close() }
+    func frame(command: UInt8) -> Data {
+        var payload = [UInt8](repeating: 0, count: 32)
+        payload[0] = 0xaa; payload[1] = command; payload[4] = 24
+        return Data(payload)
+    }
+    for command: UInt8 in [0x10, 0x30, 0x11] {
+        let reply = channel.exchange(reportID: 0, payload: frame(command: command), timeout: 1.0) { _, data in
+            data.count > 1 && data[0] == 0xaa && data[1] == command
+        }
+        print(String(format: "PMO 0x%02X → %@", command, reply.map { hex($0.data) } ?? "timeout"))
+    }
+    exit(0)
+}
 if arguments.contains("--keychron") {
     // Read-only probe for a Keychron Link receiver: ask the 0xFF60/0x61 endpoint for QMK
     // raw-HID feature bits, then use the receiver protocol 0xB1/0xB2/0xB3 on the same report.
     func hex(_ data: Data) -> String {
         data.map { String(format: "%02x", $0) }.joined(separator: " ")
     }
+    let anyRawHID = arguments.contains("--any")
     let devices = HIDEnumerator.all().filter {
-        $0.info.vendorID == 0x3434 && ($0.info.productID == 0xd030 || $0.info.productID == 0xd031)
+        if anyRawHID {
+            return $0.info.isUSB && $0.info.usagePage == 0xff60 && $0.info.usage == 0x61
+        }
+        return $0.info.vendorID == 0x3434 && ($0.info.productID == 0xd030 || $0.info.productID == 0xd031)
     }
-    print("keychron interfaces: \(devices.count)")
+    print(anyRawHID ? "raw HID interfaces: \(devices.count)" : "keychron interfaces: \(devices.count)")
     for device in devices {
         let info = device.info
         print(String(format: "iface=%@ page=0x%04x usage=%u product=%@", info.interfaceNumber.map(String.init) ?? "-", info.usagePage, info.usage, info.product ?? "-"))
@@ -490,6 +520,8 @@ if arguments.contains("--keychron") {
         guard channel.open() else { print("raw open failed 0x\(String(format: "%08x", channel.lastError))"); return }
         defer { channel.close() }
         let commands: [(String, [UInt8])] = [
+            ("0x01 via protocol", [0x01]),
+            ("0x02 via value", [0x02, 0x01]),
             ("0xA0 protocol", [0xa0]),
             ("0xA1 firmware", [0xa1]),
             ("0xA2 features", [0xa2]),

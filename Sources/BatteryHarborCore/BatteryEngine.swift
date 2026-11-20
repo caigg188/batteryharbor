@@ -439,6 +439,7 @@ public final class BatteryEngine: @unchecked Sendable {
         case .logitech: return [0x10, 0x11]
         case .qhw: return [0x4d]
         case .keychronLink: return [0]
+        case .pmo: return [0]
         case .yjx: return [0xab, 0xf0]
         case .aulaF75: return [0x13]
         case .keychron: return [0xb4]
@@ -512,6 +513,14 @@ public final class BatteryEngine: @unchecked Sendable {
         var displayName = name
         var message: String?
         switch profile.kind {
+        case .pmo:
+            // PMO HUB wraps a start / battery / stop sequence in 32-byte reports.
+            _ = channel.exchange(reportID: 0, payload: PMO.query(0x10), timeout: 0.3) { _, _ in true }
+            _ = channel.exchange(reportID: 0, payload: PMO.query(0x30), timeout: 0.8) { _, data in
+                reading = PMO.decode(data)
+                return reading != nil
+            }
+            _ = channel.exchange(reportID: 0, payload: PMO.query(0x11), timeout: 0.2) { _, _ in true }
         case .standardHID:
             if let reading = queryStandard(channel, profile: profile) {
                 store(reading, physical: physical, slot: 0, name: name, category: profile.category)

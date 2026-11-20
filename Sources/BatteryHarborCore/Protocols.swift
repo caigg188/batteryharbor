@@ -326,6 +326,29 @@ public enum KeychronLink {
     }
 }
 
+// MARK: - PMO80 2.4G (PMO HUB protocol)
+
+public enum PMO {
+    /// PMO HUB wraps every exchange in a 32-byte report: 0xAA, command, offset(2), length.
+    /// 0x10 starts the session, 0x30 asks for the 24-byte battery record, 0x11 stops it.
+    public static func query(_ command: UInt8) -> Data {
+        var packet = [UInt8](repeating: 0, count: 32)
+        packet[0] = 0xaa
+        packet[1] = command
+        packet[4] = 24
+        return Data(packet)
+    }
+
+    public static func decode(_ report: Data?) -> BatteryReading? {
+        guard var payload = report.map(bytes), !payload.isEmpty else { return nil }
+        if payload[0] == 0x3f { payload.removeFirst() }
+        guard payload.count >= 10, payload[0] == 0xaa, payload[1] == 0x30,
+              payload[4] == 24, payload[7] == 0x55,
+              payload[8] <= 100, payload[9] <= 1 else { return nil }
+        return BatteryReading(percent: Int(payload[8]), charging: payload[9] == 1)
+    }
+}
+
 // MARK: - Glorious
 
 public enum Glorious {

@@ -58,6 +58,31 @@ final class ProtocolTests: XCTestCase {
         expect(AulaSC580.decode(Data(reply.prefix(20)), sequence: 42) == nil, "SC580 short report rejected")
     }
 
+    func testPMO80Battery() {
+        let start = PMO.query(0x10)
+        expect(start.count == 32 && start[0] == 0xaa && start[1] == 0x10 && start[4] == 24,
+               "PMO start frame")
+        let query = PMO.query(0x30)
+        expect(query.count == 32 && query[0] == 0xaa && query[1] == 0x30 && query[4] == 24,
+               "PMO battery frame")
+
+        var reply: [UInt8] = [0xaa, 0x30, 0, 0, 24, 0, 0, 0x55, 90, 0]
+        reply += [UInt8](repeating: 0, count: 32 - reply.count)
+        let decoded = PMO.decode(Data(reply))
+        expect(decoded?.percent == 90 && decoded?.charging == false, "PMO valid battery reply")
+        expect(PMO.decode(Data([0x3f] + reply))?.percent == 90, "PMO report ID prefix accepted")
+
+        reply[8] = 101
+        expect(PMO.decode(Data(reply)) == nil, "PMO invalid level rejected")
+        reply[8] = 90; reply[9] = 2
+        expect(PMO.decode(Data(reply)) == nil, "PMO invalid charge state rejected")
+        reply[9] = 0; reply[7] = 0x0f
+        expect(PMO.decode(Data(reply)) == nil, "PMO failure status rejected")
+        expect(PMO.decode(Data(reply.prefix(8))) == nil, "PMO short report rejected")
+        reply[7] = 0x55
+        expect(PMO.decode(Data([0xaa, 0x31] + reply.dropFirst(2))) == nil, "PMO wrong command rejected")
+    }
+
     func testHIDDescriptorMatcher() {
         let descriptor = Data([0x85, 0x13, 0x75, 8, 0x95, 19, 0x81, 2, 0x91, 2])
         expect(HIDReportMatcher.matches(descriptor, reportID: 0x13, mainTag: 9, payloadLength: 19)

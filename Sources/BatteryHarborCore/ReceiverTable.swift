@@ -33,7 +33,7 @@ public struct HIDDeviceInfo: Equatable, Sendable {
 public enum ReceiverKind: Sendable {
     case none, qhw, logitech, yjx, aulaF75, aulaSC580, razer, keychron
     case glorious, steelSeries, compx, mchose, atkKeyboard, asusMouse, asusOmni, keychronLink
-    case endgameGear, vaxee, nordicDongle
+    case endgameGear, vaxee, nordicDongle, pmo
     /// A receiver whose battery lives in a standard HID usage (see `StandardBattery`).
     case standardHID
 }
@@ -104,6 +104,11 @@ public enum ReceiverTable {
         if vid == 0x3434, pid == 0xd030 || pid == 0xd031, page == 0xff60, usage == 0x61 {
             return ReceiverProfile(kind: .keychronLink, name: "Keychron Link 键盘", category: "Keyboard")
         }
+        // PMO / WOBKEY 2.4G receiver: PMO HUB protocol on the raw HID collection.
+        if vid == 0x36b0, pid == 0x3002, page == 0xff60, usage == 0x61 {
+            return ReceiverProfile(kind: .pmo, name: "PMO80 键盘", category: "Keyboard")
+        }
+
         if vid == 0x3837, pid == 0x1015, name == "MCHOSE K87 V3 2.4G", page == 0xff80, usage == 1 {
             return ReceiverProfile(kind: .qhw, name: "MCHOSE K87 V3", category: "Keyboard")
         }

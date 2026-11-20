@@ -30,6 +30,16 @@ final class ReceiverTableTests: XCTestCase {
         XCTAssertEqual(ReceiverTable.kind(for: wired), .none)
     }
 
+    func testPMO80Receiver() {
+        let receiver = device(vendor: 0x36b0, product: 0x3002, name: "Wireless 2.4G Dongle",
+                              page: 0xff60, usage: 0x61, interface: 1)
+        let profile = ReceiverTable.profile(for: receiver)
+        XCTAssertEqual(profile?.kind, .pmo)
+        XCTAssertEqual(profile?.category, "Keyboard")
+        XCTAssertEqual(profile?.name, "PMO80 键盘")
+        XCTAssertTrue(ReceiverTable.looksLikeReceiver(receiver))
+    }
+
     func testKeychronLinkDongle() {
         let link = device(vendor: 0x3434, product: 0xd030, name: "Keychron Link",
                           page: 0xff60, usage: 0x61, interface: 1)
