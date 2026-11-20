@@ -17,6 +17,8 @@
 | --- | --- |
 | `$APP --hid` | 每个 HID 接口一行：VID/PID、接口号、Usage、传输方式、识别到的协议 |
 | `$APP --hid --descriptors` | 同上，并打印完整报告描述符（十六进制），逆向新设备的第一步 |
+| `$APP --ble 8` | 列出已连接 BLE 设备的 GATT 服务、特征属性与可读值；只读，不写入 |
+| `$APP --keychron` | Keychron Link 接收器只读诊断：`0xFF60` Raw HID 命令与 `0xB1/0xB2/0xB3` 接收器状态 |
 | `$APP --probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器 0x07/0x0D |
 | `$APP --dump 12` | 无界面跑 12 秒，输出设备快照 JSON（2.4G / 蓝牙 / 显示器 / 权限） |
 | `BB_DEBUG=1 $APP --dump 5 2>hid.log` | 打印所有收发的 HID 帧，排查协议时最有用 |
@@ -40,7 +42,8 @@
 | ATK A9 Pro | 2.4G（`373b:11d9`） | Compx report 8 | ✅ 实机 85% |
 | VGN S99 | 2.4G（`320f:5088`） | Evision / ATK 帧（63 字节） | ✅ 实机 99–100% |
 | VGN S99 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 98–100% |
-| Keychron K3 Max | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 62–68% |
+| Keychron K3 Max | 蓝牙 | BLE `0x180F/0x2A19`；180A 设备信息；Telink SPP/OTA | ✅ 实机 60–63%，固件 0.2.2；无厂商控制服务 |
+| Keychron K3 Max | 2.4G（`3434:d031` Keychron Link） | 接收器 `0xB1/0xB2/0xB3`；`0xFF60` Raw HID | ⚠️ 连接正常（slot status=1），无电量、Raw HID 无应答 |
 | 小米蓝牙语音遥控器 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 77% |
 | ATK V75X | 2.4G | ATK 帧（31 字节） | ⚠️ 仅代码 + 测试 |
 | Razer / SteelSeries / ASUS / MCHOSE / AULA / Keychron 2.4G / Endgame / VAXEE / Nordic | 2.4G | 各自 | ⚠️ 仅代码 + 测试 |
@@ -187,7 +190,7 @@
 | MCHOSE QHW（K87 V3） | report `0x4D`，XOR 校验，`[1,3,2,4,9,0,seq,…]` |
 | MCHOSE 通用 | report `0x11`（20 字节）或 `0x12`（64 字节），payload 全部按位取反后解析 |
 | Keychron Ultra-Link 8K | report `0xB3` 请求 / `0xB4` 应答，63 字节 |
-| Keychron Link（QMK raw HID） | report `0`，`0xA7 0x30/0x31`；多数固件只主动推送不应答 |
+| Keychron Link（QMK raw HID） | report `0`，`0xA7 0x30/0x31`；多数固件只主动推送不应答（K3 Max 的 `0xA7 0x31` 无应答，只支持接收器 `0xB1/0xB2/0xB3`，见 3.9） |
 | AULA F75 | report `0x13`，19 字节，末字节校验和 |
 | AULA SC580 | report `0x0F`，33 字节，回复含 `"M137"` 标识 |
 | Glorious / LAMZU / WLmouse | report `0`，64 字节特性报文 |
@@ -196,6 +199,40 @@
 | Nordic `0x1915` | feature 5，32 字节，电量@9 |
 | YJX / XUNSHE | 描述符签名匹配，report `0xAB` / `0xF0` |
 | 标准 HID 电量 | 描述符声明 `0x0006/0x0020`（Battery Strength）等，按 Logical Max 缩放 |
+
+### 3.8 Keychron K3 Max 的 BLE GATT（实机 2026-11-20）
+
+设备 `3434:0A38`，广播名 `Keychron K3 Max`，固件 `0.2.2`。`--ble` 实测：
+
+| 服务 | 特征 | 属性 | 实测值 / 用途 |
+| --- | --- | --- | --- |
+| `0x180A` Device Information | `2A24` / `2A25` / `2A26` / `2A29` / `2A50` | read | 型号 `Keychron K3 Max`、序列号 `SN1234567890`、固件 `0.2.2`、厂商 `Keychron`、PnP `3434:0A38` |
+| `0x180F` Battery Service | `2A19` Battery Level | read / notify | `0x3C` → `0x3C`（60%）；多次采样 60–63%，稳定 |
+| `00010203-0405-0607-0809-0A0B0C0D1912` | `…2B12` / `…2B14` / `…2B15` | read / writeNoResp / notify | Telink SPP/OTA 通道；读到 `00`、`00000000`、20 字节状态；不是键位/灯效控制 |
+
+结论：
+
+- 没有 `0x1812` HID GATT 暴露给 CoreBluetooth；系统 IOHID 里是标准键盘 / 消费 / 鼠标集合，报告描述符没有 `0xFF00` 厂商集合，因此 BLE 下没有可用的厂商控制通道。
+- 没有 `0x2B18` / `0x2BED` Battery Level Status，BLE 只报百分比，不报充电状态。
+- QMK/VIA/Keychron Launcher 的改键、宏、RGB 背光只支持有线 USB（官方文档明确 Launcher 不识别蓝牙/2.4G）；2.4G dongle 不转发 QMK Raw HID（见 3.9）。
+
+### 3.9 Keychron K3 Max 的 2.4G（实机 2026-11-20）
+
+设备 Keychron Link 接收器 `3434:d031`，接收器固件 `c.3.0`。`--keychron` 实测：
+
+| 命令 | 通道 | 回复 | 说明 |
+| --- | --- | --- | --- |
+| `0xB1` | `0xFF60/0x61`（report 0，32 字节） | `b1 01 00…` | 接收器协议 v1.0 |
+| `0xB2` | 同上 | `b2 01 34 34 00 00 01 …` | slot0 `3434:0000`，status=1（在线） |
+| `0xB3` | 同上 | `b3 63 2e 33 2e 30 …` | `c.3.0 Jun 13 2024 10:28:05` |
+| `0xA0 / A1 / A2 / A3 / A4 / A7 / AB / C0.01` | 同上 | 全部 timeout | QMK/VIA Raw HID 未透传（`C0 01` 是社区固件的状态命令） |
+
+结论：
+
+- 2.4G 连接本身正常（接收器 slot status=1），但 `0xB2` 状态只有 VID/PID/在线位，没有电量字段。
+- `0xA7 0x31` 电量查询无应答，`--dump` 也没有 Keychron 电量；K3 Max 的 2.4G 固件不提供电量上报。
+- **根因不是命令写法**：`0xA7 + 0x31` 是 Keychron Launcher 里的 `KC_USER_CMD_NAPE_GET_BAT_REPORT`，但 Keychron 官方 QMK `keychron_raw_hid.c` 没有电池命令（见 issue #471）；2.4G dongle 不转发 host→keyboard 的 Raw HID 下行，主机“问”、键盘“答”的模式在 2.4G 不成立。社区 PR #504/#505 通过新增 `KC_GET_BATTERY_LEVEL = 0xA4` + 无线 push 解决，K10 HE 的 [k10he-battery-firmware](https://github.com/OutersGIT/k10he-battery-firmware) 也验证了这条路；另有 K3 Max 专用社区固件 [bluish/keychron-k3-max-firmware](https://github.com/bluish/keychron-k3-max-firmware)，补丁后 2.4G Raw HID 可用，`C0 01` 返回电量、USB 供电和传输方式。但 K3 Max 原厂固件未包含，且该项目只在 ANSI RGB（`0x0A30`）验证，本机 ANSI White（`0x0A38`）需自行移植。
+- 原厂固件下，改键/灯效等 QMK 控制只能有线 USB；2.4G dongle 的 `0xFF60` 只是接收器命令通道，不是键盘 Raw HID。刷社区固件后才可把 Raw HID 透传到 2.4G。
 
 ---
 

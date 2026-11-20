@@ -156,14 +156,21 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Logitech G304 | ✅ | — | ✅ | nano 接收器，HID++ `0x1000`（该型号无 `0x1004`） |
 | ATK A9 Pro | ✅ | — | ✅ | Compx report 8 |
 | VGN S99 | ✅ | ✅ | ✅ | 2.4G：Evision 平台 63 字节帧；蓝牙：BLE `0x180F / 0x2A19` |
-| Keychron K3 Max | — | ✅ | ✅ | 2.4G 与有线固件都不回报电量 |
+| Keychron K3 Max | ✅ | ✅ | ✅ | BLE `0x180F / 0x2A19` 60–63%；2.4G Link 接收器 `3434:d031` 连接正常，但无电量、无 Raw HID 应答 |
 | 小米蓝牙语音遥控器 | — | ✅ | ✅ | 归类为「遥控器」，不误判为键盘 |
 
 说明：
 
-- 「2.4G」「蓝牙」打勾表示该连接方式做过真机测试；「电量读取」表示在该链路下能读到电量。
+- 「2.4G」「蓝牙」打勾表示该连接方式做过真机测试；「电量读取」表示至少一条已测链路能读到电量，具体哪条见实测记录。
 - 同一台设备两种连接都测过就同时打勾。
 - 显示器单独测试：VX2457-2K-PRO（HDMI / DisplayPort，DDC），亮度与音量可读写。
+
+### Keychron K3 Max（蓝牙 / 2.4G，2026-11-20 实测）
+
+- **蓝牙**：设备 `3434:0A38`，固件 `0.2.2`。`--ble` 读到型号 `Keychron K3 Max`、序列号、制造商 `Keychron`；电量走标准 Battery Service `0x180F / 0x2A19`（read + notify），多次采样稳定在 60–63%；系统蓝牙菜单本身不显示这行电量，应用是直接读 GATT。
+- **2.4G**：Keychron Link 接收器 `3434:d031`，接收器固件 `c.3.0`。接收器协议 `0xB1/0xB2/0xB3` 可读，`0xB2` 返回 `3434:0000 status=1`（在线）；但状态里只有 VID/PID/在线位，没有电量字段。
+- **2.4G 电量/控制**：`0xFF60/0x61` Raw HID 接口存在，但 `0xA0 / 0xA1 / 0xA2 / 0xA3 / 0xA4 / 0xA7.01 / 0xA7.31 / 0xAB.05 / 0xAB.08 / 0xC0.01` 全部超时；`--dump` 读不到电量。**原厂固件下 2.4G 不支持电量上报，也没有可用的改键/灯效通道**；电量只能走 BLE，改键/宏/背光只能走有线 USB。
+- 根因、协议证据和社区自定义固件方案见 [PROTOCOL-REFERENCE 3.9](docs/PROTOCOL-REFERENCE.md#39-keychron-k3-max-的-24g实机-2026-11-20)；本项目不采用刷机方案。
 
 ## 兼容的接收器协议
 
@@ -176,7 +183,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Evision 平台 | VGN S99、ATK V75X，以及同平台共用 `0x320F` 的 CIDOO / IQUNIX / Ajazz / EPOMAKER 机型 |
 | Razer HyperSpeed | 黑寡妇 V3/V4（含 Mini / TKL）、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4 Pro、蝰蛇 V3/V4、巴塞利斯 V3 Pro、眼镜蛇 Pro 等 14 款 |
 | SteelSeries | Aerox 3 / 5 / 9 Wireless、Prime 系列 |
-| Keychron | Link dongle、Ultra-Link 8K（M5 / M6） |
+| Keychron | Link dongle（K3 Max 实测仅接收器状态，无电量）、Ultra-Link 8K（M5 / M6） |
 | AULA | F75 键盘、SC580 鼠标 |
 | MCHOSE | K87 V3、L7 / M7、A7 V2 Ultra、A5 Pro Max |
 | ASUS ROG | Azoth / Azoth Extreme / Azoth 96 HE / Falcata / Strix Scope II 96 / Morph 96、Harpe II Ace / Extreme |
@@ -208,6 +215,8 @@ APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 $APP --version                  # 版本
 $APP --dump 12                  # 等 12 秒，输出设备快照 JSON
 $APP --hid                      # 枚举 HID 接口与协议识别结果
+$APP --ble 8                    # 列出已连接 BLE 设备的 GATT 服务与可读特征
+$APP --keychron                 # Keychron Link 接收器：Raw HID 命令与接收器状态
 $APP --ddc                      # 显示器、DDC 通道与 IORegistry 细节
 $APP --probe                    # 罗技接收器逐槽位打印特性表与原始回包
 $APP --diagnose-permissions     # 输入监控 / 辅助功能 / 设备控制状态
@@ -217,6 +226,8 @@ $APP --diagnose-permissions     # 输入监控 / 辅助功能 / 设备控制状�
 | --- | --- |
 | `--dump [秒数]` | 无界面运行一段时间后输出 JSON：无线、显示器、蓝牙、权限 |
 | `--hid` | 每个 HID 接口一行：VID/PID、接口号、Usage、传输方式、识别到的协议 |
+| `--ble [秒数]` | 列出已连接 BLE 设备的 GATT 服务 / 特征 / 可读值（只读，不发写；新设备接入时用） |
+| `--keychron` | Keychron Link 接收器只读诊断：`0xFF60` Raw HID 命令（`0xA0–0xC0`，含电池/状态探测）与 `0xB1/0xB2/0xB3` 接收器状态 |
 | `--probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器读取 |
 | `--ddc` | 屏幕、DDC 通道、符号加载结果；不写显示器 |
 | `--snapshot-demo <png>` | 用固定演示数据渲染主界面 |
@@ -235,7 +246,7 @@ BB_DEBUG=1 $APP --dump 5 2>hid.log
 - **DDC 不一定透传**：部分 Mac HDMI 端口、扩展坞、KVM、DisplayLink 链路不传 DDC，HDR 也可能锁住亮度。写入或回读失败时控件会自动停用。
 - **多显示器按身份匹配**：用 UUID、EDID 型号 / 序列号和 IORegistry 位置定位通道，无法唯一对应时宁可禁用，也不按枚举顺序猜。
 - **蓝牙只读**：不参与系统电量映射，也不会伪造充电状态。
-- **Keychron K3 Max 只能走 BLE**：2.4G 与有线固件都不回应电量查询。
+- **Keychron K3 Max 只能通过 BLE 读电量**：2.4G 接收器能确认键盘在线（`0xB2` 槽位 status=1），但原厂固件没有电量上报；BLE 不提供充电状态、改键或灯效控制，QMK/VIA 配置仅限有线 USB。详见 [PROTOCOL-REFERENCE 3.9](docs/PROTOCOL-REFERENCE.md#39-keychron-k3-max-的-24g实机-2026-11-20)。
 - **测 2.4G 前先断开蓝牙**：同一台设备同时保持蓝牙链路时，2.4G dongle 的厂商通道可能只回错误帧（实测 VGN S99 对任何命令都回 `01 00 FF`，断开蓝牙后同一条命令立即返回电量）。2.4G 读不到时，先确认设备的蓝牙已断开。
 
 ## 开发
