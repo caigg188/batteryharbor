@@ -10,8 +10,8 @@ enum PanelMetrics {
     static let sectionLabel: CGFloat = 14
     static let sectionGap: CGFloat = 9
     static let displayHeight: CGFloat = 46
-    /// Header + summary + dividers + list padding + footer.
-    static let chromeHeight: CGFloat = 150
+    /// Header + status strip + dividers + list padding + footer.
+    static let chromeHeight: CGFloat = 128
     static let listMaxHeight: CGFloat = maxHeight - chromeHeight
 
     /// A device is "online" when it is connected and has a fresh reading. Displays only
@@ -95,10 +95,10 @@ struct StatusPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
-            summary
-                .padding(.horizontal, 14).padding(.top, 1)
-            Divider().overlay(HarborColor.hairline).padding(.horizontal, 14).padding(.top, 10)
+                .padding(.horizontal, 14).padding(.top, 9).padding(.bottom, 5)
+            statusStrip
+                .padding(.horizontal, 14).padding(.bottom, 4)
+            Divider().overlay(HarborColor.hairline).padding(.horizontal, 14).padding(.top, 6)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PanelMetrics.sectionGap) {
@@ -117,7 +117,7 @@ struct StatusPanel: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, 8)
+                .padding(.top, 6)
                 .padding(.bottom, 6)
             }
             .scrollIndicators(.never)
@@ -125,7 +125,7 @@ struct StatusPanel: View {
 
             Divider().overlay(HarborColor.hairline).padding(.horizontal, 14)
             footer
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, 6)
         }
         .frame(width: PanelMetrics.width)
         .frame(height: panelHeight)
@@ -165,61 +165,75 @@ struct StatusPanel: View {
     }
 
     private var header: some View {
-        HStack(spacing: 9) {
-            HarborAppMark(size: 30)
+        HStack(spacing: 8) {
+            HarborAppMark(size: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text("BatteryHarbor")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(HarborColor.ink)
-                Text("2.4G · 蓝牙 · 显示器")
-                    .font(.system(size: 9))
-                    .foregroundStyle(HarborColor.tertiary)
+                HStack(spacing: 4) {
+                    Text("2.4G")
+                    Circle().fill(HarborColor.tertiary.opacity(0.55)).frame(width: 1.5, height: 1.5)
+                    Text("蓝牙")
+                    Circle().fill(HarborColor.tertiary.opacity(0.55)).frame(width: 1.5, height: 1.5)
+                    Text("显示器")
+                }
+                .font(.system(size: 8.5, weight: .medium))
+                .foregroundStyle(HarborColor.tertiary)
             }
             Spacer()
             Button { store.refreshAll() } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .semibold))
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(HarborColor.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(HarborColor.surface.opacity(0.42)))
+                    .overlay(Circle().strokeBorder(HarborColor.hairline, lineWidth: 0.8))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(HarborColor.secondary)
             .help("刷新全部设备")
         }
     }
 
-    private var summary: some View {
-        HStack(alignment: .center, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+    private var statusStrip: some View {
+        let tint = chargeCount > 0 ? Color.harborAmberText : Color.harborGreen
+        return HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(Color.harborGreen)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: Color.harborGreen.opacity(0.55), radius: 3)
                 Text("\(onlineCount)")
                     .font(.system(size: 17, weight: .bold).monospacedDigit())
                     .foregroundStyle(HarborColor.ink)
                 Text("/\(totalCount)")
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(HarborColor.tertiary)
                 Text("在线设备")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(HarborColor.secondary)
-                    .padding(.leading, 1)
             }
             Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("\(chargeCount)")
-                        .font(.system(size: 17, weight: .bold).monospacedDigit())
-                        .foregroundStyle(chargeCount > 0 ? Color.harborAmber : Color.harborGreen)
-                    Text("台需要充电")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(HarborColor.secondary)
+            HStack(spacing: 6) {
+                Image(systemName: chargeCount > 0 ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(chargeCount > 0 ? "\(chargeCount) 台需充电" : "全部电量充足")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(tint)
+                    Text("提醒阈值 \(store.chargeReminderThreshold)%")
+                        .font(.system(size: 8))
+                        .foregroundStyle(HarborColor.tertiary)
                 }
-                Text("低于 \(store.chargeReminderThreshold)%")
-                    .font(.system(size: 8.5))
-                    .foregroundStyle(HarborColor.tertiary)
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(tint.opacity(0.18), lineWidth: 0.8))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(HarborColor.innerGlass))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(.white.opacity(0.55), lineWidth: 1))
+        .frame(height: 28)
     }
 
     private var permissionHint: some View {
@@ -283,10 +297,7 @@ struct StatusPanel: View {
         }
         .padding(.horizontal, 6)
         .frame(height: PanelMetrics.rowHeight)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: openWindow)
         .opacity(live ? 1 : 0.82)
-        .help("打开主界面管理映射")
     }
 
     private func updateLine(_ device: UIDevice) -> (String, Color) {
@@ -362,16 +373,30 @@ struct StatusPanel: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button {
                 openWindow()
             } label: {
-                Label("主界面", systemImage: "macwindow")
-                    .font(.system(size: 10.5, weight: .medium))
+                HStack(spacing: 0) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "macwindow").font(.system(size: 10.5, weight: .medium))
+                        Text("打开主界面").font(.system(size: 10.5, weight: .medium))
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(HarborColor.tertiary)
+                    }
                     .foregroundStyle(HarborColor.ink)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(Capsule().fill(HarborColor.surface.opacity(0.52)))
+                    .overlay(Capsule().strokeBorder(HarborColor.hairline, lineWidth: 0.8))
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Spacer()
+            .help("打开主界面")
+
             Button {
                 openSettings()
             } label: {
