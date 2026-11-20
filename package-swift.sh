@@ -25,10 +25,14 @@ package_dmg() {
   image="${project_dir}/release/BatteryHarbor-${version}-preview.dmg"
   # hdiutil normalizes the output extension to .dmg, so the temp image keeps the
   # final file name and only differs by directory.
-  image_tmp="${project_dir}/release.noindex/$(basename "${image}")"
+  # hdiutil cannot create a UDZO image on this external APFS artifacts volume
+  # ("resource busy"), so the disposable image lives on the boot volume while the
+  # staged app stays under release.noindex/.
+  image_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/batteryharbor-dmg.XXXXXX")
+  image_tmp="${image_tmp_dir}/$(basename "${image}")"
   mkdir -p "${project_dir}/release" "${project_dir}/release.noindex"
   stage=$(mktemp -d "${project_dir}/release.noindex/dmg.XXXXXX")
-  trap "rm -rf '${stage}' '${image_tmp}'" EXIT
+  trap "rm -rf '${stage}' '${image_tmp_dir}'" EXIT
 
   print "→ stage BatteryHarbor ${version} for packaging"
   ditto "${bundle}" "${stage}/BatteryHarbor.app"
@@ -60,7 +64,7 @@ package_dmg() {
   [[ "${runtime_version}" == "${version}" ]] || { print -u2 "bundle ${version} != runtime ${runtime_version}"; exit 1; }
   hdiutil detach "${mount}" -quiet || hdiutil detach "${mount}" -force -quiet
 
-  rm -rf "${stage}"
+  rm -rf "${stage}" "${image_tmp_dir}"
   trap - EXIT
   dmg_path="${image}"
   print "Verified release: ${image}"
