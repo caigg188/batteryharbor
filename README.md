@@ -156,7 +156,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Logitech G304 | ✅ | — | ✅ | nano 接收器，HID++ `0x1000`（该型号无 `0x1004`） |
 | ATK A9 Pro | ✅ | — | ✅ | Compx report 8 |
 | VGN S99 | ✅ | ✅ | ✅ | 2.4G：Evision 平台 63 字节帧；蓝牙：BLE `0x180F / 0x2A19` |
-| Keychron K3 Max | ✅ | ✅ | ✅ | BLE `0x180F / 0x2A19` 60–63%；2.4G Link 接收器 `3434:d031` 连接正常，但无电量、无 Raw HID 应答 |
+| Keychron K3 Max | ✅ | ✅ | ✅ | BLE `0x180F / 0x2A19`（固件 0.2.2）；2.4G 连接正常，原厂固件不报电量 |
 | 小米蓝牙语音遥控器 | — | ✅ | ✅ | 归类为「遥控器」，不误判为键盘 |
 
 说明：
@@ -164,13 +164,6 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 - 「2.4G」「蓝牙」打勾表示该连接方式做过真机测试；「电量读取」表示至少一条已测链路能读到电量，具体哪条见实测记录。
 - 同一台设备两种连接都测过就同时打勾。
 - 显示器单独测试：VX2457-2K-PRO（HDMI / DisplayPort，DDC），亮度与音量可读写。
-
-### Keychron K3 Max（蓝牙 / 2.4G 实测）
-
-- **蓝牙**：设备 `3434:0A38`，固件 `0.2.2`。`--ble` 读到型号 `Keychron K3 Max`、序列号、制造商 `Keychron`；电量走标准 Battery Service `0x180F / 0x2A19`（read + notify），多次采样稳定在 60–63%；系统蓝牙菜单本身不显示这行电量，应用是直接读 GATT。
-- **2.4G**：Keychron Link 接收器 `3434:d031`，接收器固件 `c.3.0`。接收器协议 `0xB1/0xB2/0xB3` 可读，`0xB2` 返回 `3434:0000 status=1`（在线）；但状态里只有 VID/PID/在线位，没有电量字段。
-- **2.4G 电量/控制**：`0xFF60/0x61` Raw HID 接口存在，但 `0xA0 / 0xA1 / 0xA2 / 0xA3 / 0xA4 / 0xA7.01 / 0xA7.31 / 0xAB.05 / 0xAB.08 / 0xC0.01` 全部超时；`--dump` 读不到电量。**原厂固件下 2.4G 不支持电量上报，也没有可用的改键/灯效通道**；电量只能走 BLE，改键/宏/背光只能走有线 USB。
-- 根因、协议证据和社区自定义固件方案见 [PROTOCOL-REFERENCE 3.9](docs/PROTOCOL-REFERENCE.md#39-keychron-k3-max-的-24g实机)；本项目不采用刷机方案。
 
 ## 兼容的接收器协议
 
