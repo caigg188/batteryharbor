@@ -160,6 +160,8 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 
 显示器单独测试：VX2457-2K-PRO（HDMI / DisplayPort，DDC），亮度与音量可读写。
 
+**没列出的型号都欢迎实测补充**，提交方式见[参与贡献](#参与贡献)。
+
 ## 兼容的接收器协议
 
 **「支持」指代码里有对应解码器，不等于真机验证过**；真机结果见上一节。
@@ -234,23 +236,30 @@ Sources/BatteryHarborCore/        无 UI，可单独测试：引擎、协议、H
 Sources/BatteryHarbor/            进程外壳与 SwiftUI：菜单栏、主窗口、面板、主题、截图工具
 tests/BatteryHarborTests/         80 项 XCTest
 Assets/                           应用图标、菜单栏图标、设备字形
-docs/                             品牌规范、交接文档、协议参考、截图
+docs/                             品牌规范、协议参考、截图
 ```
 
 约定：Core 不依赖 SwiftUI / AppKit；设备回复必须校验长度、ID、序号 / 校验和与取值范围；DDC 写入必须回读确认；不加网络请求、遥测、账号系统或后台服务。
 
 截图由应用离屏渲染，数据来自 `DemoData.swift`，可用 `--snapshot-demo` / `--snapshot-panel-demo` 复核。
 
+## 参与贡献
+
+欢迎贡献，尤其是真机测试数据：
+
+- **补真机测试**：接上设备实测，把结果发成 [真机测试报告](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml)，用来更新 README 的[真机测试](#真机测试)表。**没列出的型号都欢迎补。**
+- **补兼容协议**：QMK 系 2.4G 键盘、Corsair Slipstream、HyperX、2.4G 手柄等还没覆盖，带 `--hid` / `--probe` / `--ble` 输出提 issue 或直接发 PR。
+- **改代码 / 改文档**：流程与约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，提交前跑 `swift test`。
+
+参与本项目即表示同意 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+
 ## 致谢
 
+- <a href="https://linux.do/"><img src="./docs/assets/linux-do.svg" width="16" alt="linux.do"></a> [linux.do](https://linux.do/)
 - [rivalcfg](https://github.com/flozz/rivalcfg)
 - [sanshoku](https://github.com/ushineko/sanshoku)
 - [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)
 - [deviceBridge](https://github.com/zjyg1993/deviceBridge)
-
-## 鸣谢
-
-<p align="center"><a href="https://linux.do/"><img src="./docs/assets/linux-do.svg" width="24" alt="linux.do"></a> 感谢 <a href="https://linux.do/">linux.do</a> 社区</p>
 
 ## 许可证
 

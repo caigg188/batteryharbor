@@ -1,0 +1,67 @@
+name: Bug 报告
+description: 功能异常、崩溃或读数不对
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先看一眼 [已知限制](https://github.com/caigg188/batteryharbor#已知限制)：
+        外设休眠读不到电量、DDC 不透传、蓝牙不参与映射都属于预期行为。
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      description: 发生了什么，和你的预期有什么不同
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开应用，进入「概览」
+        2. 接上 XXX 接收器
+        3. 等 30 秒
+        4. 看到 ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 菜单栏面板或 `--version` 的输出
+      placeholder: 0.9.0
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本与芯片
+      placeholder: macOS 15.2 / Apple M2
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断输出
+      description: |
+        ```sh
+        APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
+        $APP --dump 12
+        $APP --diagnose-permissions
+        ```
+        涉及 HID 的再加 `--hid`，涉及显示器的加 `--ddc`。
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 截图、日志、设备型号，以及你已经排除过的可能原因

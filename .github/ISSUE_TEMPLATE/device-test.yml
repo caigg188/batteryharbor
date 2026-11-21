@@ -1,0 +1,86 @@
+name: 真机测试报告
+description: 报告一台设备的实测结果，用来更新 README 的兼容性表格
+title: "[真机测试] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢实测！**不需要改代码**，填完这张表就够了，维护者会把结果补进 README。
+
+        提交前请先跑下面几条命令，把输出贴到对应字段：
+
+        ```sh
+        APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
+        $APP --hid        # 接收器 VID/PID、接口号、Usage、识别到的协议
+        $APP --probe      # 罗技接收器：逐槽位特性表与原始回包
+        $APP --ble 8      # 蓝牙：GATT 服务与可读特征
+        ```
+
+        > 测 2.4G 之前**先断开该设备的蓝牙**，否则厂商通道常只回错误帧。
+
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号
+      description: 尽量写完整型号，含版本或固件信息更好
+      placeholder: 例如 Logitech G304 / Keychron K3 Max（固件 0.2.2）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 测试的连接方式
+      multiple: true
+      options:
+        - 2.4G 接收器
+        - 蓝牙
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: 电量读取结果
+      options:
+        - 能读到，数值正确
+        - 能读到，但数值不准
+        - 读不到
+        - 显示了「未识别该接收器的电量协议」
+    validations:
+      required: true
+
+  - type: input
+    id: vidpid
+    attributes:
+      label: 接收器 VID:PID
+      description: 从 `--hid` 输出里取，格式如 `046d:c547`
+      placeholder: "046d:c547"
+
+  - type: textarea
+    id: hid
+    attributes:
+      label: --hid 输出
+      description: 粘贴该接收器相关的行（含接口号、Usage Page、识别到的协议）
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: detail
+    attributes:
+      label: 补充说明
+      description: 异常现象、电量变化是否合理、休眠后能否恢复、原始帧等
+      placeholder: |
+        例如：2.4G 读到 87%，拔掉蓝牙后数值立即更新；
+        休眠 5 分钟后接收器在线但设备离线，唤醒后恢复。
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 测试时该设备的蓝牙已断开（测 2.4G 时）
+          required: false
+        - label: 这是实机测试，不是推测结果
+          required: true
