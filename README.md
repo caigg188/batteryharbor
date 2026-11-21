@@ -21,7 +21,7 @@
 <p align="center">
   <img src="./docs/assets/main-window.png" width="900" alt="BatteryHarbor 主界面：概览、显示器 DDC、2.4G 与蓝牙外设电量">
   <br>
-  <sub>macOS 实机窗口截图 · 演示数据</sub>
+  <sub>应用渲染图 · 模拟数据</sub>
 </p>
 
 左侧工作台，右侧一页看完所有设备：接入台数与平均电量、按分组列出的设备电量、显示器亮度与音量。
@@ -56,7 +56,7 @@
 <p align="center">
   <img src="./docs/assets/status-panel.png" width="360" alt="BatteryHarbor 菜单栏面板">
   <br>
-  <sub>macOS 实机面板截图 · 演示数据</sub>
+  <sub>应用渲染图 · 模拟数据</sub>
 </p>
 
 顶部显示「在线 / 总数」与充电提醒（阈值 10 / 15 / 20 / 25 / 30 可调），设备行显示更新时间，显示器行内嵌亮度与音量滑块。设备行不响应点击，只有「打开主界面」进入主窗口。
@@ -66,7 +66,7 @@
 <p align="center">
   <img src="./docs/assets/themes.png" width="880" alt="BatteryHarbor 四套主题：港湾蓝、潟湖青、珊瑚粉、暮光紫">
   <br>
-  <sub>同一组演示数据在四套主题下 · 实机截图</sub>
+  <sub>同一组模拟数据在四套主题下 · 应用渲染图</sub>
 </p>
 
 主题作用于设备图标、进度条、滑块、开关、选中态与主按钮。电量颜色不跟主题走：低于 20% 红、20–60% 琥珀 `#FF9801`、60% 以上绿。
@@ -239,7 +239,7 @@ docs/                             品牌规范、交接文档、协议参考、�
 
 约定：Core 不依赖 SwiftUI / AppKit；设备回复必须校验长度、ID、序号 / 校验和与取值范围；DDC 写入必须回读确认；不加网络请求、遥测、账号系统或后台服务。
 
-截图为 macOS 实机窗口截图，数据来自 `DemoData.swift`。离屏渲染可用 `--snapshot-demo` / `--snapshot-panel-demo` 复核。
+截图由应用离屏渲染，数据来自 `DemoData.swift`，可用 `--snapshot-demo` / `--snapshot-panel-demo` 复核。
 
 ## 致谢
 
@@ -258,7 +258,7 @@ docs/                             品牌规范、交接文档、协议参考、�
 
 ## 许可证
 
-仓库还没有 `LICENSE` 文件，正式公开前会确定许可证。在此之前，仓库内容保留所有权利。
+[MIT](./LICENSE)
 
 ---
 

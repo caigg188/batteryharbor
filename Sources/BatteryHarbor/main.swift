@@ -121,16 +121,6 @@ private final class SnapshotDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-@MainActor
-private func runSnapshot<V: View>(_ view: V, size: CGSize, to path: String,
-                                 appearance: NSAppearance.Name = .aqua) -> Never {
-    let app = NSApplication.shared
-    let delegate = SnapshotDelegate(view: AnyView(view), size: size, path: path, appearance: appearance)
-    app.delegate = delegate
-    app.run()
-    exit(0)
-}
-
 // A borderless snapshot window has no traffic lights; draw them only for documentation renders.
 private struct SnapshotChrome<Content: View>: View {
     let content: Content
@@ -356,8 +346,11 @@ if arguments.contains("--snapshot-demo") {
         .clipped())
         .frame(width: 1000, height: 800, alignment: .topLeading)
         .clipped()
-    runSnapshot(view, size: CGSize(width: 1000, height: 800),
-                to: path, appearance: dark ? .darkAqua : .aqua)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 1000, height: 800),
+                                    path: path, appearance: dark ? .darkAqua : .aqua)
+    app.run()
 }
 if arguments.contains("--snapshot-wallpaper-demo") {
     let path = argument(after: "--snapshot-wallpaper-demo", fallback: "/tmp/batteryharbor-wallpaper-demo.png")
@@ -380,8 +373,11 @@ if arguments.contains("--snapshot-wallpaper-demo") {
         .clipped())
         .frame(width: 1000, height: 800, alignment: .topLeading)
         .clipped()
-    runSnapshot(view, size: CGSize(width: 1000, height: 800),
-                to: path, appearance: dark ? .darkAqua : .aqua)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 1000, height: 800),
+                                    path: path, appearance: dark ? .darkAqua : .aqua)
+    app.run()
 }
 if arguments.contains("--snapshot-panel-demo") {
     let path = argument(after: "--snapshot-panel-demo", fallback: "/tmp/batteryharbor-panel-demo.png")
@@ -392,8 +388,11 @@ if arguments.contains("--snapshot-panel-demo") {
     let view = StatusPanelSnapshot(store: store, appearance: appearance)
         .environmentObject(appearance)
         .environment(\.harborMaterialOnly, true)
-    runSnapshot(view, size: CGSize(width: 448, height: 640),
-                to: path, appearance: dark ? .darkAqua : .aqua)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 448, height: 640),
+                                    path: path, appearance: dark ? .darkAqua : .aqua)
+    app.run()
 }
 if arguments.contains("--snapshot-bolt") {
     // Render one breathing frame of the charge bolt at an exact 0…1 phase, for assembling an
@@ -404,7 +403,11 @@ if arguments.contains("--snapshot-bolt") {
     let view = BoltShape(progress: progress, size: 90)
         .frame(width: side, height: side)
         .background(Color.white)
-    runSnapshot(view, size: CGSize(width: side, height: side), to: path)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: side, height: side),
+                                    path: path, appearance: .aqua)
+    app.run()
 }
 if arguments.contains("--render-panel") {
     let index = arguments.firstIndex(of: "--render-panel").map { $0 + 1 }
@@ -420,7 +423,11 @@ if arguments.contains("--render-panel") {
     let view = StatusPanelSnapshot(store: store, appearance: appearance)
         .environmentObject(appearance)
         .environment(\.harborMaterialOnly, true)
-    runSnapshot(view, size: CGSize(width: 448, height: 640), to: path)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 448, height: 640),
+                                    path: path, appearance: .aqua)
+    app.run()
 }
 if arguments.contains("--render") {
     // Offscreen render of the real window content, used for visual checks.
@@ -442,7 +449,11 @@ if arguments.contains("--render") {
         .clipped())
         .frame(width: 1000, height: 800, alignment: .topLeading)
         .clipped()
-    runSnapshot(view, size: CGSize(width: 1000, height: 800), to: path)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 1000, height: 800),
+                                    path: path, appearance: .aqua)
+    app.run()
 }
 if arguments.contains("--ddc") {
     let controller = DisplayController()
