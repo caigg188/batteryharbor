@@ -61,7 +61,7 @@ extension EnvironmentValues {
 /// A small, shared motion vocabulary: selection moves, page swaps and hover lifts all
 /// use the same spring family so the app feels like one surface.
 enum HarborMotion {
-    static let hover = Animation.spring(response: 0.22, dampingFraction: 0.82)
+    static let hover = Animation.spring(response: 0.26, dampingFraction: 0.92)
     static let list = Animation.spring(response: 0.32, dampingFraction: 0.86)
     /// Whole-page swaps: a gentle rise + fade, never a hard cut.
     static let page = Animation.spring(response: 0.38, dampingFraction: 0.90)

@@ -42,16 +42,24 @@ struct HarborAppMark: View {
 
 // MARK: - Hero
 
-struct HarborHeroCard: View {
+struct HarborTideRailHero: View {
     @ObservedObject var store: DeviceStore
     let palette: ThemePalette
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var hoveredIndex: Int?
 
+    private var orderedDevices: [UIDevice] {
+        store.wireless + store.bluetooth + store.displays
+    }
     private var percents: [Int] { store.all.compactMap(\.percent) }
     private var average: Int {
         percents.isEmpty ? 0 : percents.reduce(0, +) / percents.count
     }
     private var lowest: Int? { percents.min() }
+    private var averageTint: Color {
+        store.all.isEmpty ? .secondary : HarborColor.battery(percent: average)
+    }
     private var statusText: String {
         if store.all.isEmpty { return "等待设备" }
         if store.needsReadAuthorization || store.needsShortcutAuthorization { return "有设备需要授权" }
@@ -69,69 +77,201 @@ struct HarborHeroCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Circle().fill(statusTint).frame(width: 6, height: 6)
-                        .shadow(color: statusTint.opacity(0.5), radius: 3)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text("\(average)")
+                        .font(.system(size: 34, weight: .semibold).monospacedDigit())
+                        .tracking(-1.2)
+                        .foregroundStyle(averageTint)
+                        .contentTransition(.numericText())
+                    Text("%")
+                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(averageTint.opacity(0.82))
+                        .baselineOffset(8)
+                }
+                Text("平均电量")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(HarborColor.secondary)
+                Spacer(minLength: 8)
+                HStack(spacing: 5) {
+                    Circle().fill(statusTint).frame(width: 5.5, height: 5.5)
+                        .shadow(color: statusTint.opacity(0.45), radius: 3)
                     Text(statusText)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(statusTint)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("\(store.all.count)")
-                        .font(.system(size: 44, weight: .bold).monospacedDigit())
-                        .foregroundStyle(HarborColor.ink)
-                        .contentTransition(.numericText())
-                    Text("台设备已接入")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(HarborColor.secondary)
-                }
-                Text(breakdown)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(HarborColor.tertiary)
-                HStack(spacing: 7) {
-                    heroChip("最低 \(lowest.map { "\($0)%" } ?? "—")",
-                             tint: HarborColor.battery(percent: lowest))
-                    heroChip("系统映射 \(store.mappedCount) 台", tint: palette.accent)
-                }
-            }
-            Spacer(minLength: 10)
-            ZStack {
-                HarborRing(progress: Double(average) / 100,
-                           tint: store.all.isEmpty ? .secondary : HarborColor.battery(percent: average),
-                           lineWidth: 8.5, size: 108)
-                VStack(spacing: 0) {
-                    Text("\(average)%")
-                        .font(.system(size: 24, weight: .bold).monospacedDigit())
-                        .foregroundStyle(HarborColor.ink)
-                        .contentTransition(.numericText())
-                    Text("平均电量")
-                        .font(.system(size: 8))
+                    Text("\(store.all.count) 台设备")
+                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(HarborColor.tertiary)
                 }
             }
-            .padding(.trailing, 8)
-            .layoutPriority(1)
-            .accessibilityHidden(true)
+
+            GeometryReader { geo in
+                let items = orderedDevices
+                let gap: CGFloat = 2
+                let count = max(1, items.count)
+                let width = max(2, (geo.size.width - gap * CGFloat(count - 1)) / CGFloat(count))
+                HStack(spacing: gap) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, device in
+                        railSegment(device, index: index, width: width)
+                    }
+                }
+            }
+            .frame(height: 22)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    if let hoveredIndex, orderedDevices.indices.contains(hoveredIndex) {
+                        hoverBadge(orderedDevices[hoveredIndex])
+                            .frame(width: 188)
+                            .offset(x: tooltipX(index: hoveredIndex,
+                                                 width: geo.size.width,
+                                                 count: orderedDevices.count))
+                            .transition(.asymmetric(
+                                insertion: .opacity.combined(with: .scale(scale: 0.95, anchor: .bottomLeading)),
+                                removal: .opacity
+                            ))
+                    } else {
+                        bottomLegend
+                            .transition(.opacity)
+                    }
+                }
+            }
+            .frame(height: 32)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 18)
-        .harborGlass(radius: 24, tint: .white, tintOpacity: 0.44, shadow: 0.10)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+        .harborGlass(radius: 20, tint: .white, tintOpacity: 0.44, shadow: 0.10)
+        .animation(reduceMotion ? nil : HarborMotion.hover, value: hoveredIndex)
         .accessibilityElement(children: .combine)
     }
 
-    private func heroChip(_ text: String, tint: Color) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(tint).frame(width: 4, height: 4)
-            Text(text)
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundStyle(HarborColor.secondary)
+    private var bottomLegend: some View {
+        HStack(spacing: 8) {
+            legend("最低 \(lowest.map { "\($0)%" } ?? "—")",
+                   tint: HarborColor.battery(percent: lowest))
+            legendDot
+            legend("系统映射 \(store.mappedCount) 台", tint: palette.accent)
+            legendDot
+            Text(breakdown)
+                .font(.system(size: 8))
+                .foregroundStyle(HarborColor.tertiary)
+            Spacer(minLength: 0)
+            Text("悬停查看设备")
+                .font(.system(size: 7.5))
+                .foregroundStyle(HarborColor.tertiary.opacity(0.78))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func railSegment(_ device: UIDevice, index: Int, width: CGFloat) -> some View {
+        // Every segment is fully filled; color is the reading. The rail is a status
+        // constellation, not a set of progress tracks, so no grey remainder is shown.
+        let tint = device.percent.map { HarborColor.battery(percent: $0) }
+            ?? (device.kind == .display ? Color(hex: 0x8554F6) : HarborColor.tertiary.opacity(0.55))
+        let hovered = hoveredIndex == index
+        return ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .fill(LinearGradient(colors: [tint.opacity(hovered ? 0.88 : 0.68), tint],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: width, height: hovered ? 10 : 7)
+                .shadow(color: tint.opacity(hovered ? 0.42 : 0), radius: hovered ? 5 : 0, y: 1)
+        }
+        .frame(width: width, height: 22, alignment: .bottom)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredIndex = index
+            } else if hoveredIndex == index {
+                hoveredIndex = nil
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(device.name)
+        .accessibilityValue(device.percent.map { "\($0)%" } ?? "亮度 \(Int(device.brightness ?? 0))%")
+    }
+
+    private func hoverBadge(_ device: UIDevice) -> some View {
+        let tint = device.percent.map { HarborColor.battery(percent: $0) }
+            ?? HarborColor.tertiary.opacity(0.65)
+        return HStack(spacing: 7) {
+            ZStack {
+                Circle().fill(tint.opacity(0.14)).frame(width: 22, height: 22)
+                DeviceGlyph(device: device, size: 11, tint: tint)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(HarborColor.ink)
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(device.percent.map { "\($0)%" }
+                         ?? device.brightness.map { "亮度 \(Int($0))%" } ?? "—")
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .tracking(-0.3)
+                        .foregroundStyle(tint)
+                    Text(DeviceCategoryCatalog.title(device.category))
+                        .font(.system(size: 7.5))
+                        .foregroundStyle(HarborColor.tertiary)
+                }
+            }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .frame(height: 20)
-        .background(Capsule().fill(HarborColor.surface.opacity(0.55)))
-        .overlay(Capsule().strokeBorder(HarborColor.hairline, lineWidth: 1))
+        .padding(.vertical, 4)
+        .frame(width: 188, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(HarborColor.surface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(HarborColor.hairline, lineWidth: 1))
+        .overlay(alignment: .top) {
+            HarborTooltipCaret()
+                .fill(HarborColor.surface.opacity(0.96))
+                .frame(width: 9, height: 5)
+                .offset(y: -4)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+    }
+
+    private func tooltipX(index: Int, width: CGFloat, count: Int) -> CGFloat {
+        let gap: CGFloat = 2
+        let segmentWidth = (width - gap * CGFloat(max(count - 1, 0))) / CGFloat(max(count, 1))
+        let center = CGFloat(index) * (segmentWidth + gap) + segmentWidth / 2
+        let tooltipWidth: CGFloat = 188
+        return min(max(0, center - tooltipWidth / 2), max(0, width - tooltipWidth))
+    }
+
+    private var legendDot: some View {
+        Circle().fill(HarborColor.tertiary.opacity(0.42)).frame(width: 2, height: 2)
+    }
+
+    private func legend(_ text: String, tint: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(tint).frame(width: 4, height: 4)
+            Text(text).font(.system(size: 8)).foregroundStyle(HarborColor.tertiary)
+        }
+    }
+}
+
+private struct HarborTooltipCaret: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+struct HarborHeroCard: View {
+    @ObservedObject var store: DeviceStore
+    let palette: ThemePalette
+    @State private var hoveredIndex: Int?
+
+    var body: some View {
+        HarborTideRailHero(store: store, palette: palette, hoveredIndex: $hoveredIndex)
     }
 }
 
