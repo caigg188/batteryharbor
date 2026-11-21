@@ -39,10 +39,8 @@ struct MainWindowView: View {
                         HarborAurora(palette: appearance.palette)
                     }
                     page
-                        // Swap pages in one frame, exactly like switching groups inside
-                        // a device page. A cross-fade here replays the whole header —
-                        // including its buttons — which reads as a flash.
-                        .transition(.identity)
+                        .id(pageID)
+                        .transition(.harborPage)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -54,10 +52,19 @@ struct MainWindowView: View {
             // Only device pages depend on the grouping; changing it from Settings keeps
             // the user where they are.
             if router.section == .devices || router.section == .displays {
-                router.group = nil
-                router.section = .overview
+                withAnimation(HarborMotion.page) {
+                    router.group = nil
+                    router.section = .overview
+                }
             }
         }
+    }
+
+    private var pageID: String {
+        if router.section == .devices {
+            return "devices-\(router.group.map { String(describing: $0) } ?? "all")"
+        }
+        return router.section.rawValue
     }
 
     @ViewBuilder
@@ -89,6 +96,14 @@ struct HarborSidebar: View {
 
     private var groups: [DeviceGroup] { store.groups(for: appearance.grouping) }
     private var preferences: [MainSection] { [.appearance, .general] }
+
+    /// True while the user's photo is behind the window. The sidebar becomes smoked
+    /// glass and switches to white ink so the left side of the wallpaper stays visible.
+    private var onPhoto: Bool { appearance.backgroundImage != nil }
+    private var sidebarInk: Color { onPhoto ? .white : HarborColor.ink }
+    private var sidebarSecondary: Color { onPhoto ? .white.opacity(0.76) : HarborColor.secondary }
+    private var sidebarTertiary: Color { onPhoto ? .white.opacity(0.52) : HarborColor.tertiary }
+    private var sidebarHairline: Color { onPhoto ? .white.opacity(0.14) : HarborColor.hairline }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -130,15 +145,19 @@ struct HarborSidebar: View {
         .frame(width: 218)
         .frame(maxHeight: .infinity)
         .background {
-            ZStack {
-                HarborVisualEffect(material: .sidebar, blending: .withinWindow)
-                LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.03 : 0.42),
-                                        .white.opacity(scheme == .dark ? 0.01 : 0.16)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            if onPhoto {
+                HarborPhotoSidebar(palette: appearance.palette)
+            } else {
+                ZStack {
+                    HarborVisualEffect(material: .sidebar, blending: .withinWindow)
+                    LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.03 : 0.42),
+                                            .white.opacity(scheme == .dark ? 0.01 : 0.16)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
             }
         }
         .overlay(alignment: .trailing) {
-            Rectangle().fill(HarborColor.hairline).frame(width: 1)
+            Rectangle().fill(sidebarHairline).frame(width: 1)
         }
     }
 
@@ -148,11 +167,11 @@ struct HarborSidebar: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("BatteryHarbor")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(HarborColor.ink)
+                    .foregroundStyle(sidebarInk)
                 Text("ONE HARBOR")
                     .font(.system(size: 8, weight: .semibold))
                     .tracking(1.1)
-                    .foregroundStyle(HarborColor.tertiary)
+                    .foregroundStyle(sidebarTertiary)
             }
             Spacer(minLength: 0)
         }
@@ -170,7 +189,7 @@ struct HarborSidebar: View {
         Text(text)
             .font(.system(size: 8.5, weight: .semibold))
             .tracking(0.8)
-            .foregroundStyle(HarborColor.tertiary)
+            .foregroundStyle(sidebarTertiary)
             .padding(.leading, 10)
             .padding(.bottom, 7)
     }
@@ -187,10 +206,10 @@ struct HarborSidebar: View {
                 if let count, count > 0 {
                     Text("\(count)")
                         .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(selected ? .white.opacity(0.78) : HarborColor.tertiary)
+                        .foregroundStyle(selected ? .white.opacity(0.78) : sidebarTertiary)
                 }
             }
-            .foregroundStyle(selected ? Color.white : HarborColor.secondary)
+            .foregroundStyle(selected ? Color.white : sidebarSecondary)
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background {
@@ -202,7 +221,7 @@ struct HarborSidebar: View {
                             .matchedGeometryEffect(id: "nav-selection", in: navSelection)
                     } else if hovered == id {
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(HarborColor.ink.opacity(0.055))
+                            .fill(onPhoto ? Color.white.opacity(0.10) : HarborColor.ink.opacity(0.055))
                     }
                 }
             }
@@ -219,7 +238,7 @@ struct HarborSidebar: View {
     private func navIcon(_ symbol: String, selected: Bool) -> some View {
         if symbol == "bluetooth" {
             BluetoothRune()
-                .stroke(selected ? Color.white : HarborColor.secondary,
+                .stroke(selected ? Color.white : sidebarSecondary,
                         style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                 .frame(width: 9.2, height: 13.6)
                 .frame(width: 16)
@@ -232,14 +251,14 @@ struct HarborSidebar: View {
 
     private func select(_ section: MainSection) {
         guard router.section != section || router.group != nil else { return }
-        withAnimation(HarborMotion.selection) {
+        withAnimation(HarborMotion.page) {
             router.group = nil
             router.section = section
         }
     }
 
     private func select(_ group: DeviceGroup) {
-        withAnimation(HarborMotion.selection) {
+        withAnimation(HarborMotion.page) {
             if group.isDisplay {
                 router.group = nil
                 router.section = .displays
@@ -250,27 +269,129 @@ struct HarborSidebar: View {
         }
     }
 
+    /// The small "harbor watch" card at the bottom-left. It replaces the old version
+    /// line with three live readings: interval, device count and last sync.
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Circle().fill(Color.harborGreen)
-                    .frame(width: 6, height: 6)
-                    .shadow(color: Color.harborGreen.opacity(0.55), radius: 3)
-                Text("后台读取中")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(HarborColor.secondary)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text("HARBOR WATCH")
+                    .font(.system(size: 7, weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(sidebarTertiary)
+                Spacer()
+                HarborWatchBars()
             }
-            Text("每 \(ReportPolicy.label(store.reportInterval)) 检查一次电量")
-                .font(.system(size: 9))
-                .foregroundStyle(HarborColor.tertiary)
-            Divider().overlay(HarborColor.hairline)
-            Text("\(harborAppVersion) preview")
-                .font(.system(size: 9).monospacedDigit())
-                .foregroundStyle(HarborColor.tertiary)
+            HStack(alignment: .firstTextBaseline) {
+                Text("守护中")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(sidebarInk)
+                Spacer()
+                Text("v\(harborAppVersion)")
+                    .font(.system(size: 7.5).monospacedDigit())
+                    .foregroundStyle(sidebarTertiary)
+            }
+            Divider().overlay(sidebarHairline)
+            HStack(spacing: 0) {
+                watchStat("间隔", ReportPolicy.label(store.reportInterval))
+                Rectangle().fill(sidebarHairline).frame(width: 1, height: 17)
+                watchStat("设备", "\(store.all.count)")
+                Rectangle().fill(sidebarHairline).frame(width: 1, height: 17)
+                watchStat("上次", lastSyncText)
+            }
         }
-        .padding(11)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .harborGlass(radius: 12, tint: .white, tintOpacity: 0.34, shadow: 0.04)
+        .background {
+            ZStack {
+                if onPhoto {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.black.opacity(scheme == .dark ? 0.36 : 0.26))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.035))
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.34))
+                }
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(sidebarHairline, lineWidth: 1)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .shadow(color: .black.opacity(onPhoto ? 0.18 : 0.04), radius: 8, y: 3)
+    }
+
+    private var lastSyncText: String {
+        let dates = store.all.compactMap(\.updated)
+        guard let latest = dates.max() else { return "尚未读取" }
+        let seconds = max(0, Date().timeIntervalSince(latest))
+        if seconds < 90 { return "刚刚" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes) 分钟前" }
+        let hours = Int(seconds / 3600)
+        if hours < 48 { return "\(hours) 小时前" }
+        return "\(Int(seconds / 86400)) 天前"
+    }
+
+    private func watchStat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 7))
+                .foregroundStyle(sidebarTertiary)
+            Text(value)
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(sidebarInk)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 6)
+    }
+}
+
+/// The photo-mode sidebar is intentionally a real translucent layer rather than the
+/// system `.sidebar` material, because the photo is inside the window (not the desktop).
+/// The dark wash keeps white navigation readable while the scene still shows through.
+private struct HarborPhotoSidebar: View {
+    let palette: ThemePalette
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            // A plain tinted layer, not `.ultraThinMaterial`: the photo lives inside
+            // this window, and the system sidebar material samples the window backdrop
+            // instead of the in-app image, which washed the photo out to grey.
+            Rectangle().fill(Color.black.opacity(scheme == .dark ? 0.38 : 0.16))
+            Rectangle().fill(palette.accent.opacity(scheme == .dark ? 0.10 : 0.08))
+            LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.08)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+}
+
+/// Four tiny live bars in the watch card; animation is disabled when Reduce Motion is on.
+private struct HarborWatchBars: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var active = false
+    private let heights: [CGFloat] = [5, 9, 6, 11]
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(0..<4, id: \.self) { index in
+                Capsule()
+                    .fill(Color.harborGreen.opacity(0.55 + Double(index) * 0.10))
+                    .frame(width: 2, height: heights[index])
+                    .scaleEffect(y: active ? 1 : 0.55, anchor: .bottom)
+                    .animation(reduceMotion ? nil :
+                                .easeInOut(duration: 0.9).repeatForever(autoreverses: true)
+                                .delay(Double(index) * 0.10), value: active)
+            }
+        }
+        .frame(height: 11, alignment: .bottom)
+        .accessibilityHidden(true)
+        .onAppear { active = true }
     }
 }
 
@@ -491,7 +612,12 @@ struct HarborDeviceGroupPage: View {
                     HarborEmptyState(symbol: "rectangle.stack.badge.minus",
                                      title: "分组已为空",
                                      detail: "设备断开或移除后，这个分组会自动隐藏；回到概览可以查看其他分组。")
-                    Button("返回概览") { router.section = .overview; router.group = nil }
+                    Button("返回概览") {
+                        withAnimation(HarborMotion.page) {
+                            router.section = .overview
+                            router.group = nil
+                        }
+                    }
                         .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.accent, height: 28))
                 }
             }

@@ -69,7 +69,7 @@ struct HarborHeroCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Circle().fill(statusTint).frame(width: 6, height: 6)
@@ -80,7 +80,7 @@ struct HarborHeroCard: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(store.all.count)")
-                        .font(.system(size: 40, weight: .bold).monospacedDigit())
+                        .font(.system(size: 44, weight: .bold).monospacedDigit())
                         .foregroundStyle(HarborColor.ink)
                         .contentTransition(.numericText())
                     Text("台设备已接入")
@@ -90,47 +90,48 @@ struct HarborHeroCard: View {
                 Text(breakdown)
                     .font(.system(size: 9.5))
                     .foregroundStyle(HarborColor.tertiary)
-            }
-            Spacer(minLength: 12)
-            HStack(spacing: 14) {
-                heroMetric(value: "\(average)%", label: "平均电量",
-                           tint: HarborColor.battery(percent: average))
-                heroMetric(value: "\(store.mappedCount)", label: "系统映射", tint: palette.accent)
-                heroMetric(value: lowest.map { "\($0)%" } ?? "—", label: "最低电量",
-                           tint: HarborColor.battery(percent: lowest))
-            }
-            HarborRing(progress: Double(average) / 100,
-                       tint: HarborColor.battery(percent: average))
-                .overlay {
-                    VStack(spacing: 0) {
-                        Text("\(average)%")
-                            .font(.system(size: 16, weight: .bold).monospacedDigit())
-                            .foregroundStyle(HarborColor.ink)
-                            .contentTransition(.numericText())
-                        Text("平均")
-                            .font(.system(size: 7.5))
-                            .foregroundStyle(HarborColor.tertiary)
-                    }
+                HStack(spacing: 7) {
+                    heroChip("最低 \(lowest.map { "\($0)%" } ?? "—")",
+                             tint: HarborColor.battery(percent: lowest))
+                    heroChip("系统映射 \(store.mappedCount) 台", tint: palette.accent)
                 }
-                .layoutPriority(1)
-                .accessibilityHidden(true)
+            }
+            Spacer(minLength: 10)
+            ZStack {
+                HarborRing(progress: Double(average) / 100,
+                           tint: store.all.isEmpty ? .secondary : HarborColor.battery(percent: average),
+                           lineWidth: 8.5, size: 108)
+                VStack(spacing: 0) {
+                    Text("\(average)%")
+                        .font(.system(size: 24, weight: .bold).monospacedDigit())
+                        .foregroundStyle(HarborColor.ink)
+                        .contentTransition(.numericText())
+                    Text("平均电量")
+                        .font(.system(size: 8))
+                        .foregroundStyle(HarborColor.tertiary)
+                }
+            }
+            .padding(.trailing, 8)
+            .layoutPriority(1)
+            .accessibilityHidden(true)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .harborGlass(radius: 22, tint: .white, tintOpacity: 0.44, shadow: 0.10)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
+        .harborGlass(radius: 24, tint: .white, tintOpacity: 0.44, shadow: 0.10)
         .accessibilityElement(children: .combine)
     }
 
-    private func heroMetric(value: String, label: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 20, weight: .bold).monospacedDigit())
-                .foregroundStyle(tint)
-                .contentTransition(.numericText())
-            Text(label)
+    private func heroChip(_ text: String, tint: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(tint).frame(width: 4, height: 4)
+            Text(text)
                 .font(.system(size: 8.5, weight: .medium))
                 .foregroundStyle(HarborColor.secondary)
         }
+        .padding(.horizontal, 8)
+        .frame(height: 20)
+        .background(Capsule().fill(HarborColor.surface.opacity(0.55)))
+        .overlay(Capsule().strokeBorder(HarborColor.hairline, lineWidth: 1))
     }
 }
 
@@ -435,6 +436,7 @@ struct HarborDeviceCollection: View {
     let palette: ThemePalette
     let layout: DeviceLayout
     var showMapping = true
+    @State private var appeared = false
 
     /// Offline devices always sit below the live ones inside the same section.
     private var ordered: [UIDevice] { DeviceOrder.sorted(devices) }
@@ -460,20 +462,23 @@ struct HarborDeviceCollection: View {
                         }
                         HarborDeviceRow(store: store, device: device, palette: palette,
                                         showMapping: showMapping)
+                            .staggeredRow(appeared: appeared, index: index)
                     }
                 }
                 .harborCard()
             } else {
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(ordered) { device in
+                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, device in
                         HarborDeviceCard(store: store, device: device, palette: palette,
                                          showMapping: showMapping)
+                            .staggeredRow(appeared: appeared, index: index)
                     }
                 }
             }
         }
         .animation(HarborMotion.list, value: ordered.map(\.id))
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: layout)
+        .onAppear { appeared = true }
     }
 }
 
@@ -547,6 +552,25 @@ struct HarborEmptyState: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .harborCard()
+    }
+}
+
+private struct HarborStaggeredRow: ViewModifier {
+    let appeared: Bool
+    let index: Int
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 8)
+            .animation(.spring(response: 0.38, dampingFraction: 0.90)
+                        .delay(Double(index) * 0.035), value: appeared)
+    }
+}
+
+private extension View {
+    func staggeredRow(appeared: Bool, index: Int) -> some View {
+        modifier(HarborStaggeredRow(appeared: appeared, index: index))
     }
 }
 

@@ -61,9 +61,34 @@ extension EnvironmentValues {
 /// A small, shared motion vocabulary: selection moves, page swaps and hover lifts all
 /// use the same spring family so the app feels like one surface.
 enum HarborMotion {
-    static let selection = Animation.spring(response: 0.30, dampingFraction: 0.82)
     static let hover = Animation.spring(response: 0.22, dampingFraction: 0.82)
     static let list = Animation.spring(response: 0.32, dampingFraction: 0.86)
+    /// Whole-page swaps: a gentle rise + fade, never a hard cut.
+    static let page = Animation.spring(response: 0.38, dampingFraction: 0.90)
+}
+
+private struct HarborPageAppear: ViewModifier {
+    let progress: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(progress)
+            .offset(y: (1 - progress) * 14)
+            .blur(radius: (1 - progress) * 2.5)
+    }
+}
+
+extension AnyTransition {
+    /// The M-A page swap: new page rises into place through a short lens blur while
+    /// the outgoing page simply fades. No horizontal slide, which keeps the sidebar
+    /// visually anchored.
+    static var harborPage: AnyTransition {
+        .asymmetric(
+            insertion: .modifier(active: HarborPageAppear(progress: 0),
+                                 identity: HarborPageAppear(progress: 1)),
+            removal: .opacity
+        )
+    }
 }
 
 // MARK: - Aurora
@@ -128,6 +153,7 @@ struct HarborGlass: ViewModifier {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.harborMaterialOnly) private var materialOnly
+    @Environment(\.harborOnPhoto) private var onPhoto
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
@@ -141,7 +167,9 @@ struct HarborGlass: ViewModifier {
                         .overlay {
                             // A light veil keeps dark wallpapers from turning the card
                             // into a dark sheet while still letting the photo show.
-                            shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.24 : 0.32))
+                            shape.fill(HarborColor.surface.opacity(onPhoto
+                                                                   ? (scheme == .dark ? 0.18 : 0.26)
+                                                                   : (scheme == .dark ? 0.24 : 0.32)))
                         }
                         .overlay {
                             shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.25 : tintOpacity * 0.30))
@@ -151,11 +179,24 @@ struct HarborGlass: ViewModifier {
                         shape.fill(HarborColor.surface)
                         shape.fill(tint.opacity(0.10))
                     }
+                } else if materialOnly && onPhoto {
+                    // Offscreen snapshots cannot blur the photo behind a material, so use a
+                    // measured translucent fill that shows the scene at the same strength.
+                    ZStack {
+                        shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.72 : 0.86))
+                        shape.fill(Color.white.opacity(scheme == .dark ? 0.04 : 0.08))
+                    }
                 } else {
                     ZStack {
                         shape.fill(.ultraThinMaterial)
-                        shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.22 : 0.30))
-                        shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.32 : tintOpacity))
+                        // Over a photo the card has to stay readable but still show the
+                        // scene: a thinner veil than the opaque-window treatment.
+                        shape.fill(HarborColor.surface.opacity(onPhoto
+                                                               ? (scheme == .dark ? 0.16 : 0.20)
+                                                               : (scheme == .dark ? 0.22 : 0.30)))
+                        shape.fill(tint.opacity(onPhoto
+                                                ? (scheme == .dark ? tintOpacity * 0.14 : tintOpacity * 0.18)
+                                                : (scheme == .dark ? tintOpacity * 0.32 : tintOpacity)))
                     }
                 }
             }

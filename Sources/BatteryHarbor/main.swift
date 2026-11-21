@@ -159,6 +159,8 @@ private func argument(after flag: String, fallback: String) -> String {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Continuous-curvature radius for the main window's four corners.
+    private static let mainWindowCornerRadius: CGFloat = 20
     private let engine = BatteryEngine()
     private let displays = DisplayController()
     private let bluetooth = BluetoothBattery()
@@ -268,13 +270,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.isMovableByWindowBackground = false
             window.contentMinSize = NSSize(width: 920, height: 640)
             window.isReleasedWhenClosed = false
-            window.backgroundColor = .windowBackgroundColor
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.center()
             window.setContentSize(NSSize(width: 1000, height: 800))
             window.setFrameAutosaveName("BatteryHarborMainWindow")
             let root = RootView(store: store, appearance: appearance, router: router)
                 .environmentObject(appearance)
-            window.contentView = NSHostingView(rootView: root)
+            let hosting = NSHostingView(rootView: root)
+            hosting.wantsLayer = true
+            hosting.layer?.cornerRadius = Self.mainWindowCornerRadius
+            hosting.layer?.cornerCurve = .continuous
+            hosting.layer?.masksToBounds = true
+            window.contentView = hosting
+            if let frameView = hosting.superview {
+                frameView.wantsLayer = true
+                frameView.layer?.cornerRadius = Self.mainWindowCornerRadius
+                frameView.layer?.cornerCurve = .continuous
+                frameView.layer?.masksToBounds = true
+            }
+            window.invalidateShadow()
             window.delegate = self
             self.window = window
         }
@@ -333,6 +348,30 @@ if arguments.contains("--snapshot-demo") {
     let dark = arguments.contains("--dark")
     let store = DeviceStore(demo: true)
     let appearance = AppearanceStore(preset: theme, layout: layout, persist: false)
+    let router = AppRouter(section: section)
+    let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
+        .environmentObject(appearance)
+        .environment(\.harborMaterialOnly, true)
+        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .clipped())
+        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .clipped()
+    runSnapshot(view, size: CGSize(width: 1000, height: 800),
+                to: path, appearance: dark ? .darkAqua : .aqua)
+}
+if arguments.contains("--snapshot-wallpaper-demo") {
+    let path = argument(after: "--snapshot-wallpaper-demo", fallback: "/tmp/batteryharbor-wallpaper-demo.png")
+    let wallpaperPath = argument(after: "--wallpaper",
+                                 fallback: NSHomeDirectory() + "/Library/Application Support/BatteryHarbor/Background.jpg")
+    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: Preferences.themePreset)) ?? .harbor
+    let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: Preferences.deviceLayout)) ?? .list
+    let section = MainSection(rawValue: argument(after: "--section", fallback: "overview")) ?? .overview
+    let dark = arguments.contains("--dark")
+    let store = DeviceStore(demo: true)
+    let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
+                                     previewBackground: NSImage(contentsOfFile: wallpaperPath))
+    appearance.setBackgroundBlur(Double(argument(after: "--blur", fallback: "0")) ?? 0)
+    appearance.setBackgroundDim(Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30)
     let router = AppRouter(section: section)
     let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
         .environmentObject(appearance)

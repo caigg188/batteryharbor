@@ -83,7 +83,18 @@ final class StatusPanelController: NSWindowController {
                     ? NSColor(white: 0.05, alpha: 0.10)
                     : NSColor(white: 1.0, alpha: 0.06)
             }
+            // NSGlassEffectView rounds its glass, but its hosted content and the
+            // backing layer stay rectangular unless we clip them explicitly. Without
+            // this, a square halo shows behind the rounded panel.
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = 26
+            glass.layer?.cornerCurve = .continuous
+            glass.layer?.masksToBounds = true
             glass.contentView = content
+            content.wantsLayer = true
+            content.layer?.cornerRadius = 26
+            content.layer?.cornerCurve = .continuous
+            content.layer?.masksToBounds = true
             NSLayoutConstraint.activate([
                 content.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
                 content.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
@@ -114,6 +125,9 @@ final class StatusPanelController: NSWindowController {
         // glass surface and the SwiftUI content together, so nothing can lag behind.
         let container = NSView(frame: NSRect(origin: .zero, size: Self.maxPanelSize))
         container.wantsLayer = true
+        container.layer?.cornerRadius = 26
+        container.layer?.cornerCurve = .continuous
+        container.layer?.masksToBounds = true
         container.autoresizingMask = [.width, .height]
         surface.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(surface)

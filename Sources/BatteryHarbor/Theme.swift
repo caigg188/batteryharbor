@@ -289,7 +289,7 @@ final class AppearanceStore: ObservableObject {
 
     init(preset: ThemePreset = .harbor, layout: DeviceLayout = .list,
          grouping: DeviceGrouping = .connection, customHex: UInt32? = nil,
-         persist: Bool = true) {
+         persist: Bool = true, previewBackground: NSImage? = nil) {
         self.persists = persist
         self.preset = preset
         self.layout = layout
@@ -299,8 +299,10 @@ final class AppearanceStore: ObservableObject {
         self.backgroundPath = nil
         self.backgroundBlur = persist ? Preferences.backgroundBlur : 0
         self.backgroundDim = persist ? Preferences.backgroundDim : 0.30
-        if persist, let path = Preferences.backgroundImagePath,
-           let image = NSImage(contentsOfFile: path) {
+        if let previewBackground {
+            self.backgroundImage = previewBackground
+        } else if persist, let path = Preferences.backgroundImagePath,
+                  let image = NSImage(contentsOfFile: path) {
             self.backgroundImage = image
             self.backgroundPath = path
         }
