@@ -243,18 +243,14 @@ docs/                             品牌规范、交接文档、协议参考、�
 
 ## 致谢
 
-- [rivalcfg](https://github.com/flozz/rivalcfg) — SteelSeries 电量步长参考。
-- [sanshoku](https://github.com/ushineko/sanshoku) — 罗技 HID++ 状态位语义参考。
-- [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) — Endgame Gear / VAXEE / Nordic 报文参数与标准 HID 电量字段表。
-- [deviceBridge](https://github.com/zjyg1993/deviceBridge) — 参考项目。
+- [rivalcfg](https://github.com/flozz/rivalcfg)
+- [sanshoku](https://github.com/ushineko/sanshoku)
+- [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)
+- [deviceBridge](https://github.com/zjyg1993/deviceBridge)
 
-## 特别鸣谢
+## 鸣谢
 
-<p align="center">
-  <a href="https://linux.do/"><img src="./docs/assets/linux-do.svg" width="56" alt="linux.do"></a>
-</p>
-
-<p align="center"><sub>感谢 <a href="https://linux.do/">linux.do</a> 社区</sub></p>
+<p align="center"><a href="https://linux.do/"><img src="./docs/assets/linux-do.svg" width="24" alt="linux.do"></a> 感谢 <a href="https://linux.do/">linux.do</a> 社区</p>
 
 ## 许可证
 
