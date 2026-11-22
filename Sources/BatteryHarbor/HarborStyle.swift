@@ -58,13 +58,16 @@ extension EnvironmentValues {
     }
 }
 
-/// A small, shared motion vocabulary: selection moves, page swaps and hover lifts all
-/// use the same spring family so the app feels like one surface.
+/// A small, shared motion vocabulary. macOS animates its own chrome at 0.25s, so the
+/// value changes land there; hover has to be quicker than the rest, and selection moves
+/// keep a short spring so they still feel physical.
 enum HarborMotion {
-    static let hover = Animation.spring(response: 0.26, dampingFraction: 0.92)
-    static let list = Animation.spring(response: 0.32, dampingFraction: 0.86)
+    static let hover = Animation.easeOut(duration: 0.16)
+    static let value = Animation.easeInOut(duration: 0.25)
+    static let selection = Animation.spring(response: 0.26, dampingFraction: 0.90)
+    static let list = Animation.spring(response: 0.26, dampingFraction: 0.90)
     /// Whole-page swaps: a gentle rise + fade, never a hard cut.
-    static let page = Animation.spring(response: 0.38, dampingFraction: 0.90)
+    static let page = Animation.spring(response: 0.30, dampingFraction: 0.92)
 }
 
 private struct HarborPageAppear: ViewModifier {
@@ -141,6 +144,22 @@ struct HarborCustomBackground: View {
     }
 }
 
+/// A built-in gradient behind the whole window, with the same scrim a photo gets so the
+/// glass cards keep their contrast.
+struct HarborWashBackground: View {
+    let wash: BackgroundWash
+
+    var body: some View {
+        wash.gradient
+            .overlay(wash.scrim)
+            .overlay {
+                LinearGradient(colors: [.white.opacity(wash.isDark ? 0.02 : 0.10), .clear],
+                               startPoint: .top, endPoint: .center)
+            }
+            .ignoresSafeArea()
+    }
+}
+
 // MARK: - Glass
 
 struct HarborGlass: ViewModifier {
@@ -155,6 +174,7 @@ struct HarborGlass: ViewModifier {
     @Environment(\.harborMaterialOnly) private var materialOnly
     @Environment(\.harborOnPhoto) private var onPhoto
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -179,11 +199,14 @@ struct HarborGlass: ViewModifier {
                         shape.fill(HarborColor.surface)
                         shape.fill(tint.opacity(0.10))
                     }
-                } else if materialOnly && onPhoto {
-                    // Offscreen snapshots cannot blur the photo behind a material, so use a
-                    // measured translucent fill that shows the scene at the same strength.
+                } else if materialOnly {
+                    // Offscreen snapshots cannot composite a material, so the card is drawn
+                    // with a measured fill that matches how the glass reads on screen.
+                    // Without this the dark pages render as flat grey plastic.
                     ZStack {
-                        shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.72 : 0.86))
+                        shape.fill(HarborColor.surface.opacity(scheme == .dark
+                                                               ? (onPhoto ? 0.72 : 0.60)
+                                                               : (onPhoto ? 0.86 : 0.82)))
                         shape.fill(Color.white.opacity(scheme == .dark ? 0.04 : 0.08))
                     }
                 } else {
@@ -202,9 +225,11 @@ struct HarborGlass: ViewModifier {
             }
             .overlay {
                 shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.82), .white.opacity(0.14), .black.opacity(0.05)],
+                    LinearGradient(colors: contrast == .increased
+                                   ? [.white.opacity(0.95), .white.opacity(0.5), .black.opacity(0.2)]
+                                   : [.white.opacity(0.82), .white.opacity(0.14), .black.opacity(0.05)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 1
+                    lineWidth: contrast == .increased ? 1.5 : 1
                 )
                 .opacity(borderOpacity)
             }
@@ -221,6 +246,51 @@ struct HarborGlass: ViewModifier {
     }
 }
 
+/// See `harborCard`: material + strong veil + hairline, no gradient stroke and no top
+/// highlight. Those two flourishes are what made a dark page look like grey plastic.
+struct HarborPaper: ViewModifier {
+    var radius: CGFloat = 16
+    var base: Color = HarborColor.surface
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.harborMaterialOnly) private var materialOnly
+    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    /// How much of the surface colour sits on top of the material.
+    private var veil: Double {
+        if onPhoto { return scheme == .dark ? 0.52 : 0.66 }
+        return scheme == .dark ? 0.56 : 0.72
+    }
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    if reduceTransparency {
+                        shape.fill(base)
+                    } else if materialOnly {
+                        // Offscreen snapshots cannot composite a material.
+                        shape.fill(base.opacity(onPhoto ? (scheme == .dark ? 0.78 : 0.88) : 0.90))
+                        shape.fill(Color.white.opacity(scheme == .dark ? 0.03 : 0.04))
+                    } else {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(base.opacity(veil))
+                        shape.fill(Color.white.opacity(scheme == .dark ? 0.03 : 0.05))
+                    }
+                }
+            }
+            .overlay {
+                shape.strokeBorder(contrast == .increased ? HarborColor.hairlineStrong : HarborColor.hairline,
+                                   lineWidth: contrast == .increased ? 1.5 : 1)
+            }
+            .clipShape(shape)
+            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+    }
+}
+
 extension View {
     func harborGlass(radius: CGFloat = 20, tint: Color = .white, tintOpacity: Double = 0.34,
                      shadow: Double = 0.10, borderOpacity: Double = 1, interactive: Bool = false) -> some View {
@@ -228,10 +298,12 @@ extension View {
                              shadow: shadow, borderOpacity: borderOpacity, interactive: interactive))
     }
 
-    /// Every card uses the same Liquid Glass treatment as the overview hero, so the
-    /// desktop or in-app wallpaper shows through instead of a flat opaque sheet.
+    /// Content-layer card. Glass is the language of the chrome layer (sidebar, menu bar
+    /// panel, hero, floating buttons); a settings page or a device list is content, so it
+    /// gets a material with a strong veil and a hairline instead of the full glass stack.
+    /// The result is the same card in both appearances and over a wallpaper.
     func harborCard(radius: CGFloat = 16, fill: Color = HarborColor.surface) -> some View {
-        harborGlass(radius: radius, tint: .white, tintOpacity: 0.44, shadow: 0.08)
+        modifier(HarborPaper(radius: radius, base: fill))
     }
 }
 
@@ -273,6 +345,7 @@ struct HarborLevelBar: View {
     var color: Color
     var height: CGFloat = 4
     var width: CGFloat? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -284,7 +357,7 @@ struct HarborLevelBar: View {
                         .fill(LinearGradient(colors: [color.opacity(0.68), color],
                                              startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(height, total * CGFloat(percent) / 100))
-                        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: percent)
+                        .animation(reduceMotion ? nil : HarborMotion.selection, value: percent)
                 }
             }
             .frame(width: total, height: height, alignment: .leading)
@@ -379,6 +452,7 @@ struct HarborRing: View {
 
     /// Starts at zero and sweeps to the first real reading, then follows updates.
     @State private var drawn: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var target: Double { max(0, min(progress, 1)) }
 
@@ -395,11 +469,15 @@ struct HarborRing: View {
         }
         .frame(width: size, height: size)
         .onAppear {
-            drawn = 0
-            withAnimation(.easeOut(duration: 0.85)) { drawn = target }
+            if reduceMotion {
+                drawn = target
+            } else {
+                drawn = 0
+                withAnimation(.easeOut(duration: 0.85)) { drawn = target }
+            }
         }
         .onChange(of: target) { _, newValue in
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { drawn = newValue }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { drawn = newValue }
         }
     }
 }
@@ -456,10 +534,11 @@ struct HarborSwitch: View {
     var tint: Color
     var label: String = "开关"
     var height: CGFloat = 18
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+            withAnimation(reduceMotion ? nil : HarborMotion.selection) {
                 isOn.toggle()
             }
         } label: {
@@ -531,12 +610,14 @@ struct HarborChargeBolt: View {
     private var breathing: Bool { charge == .charging }
 
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        BoltShape(progress: breathing ? (pulse ? 1 : 0) : 0, size: size)
-            .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: pulse)
-            .onAppear { if breathing { pulse = true } }
-            .onChange(of: breathing) { _, on in pulse = on }
+        BoltShape(progress: breathing && !reduceMotion ? (pulse ? 1 : 0) : 0, size: size)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
+                       value: pulse)
+            .onAppear { if breathing && !reduceMotion { pulse = true } }
+            .onChange(of: breathing) { _, on in pulse = on && !reduceMotion }
             .help(charge == .charging ? "正在充电" : "已充满")
     }
 }
@@ -556,5 +637,271 @@ struct BoltShape: View {
                     radius: size * (0.15 + 0.40 * progress))
             .opacity(0.55 + 0.45 * progress)
             .scaleEffect(0.94 + 0.18 * progress)
+    }
+}
+
+// MARK: - Typography
+
+/// The settings pages follow the macOS text ladder measured in System Settings:
+/// 13pt body, 11pt explanation, 10.5pt caption. Nothing below 10pt — the old pages
+/// ran 9pt captions, which is under the platform's readability floor.
+enum HarborType {
+    static let pageTitle = Font.system(size: 26, weight: .bold)
+    static let pageSubtitle = Font.system(size: 11.5)
+    static let section = Font.system(size: 13, weight: .semibold)
+    static let rowTitle = Font.system(size: 13, weight: .medium)
+    static let rowTitleSemibold = Font.system(size: 13, weight: .semibold)
+    static let rowDetail = Font.system(size: 11)
+    static let caption = Font.system(size: 10.5)
+    static let chip = Font.system(size: 10.5, weight: .medium)
+    static let chipSemibold = Font.system(size: 10.5, weight: .semibold)
+    static let number = Font.system(size: 13, weight: .bold).monospacedDigit()
+    static let bigNumber = Font.system(size: 16, weight: .bold).monospacedDigit()
+
+    /// Settings row height: title + explanation on two lines.
+    static let rowHeight: CGFloat = 58
+    /// Vertical rhythm between sections.
+    static let sectionGap: CGFloat = 22
+    static let cardRadius: CGFloat = 14
+}
+
+// MARK: - Segmented control
+
+/// Two to four mutually exclusive choices. Drawn in the app's own language instead of
+/// AppKit's grey trough, and it keeps the sliding selection the rest of the app uses.
+struct HarborSegmented<Item: Hashable>: View {
+    let items: [Item]
+    @Binding var selection: Item
+    var label: (Item) -> String
+    var symbol: ((Item) -> String)? = nil
+    /// Spoken label when the visible label is empty (icon-only segments).
+    var itemLabel: ((Item) -> String)? = nil
+    var tint: Color
+    var height: CGFloat = 26
+    var compact = false
+    @Namespace private var pill
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                let active = item == selection
+                Button {
+                    withAnimation(reduceMotion ? nil : HarborMotion.selection) { selection = item }
+                } label: {
+                    HStack(spacing: 5) {
+                        if let symbol {
+                            Image(systemName: symbol(item)).font(.system(size: 10, weight: .semibold))
+                        }
+                        Text(label(item)).font(HarborType.chip)
+                    }
+                    .foregroundStyle(active ? Color.white : HarborColor.secondary)
+                    .padding(.horizontal, compact ? 8 : 10)
+                    .frame(height: height)
+                    .background {
+                        if active {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(tint)
+                                .shadow(color: tint.opacity(0.28), radius: 4, y: 1.5)
+                                .matchedGeometryEffect(id: "harbor-segment", in: pill)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((itemLabel ?? label)(item))
+                .accessibilityAddTraits(active ? [.isSelected] : [])
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(HarborColor.ink.opacity(scheme == .dark ? 0.10 : 0.055)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(HarborColor.hairline, lineWidth: 1))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// MARK: - Popup
+
+/// A value control for lists that are too long to show as segments (refresh interval,
+/// charge threshold). The menu is native, the closed state is drawn here.
+struct HarborPopup<Item: Hashable>: View {
+    let items: [Item]
+    @Binding var selection: Item
+    var label: (Item) -> String
+    var width: CGFloat = 128
+
+    var body: some View {
+        Button {
+            let titles = items.map(label)
+            let current = items.firstIndex(of: selection) ?? 0
+            HarborMenuPresenter.shared.present(titles: titles, selected: current) { index in
+                guard items.indices.contains(index) else { return }
+                selection = items[index]
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(label(selection))
+                    .font(HarborType.chip)
+                    .foregroundStyle(HarborColor.ink)
+                Spacer(minLength: 2)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(HarborColor.tertiary)
+            }
+            .padding(.horizontal, 9)
+            .frame(width: width, height: 26)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(HarborColor.surface.opacity(0.92)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(HarborColor.hairline, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel(label(selection))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Pops a native menu at the pointer and reports the chosen index.
+@MainActor
+final class HarborMenuPresenter: NSObject, NSMenuDelegate {
+    static let shared = HarborMenuPresenter()
+    private var handler: ((Int) -> Void)?
+
+    func present(titles: [String], selected: Int, onPick: @escaping (Int) -> Void) {
+        handler = onPick
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (index, title) in titles.enumerated() {
+            let item = NSMenuItem(title: title, action: #selector(pick(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = index == selected ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    @objc private func pick(_ sender: NSMenuItem) {
+        handler?(sender.tag)
+        handler = nil
+    }
+}
+
+// MARK: - Status chip
+
+struct HarborStatusChip: View {
+    let text: String
+    let tint: Color
+    var symbol: String? = nil
+    var filled = true
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 9, weight: .bold))
+            } else {
+                Circle().fill(tint).frame(width: 5, height: 5)
+            }
+            Text(text).font(HarborType.chip).foregroundStyle(tint)
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Capsule().fill(tint.opacity(filled ? 0.12 : 0)))
+    }
+}
+
+// MARK: - Settings group
+
+/// One card holding settings rows, separated by hairlines. Every settings group on the
+/// two preference pages is built from this so the rhythm can never drift again.
+struct HarborSettingsGroup<Content: View>: View {
+    var radius: CGFloat = HarborType.cardRadius
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) { content() }
+            .harborCard(radius: radius)
+    }
+}
+
+struct HarborSettingsRow<Trailing: View>: View {
+    let title: String
+    var detail: String? = nil
+    var symbol: String? = nil
+    var tint: Color = HarborColor.tertiary
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 22, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(tint.opacity(0.12)))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(HarborType.rowTitle)
+                    .foregroundStyle(HarborColor.ink)
+                if let detail {
+                    Text(detail)
+                        .font(HarborType.rowDetail)
+                        .foregroundStyle(HarborColor.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            trailing()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: HarborType.rowHeight)
+    }
+}
+
+struct HarborSettingsDivider: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Rectangle()
+            .fill(contrast == .increased ? HarborColor.hairlineStrong : HarborColor.hairline)
+            .frame(height: contrast == .increased ? 1.5 : 1)
+            .padding(.leading, 14)
+    }
+}
+
+/// Section title + one-line explanation, used above every settings group.
+struct HarborSettingsSectionLabel: View {
+    let title: String
+    var detail: String? = nil
+    @Environment(\.harborOnPhoto) private var onPhoto
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(HarborType.section)
+                .foregroundStyle(onPhoto ? .white : HarborColor.ink)
+            if let detail {
+                Text(detail)
+                    .font(HarborType.caption)
+                    .foregroundStyle(onPhoto ? .white.opacity(0.68) : HarborColor.tertiary)
+            }
+            Spacer(minLength: 0)
+        }
+        .shadow(color: onPhoto ? .black.opacity(0.35) : .clear, radius: 6, y: 1)
+        .padding(.horizontal, 2)
+    }
+}
+
+/// Applies a pinned appearance to the whole app; `system` hands it back to macOS.
+enum AppearanceModeApplier {
+    static func apply(_ mode: AppearanceMode) {
+        NSApp.appearance = mode.nsAppearance
     }
 }

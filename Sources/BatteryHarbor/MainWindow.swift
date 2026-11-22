@@ -23,6 +23,7 @@ struct MainWindowView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
     @ObservedObject var router: AppRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -31,22 +32,24 @@ struct MainWindowView: View {
                                        blur: appearance.backgroundBlur,
                                        dim: appearance.backgroundDim,
                                        palette: appearance.palette)
+            } else if let wash = appearance.wash {
+                HarborWashBackground(wash: wash)
             }
             HStack(spacing: 0) {
                 HarborSidebar(store: store, appearance: appearance, router: router)
                 ZStack {
-                    if appearance.backgroundImage == nil {
+                    if !appearance.hasBackground {
                         HarborAurora(palette: appearance.palette)
                     }
                     page
                         .id(pageID)
-                        .transition(.harborPage)
+                        .transition(reduceMotion ? .opacity : .harborPage)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(HarborColor.canvas)
-        .environment(\.harborOnPhoto, appearance.backgroundImage != nil)
+        .environment(\.harborOnPhoto, appearance.needsLightInk)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: appearance.grouping) { _, _ in
             // Only device pages depend on the grouping; changing it from Settings keeps
@@ -93,13 +96,15 @@ struct HarborSidebar: View {
     @Environment(\.colorScheme) private var scheme
     @Namespace private var navSelection
     @State private var hovered: String?
+    @Environment(\.harborMaterialOnly) private var materialOnly
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var groups: [DeviceGroup] { store.groups(for: appearance.grouping) }
     private var preferences: [MainSection] { [.appearance, .general] }
 
-    /// True while the user's photo is behind the window. The sidebar becomes smoked
-    /// glass and switches to white ink so the left side of the wallpaper stays visible.
-    private var onPhoto: Bool { appearance.backgroundImage != nil }
+    /// True while a dark backdrop (photo or dark wash) is behind the window. The sidebar
+    /// becomes smoked glass and switches to white ink so the left side stays visible.
+    private var onPhoto: Bool { appearance.needsLightInk }
     private var sidebarInk: Color { onPhoto ? .white : HarborColor.ink }
     private var sidebarSecondary: Color { onPhoto ? .white.opacity(0.76) : HarborColor.secondary }
     private var sidebarTertiary: Color { onPhoto ? .white.opacity(0.52) : HarborColor.tertiary }
@@ -147,6 +152,14 @@ struct HarborSidebar: View {
         .background {
             if onPhoto {
                 HarborPhotoSidebar(palette: appearance.palette)
+            } else if reduceTransparency {
+                // Respect "Reduce transparency": a solid sidebar instead of a material.
+                ZStack {
+                    HarborColor.surface
+                    LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.03 : 0.30),
+                                            .white.opacity(scheme == .dark ? 0.01 : 0.10)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
             } else {
                 ZStack {
                     HarborVisualEffect(material: .sidebar, blending: .withinWindow)
@@ -169,7 +182,7 @@ struct HarborSidebar: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(sidebarInk)
                 Text("ONE HARBOR")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .tracking(1.1)
                     .foregroundStyle(sidebarTertiary)
             }
@@ -187,7 +200,7 @@ struct HarborSidebar: View {
 
     private func groupLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 8.5, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
             .tracking(0.8)
             .foregroundStyle(sidebarTertiary)
             .padding(.leading, 10)
@@ -200,12 +213,12 @@ struct HarborSidebar: View {
             HStack(spacing: 9) {
                 navIcon(symbol, selected: selected)
                 Text(title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let count, count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundStyle(selected ? .white.opacity(0.78) : sidebarTertiary)
                 }
             }
@@ -275,7 +288,7 @@ struct HarborSidebar: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
                 Text("HARBOR WATCH")
-                    .font(.system(size: 7, weight: .semibold))
+                    .font(.system(size: 8, weight: .semibold))
                     .tracking(1.2)
                     .foregroundStyle(sidebarTertiary)
                 Spacer()
@@ -287,7 +300,7 @@ struct HarborSidebar: View {
                     .foregroundStyle(sidebarInk)
                 Spacer()
                 Text("v\(harborAppVersion)")
-                    .font(.system(size: 7.5).monospacedDigit())
+                    .font(.system(size: 8.5).monospacedDigit())
                     .foregroundStyle(sidebarTertiary)
             }
             Divider().overlay(sidebarHairline)
@@ -308,6 +321,11 @@ struct HarborSidebar: View {
                         .fill(Color.black.opacity(scheme == .dark ? 0.36 : 0.26))
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color.white.opacity(0.035))
+                } else if materialOnly {
+                    // Offscreen snapshots cannot composite a material; without a measured
+                    // fill the watch card turns light grey on the dark pages.
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(HarborColor.surface.opacity(scheme == .dark ? 0.10 : 0.55))
                 } else {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(.ultraThinMaterial)
@@ -339,10 +357,10 @@ struct HarborSidebar: View {
     private func watchStat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 7))
+                .font(.system(size: 8))
                 .foregroundStyle(sidebarTertiary)
             Text(value)
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(sidebarInk)
                 .lineLimit(1)
         }
@@ -413,11 +431,11 @@ struct HarborPageHeader<Trailing: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 25, weight: .bold))
+                    .font(HarborType.pageTitle)
                     .foregroundStyle(onPhoto ? Color.white : HarborColor.ink)
                     .shadow(color: onPhoto ? .black.opacity(0.42) : .clear, radius: 9, y: 1)
                 Text(subtitle)
-                    .font(.system(size: 10.5))
+                    .font(HarborType.pageSubtitle)
                     .foregroundStyle(onPhoto ? Color.white.opacity(0.78) : HarborColor.secondary)
                     .shadow(color: onPhoto ? .black.opacity(0.35) : .clear, radius: 7, y: 1)
             }
@@ -492,12 +510,12 @@ struct HarborPermissionBanner: View {
                     Text(store.needsShortcutAuthorization
                          ? "需要「辅助功能 / 设备控制」权限"
                          : "有设备需要「输入监控」权限")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(HarborType.rowTitleSemibold)
                         .foregroundStyle(HarborColor.ink)
                     Text(store.needsShortcutAuthorization
                          ? "授权后才能接管媒体键与外接亮度"
                          : "授权后才能读取 2.4G 接收器的电量")
-                        .font(.system(size: 9.5))
+                        .font(HarborType.rowDetail)
                         .foregroundStyle(HarborColor.secondary)
                 }
                 Spacer()
@@ -638,7 +656,7 @@ struct HarborDeviceGroupPage: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(appearance.palette.accent)
             Text("显示器需要在 OSD 菜单中开启 DDC/CI，并优先直连 HDMI / DisplayPort / USB-C。写入失败或回读不一致时，对应滑块会自动停用。")
-                .font(.system(size: 9.5))
+                .font(HarborType.rowDetail)
                 .foregroundStyle(HarborColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -695,7 +713,7 @@ struct HarborDisplaysPage: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(appearance.palette.accent)
                     Text("显示器需要在 OSD 菜单中开启 DDC/CI，并优先直连 HDMI / DisplayPort / USB-C。写入失败或回读不一致时，对应滑块会自动停用。")
-                        .font(.system(size: 9.5))
+                        .font(HarborType.rowDetail)
                         .foregroundStyle(HarborColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

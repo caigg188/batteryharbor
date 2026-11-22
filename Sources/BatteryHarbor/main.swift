@@ -145,6 +145,15 @@ private func argument(after flag: String, fallback: String) -> String {
     return CommandLine.arguments[index]
 }
 
+/// `--size 1000x1400` overrides the offscreen snapshot canvas, which is how tall pages
+/// get captured in one image for documentation boards.
+private func snapshotSize(_ fallback: CGSize = CGSize(width: 1000, height: 800)) -> CGSize {
+    let raw = argument(after: "--size", fallback: "")
+    let parts = raw.split(separator: "x").compactMap { Double($0) }
+    guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { return fallback }
+    return CGSize(width: parts[0], height: parts[1])
+}
+
 // MARK: - App delegate
 
 @MainActor
@@ -168,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         displays.start()
         bluetooth.start()
         LoginItem.applyStoredPreference()
+        AppearanceModeApplier.apply(appearance.mode)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.menuBarImage()
@@ -336,19 +346,28 @@ if arguments.contains("--snapshot-demo") {
     let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: Preferences.deviceLayout)) ?? .list
     let section = MainSection(rawValue: argument(after: "--section", fallback: "overview")) ?? .overview
     let dark = arguments.contains("--dark")
+    let size = snapshotSize()
     let store = DeviceStore(demo: true)
-    let appearance = AppearanceStore(preset: theme, layout: layout, persist: false)
+    store.inputAccess = Int(argument(after: "--input-access", fallback: "0")) ?? 0
+    store.mediaKeysAuthorized = (argument(after: "--media-keys", fallback: "1")) == "1"
+    store.needsReadAuthorization = store.inputAccess != 0
+    store.needsShortcutAuthorization = !store.mediaKeysAuthorized
+    let pageStyle = AppearancePageStyle(rawValue: argument(after: "--appearance-style", fallback: "preview")) ?? .preview
+    let wash = BackgroundWash(rawValue: argument(after: "--wash", fallback: ""))
+    let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
+                                     mode: AppearanceMode(rawValue: argument(after: "--mode", fallback: "system")) ?? .system,
+                                     wash: wash, pageStyle: pageStyle)
     let router = AppRouter(section: section)
     let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
         .environmentObject(appearance)
         .environment(\.harborMaterialOnly, true)
-        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped())
-        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 1000, height: 800),
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: size,
                                     path: path, appearance: dark ? .darkAqua : .aqua)
     app.run()
 }
@@ -360,6 +379,7 @@ if arguments.contains("--snapshot-wallpaper-demo") {
     let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: Preferences.deviceLayout)) ?? .list
     let section = MainSection(rawValue: argument(after: "--section", fallback: "overview")) ?? .overview
     let dark = arguments.contains("--dark")
+    let size = snapshotSize()
     let store = DeviceStore(demo: true)
     let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
                                      previewBackground: NSImage(contentsOfFile: wallpaperPath))
@@ -369,13 +389,13 @@ if arguments.contains("--snapshot-wallpaper-demo") {
     let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
         .environmentObject(appearance)
         .environment(\.harborMaterialOnly, true)
-        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped())
-        .frame(width: 1000, height: 800, alignment: .topLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 1000, height: 800),
+    app.delegate = SnapshotDelegate(view: AnyView(view), size: size,
                                     path: path, appearance: dark ? .darkAqua : .aqua)
     app.run()
 }

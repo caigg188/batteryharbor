@@ -52,6 +52,20 @@ enum DemoData {
                  category: "Keyboard", status: "已连接 · 蓝牙电量", percent: 76, mapped: false, selectable: false)]
     }
 
+    /// Four devices for UI thumbnails (settings previews). Decorative only.
+    static var previewDevices: [UIDevice] {
+        [
+            battery(id: "preview:1", kind: .wireless, name: "G304 X LIGHTSPEED", category: "Mouse",
+                    status: "已映射到系统电量", percent: 87, charging: true, mapped: true),
+            battery(id: "preview:2", kind: .wireless, name: "MCHOSE K87 V3", category: "Keyboard",
+                    status: "已映射到系统电量", percent: 100, full: true, mapped: true),
+            battery(id: "preview:3", kind: .wireless, name: "Razer Viper V3 Pro", category: "Mouse",
+                    status: "已读取", percent: 18, charging: false, mapped: false),
+            battery(id: "preview:4", kind: .bluetooth, name: "Keychron K3 Max", category: "Keyboard",
+                    status: "已连接 · 蓝牙电量", percent: 76, mapped: false, selectable: false),
+        ]
+    }
+
     static func apply(to store: DeviceStore) {
         store.displays = displays
         store.wireless = wireless

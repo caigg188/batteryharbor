@@ -84,24 +84,24 @@ struct HarborTideRailHero: View {
                         .font(.system(size: 34, weight: .semibold).monospacedDigit())
                         .tracking(-1.2)
                         .foregroundStyle(averageTint)
-                        .contentTransition(.numericText())
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                     Text("%")
                         .font(.system(size: 15, weight: .semibold).monospacedDigit())
                         .foregroundStyle(averageTint.opacity(0.82))
                         .baselineOffset(8)
                 }
                 Text("平均电量")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(HarborColor.secondary)
                 Spacer(minLength: 8)
                 HStack(spacing: 5) {
                     Circle().fill(statusTint).frame(width: 5.5, height: 5.5)
                         .shadow(color: statusTint.opacity(0.45), radius: 3)
                     Text(statusText)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(statusTint)
                     Text("\(store.all.count) 台设备")
-                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
                         .foregroundStyle(HarborColor.tertiary)
                 }
             }
@@ -154,11 +154,11 @@ struct HarborTideRailHero: View {
             legend("系统映射 \(store.mappedCount) 台", tint: palette.accent)
             legendDot
             Text(breakdown)
-                .font(.system(size: 8))
+                .font(.system(size: 10))
                 .foregroundStyle(HarborColor.tertiary)
             Spacer(minLength: 0)
             Text("悬停查看设备")
-                .font(.system(size: 7.5))
+                .font(.system(size: 9.5))
                 .foregroundStyle(HarborColor.tertiary.opacity(0.78))
                 .lineLimit(1)
         }
@@ -202,7 +202,7 @@ struct HarborTideRailHero: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(device.name)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(HarborColor.ink)
                     .lineLimit(1)
                 HStack(spacing: 5) {
@@ -212,7 +212,7 @@ struct HarborTideRailHero: View {
                         .tracking(-0.3)
                         .foregroundStyle(tint)
                     Text(DeviceCategoryCatalog.title(device.category))
-                        .font(.system(size: 7.5))
+                        .font(.system(size: 9.5))
                         .foregroundStyle(HarborColor.tertiary)
                 }
             }
@@ -249,7 +249,7 @@ struct HarborTideRailHero: View {
     private func legend(_ text: String, tint: Color) -> some View {
         HStack(spacing: 4) {
             Circle().fill(tint).frame(width: 4, height: 4)
-            Text(text).font(.system(size: 8)).foregroundStyle(HarborColor.tertiary)
+            Text(text).font(.system(size: 10)).foregroundStyle(HarborColor.tertiary)
         }
     }
 }
@@ -301,18 +301,18 @@ struct HarborDisplayCard: View {
                 HStack(spacing: 15) {
                     HarborIconTile(device: device, size: 42, tint: palette.accent)
                     VStack(alignment: .leading, spacing: 2.5) {
-                        Text(device.name).font(.system(size: 13.5, weight: .semibold))
+                        Text(device.name).font(HarborType.rowTitleSemibold)
                             .foregroundStyle(HarborColor.ink).lineLimit(1)
                         HStack(spacing: 4) {
                             Circle().fill(device.connected ? Color.harborGreen : Color.secondary)
                                 .frame(width: 4.5, height: 4.5)
                             Text(device.scanning ? "正在读取显示器…"
                                  : (device.connected ? "已连接 · DDC 硬件控制" : "显示器未连接"))
-                                .font(.system(size: 10)).foregroundStyle(HarborColor.secondary)
+                                .font(.system(size: 11)).foregroundStyle(HarborColor.secondary)
                                 .lineLimit(1)
                         }
                         Text("亮度与音量通过 DDC/CI 直接控制")
-                            .font(.system(size: 9)).foregroundStyle(HarborColor.tertiary).lineLimit(1)
+                            .font(HarborType.caption).foregroundStyle(HarborColor.tertiary).lineLimit(1)
                     }
                     Spacer(minLength: 12)
                     VStack(spacing: 8) {
@@ -323,7 +323,7 @@ struct HarborDisplayCard: View {
                         HarborSwitch(isOn: Binding(get: { device.mapped },
                                                    set: { store.setMapping($0, for: device) }),
                                      tint: palette.accent, label: "媒体键")
-                        Text("媒体键").font(.system(size: 8.5)).foregroundStyle(HarborColor.tertiary)
+                        Text("媒体键").font(.system(size: 9.5)).foregroundStyle(HarborColor.tertiary)
                     }
                     .frame(width: 42)
                     .help("开启后媒体键与内建亮度变化会同步到这台显示器")
@@ -350,7 +350,7 @@ struct HarborDisplayCard: View {
                     Circle().fill(device.connected ? Color.harborGreen : Color.secondary)
                         .frame(width: 4, height: 4)
                     Text(device.scanning ? "正在读取…" : (device.connected ? "DDC 已读取" : "未连接"))
-                        .font(.system(size: 8.5)).foregroundStyle(HarborColor.secondary)
+                        .font(.system(size: 10)).foregroundStyle(HarborColor.secondary)
                 }
             }
             Spacer(minLength: 4)
@@ -385,6 +385,7 @@ struct HarborDeviceRow: View {
     let device: UIDevice
     let palette: ThemePalette
     var showMapping = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
     @State private var renaming = false
     @State private var deleting = false
@@ -401,31 +402,31 @@ struct HarborDeviceRow: View {
             HarborIconTile(device: device, size: 36,
                            tint: device.connected ? palette.accent : HarborColor.secondary)
             VStack(alignment: .leading, spacing: 2.5) {
-                Text(device.name).font(.system(size: 12.5, weight: .semibold))
+                Text(device.name).font(HarborType.rowTitleSemibold)
                     .foregroundStyle(HarborColor.ink).lineLimit(1)
                 Text(offline?.status ?? (device.batteryDetail != nil
                                          ? (device.connected ? "系统蓝牙 · 已连接" : "系统蓝牙 · 未连接")
                                          : (device.status.isEmpty ? (device.connected ? "已连接" : "未连接") : device.status)))
-                    .font(.system(size: 9.5, weight: offline == nil ? .regular : .medium))
+                    .font(.system(size: 11, weight: offline == nil ? .regular : .medium))
                     .foregroundStyle(offline == nil ? HarborColor.secondary : Color.harborAmberText)
                     .lineLimit(1)
                 if let offline {
-                    Text(offline.detail).font(.system(size: 8.5))
+                    Text(offline.detail).font(HarborType.caption)
                         .foregroundStyle(HarborColor.tertiary).lineLimit(1)
                 } else if let detail = device.batteryDetail {
-                    Text(detail).font(.system(size: 8.5))
+                    Text(detail).font(HarborType.caption)
                         .foregroundStyle(HarborColor.tertiary).lineLimit(1)
                 } else if !device.status.contains("上次读取") && !device.status.contains("更新于") {
-                    Text(device.caption).font(.system(size: 8.5))
+                    Text(device.caption).font(HarborType.caption)
                         .foregroundStyle(HarborColor.tertiary).lineLimit(1)
                 }
             }
             Spacer(minLength: 10)
             VStack(alignment: .trailing, spacing: 4) {
                 Text(device.percent.map { "\($0)%" } ?? "—")
-                    .font(.system(size: 19, weight: .bold).monospacedDigit())
+                    .font(.system(size: 20, weight: .bold).monospacedDigit())
                     .foregroundStyle(tint)
-                    .contentTransition(.numericText())
+                    .contentTransition(reduceMotion ? .identity : .numericText())
                 HStack(spacing: 5) {
                     if let charge = device.chargeIndicator {
                         HarborChargeBolt(charge: charge, size: 11)
@@ -438,7 +439,7 @@ struct HarborDeviceRow: View {
                     HarborSwitch(isOn: Binding(get: { device.mapped },
                                                set: { store.setMapping($0, for: device) }),
                                  tint: palette.accent, label: "映射")
-                    Text("映射").font(.system(size: 8.5)).foregroundStyle(HarborColor.tertiary)
+                    Text("映射").font(.system(size: 9.5)).foregroundStyle(HarborColor.tertiary)
                 }
                 .frame(width: 40)
                 .help("把电量发布到 macOS 系统电池组件")
@@ -454,7 +455,7 @@ struct HarborDeviceRow: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 64)
+        .frame(height: 68)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(palette.accent.opacity(hover ? 0.045 : 0))
@@ -490,6 +491,7 @@ struct HarborDeviceCard: View {
     let palette: ThemePalette
     var showMapping = true
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var renaming = false
     @State private var deleting = false
     @State private var draftName = ""
@@ -506,20 +508,20 @@ struct HarborDeviceCard: View {
                 HarborIconTile(device: device, size: 32,
                                tint: device.connected ? palette.accent : HarborColor.secondary)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name).font(.system(size: 11.5, weight: .semibold))
+                    Text(device.name).font(HarborType.rowTitleSemibold)
                         .foregroundStyle(HarborColor.ink).lineLimit(1)
                     Text(offline?.status ?? (device.batteryDetail != nil
                                              ? (device.connected ? "系统蓝牙 · 已连接" : "系统蓝牙 · 未连接")
                                              : (device.status.isEmpty ? (device.connected ? "已连接" : "未连接") : device.status)))
-                        .font(.system(size: 9, weight: offline == nil ? .regular : .medium))
+                        .font(.system(size: 11, weight: offline == nil ? .regular : .medium))
                         .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text(device.percent.map { "\($0)%" } ?? "—")
-                    .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    .font(.system(size: 23, weight: .bold).monospacedDigit())
                     .foregroundStyle(tint)
-                    .contentTransition(.numericText())
+                    .contentTransition(reduceMotion ? .identity : .numericText())
             }
             HStack(spacing: 5) {
                 if let charge = device.chargeIndicator {
@@ -529,12 +531,12 @@ struct HarborDeviceCard: View {
             }
             HStack(spacing: 6) {
                 Text(device.batteryDetail ?? offline?.compact ?? device.caption)
-                    .font(.system(size: 9))
+                    .font(HarborType.caption)
                     .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
                     .lineLimit(1)
                 Spacer()
                 if showMapping && device.selectable && !device.isBluetooth {
-                    Text("映射").font(.system(size: 9, weight: .medium)).foregroundStyle(HarborColor.secondary)
+                    Text("映射").font(HarborType.caption).foregroundStyle(HarborColor.secondary)
                     HarborSwitch(isOn: Binding(get: { device.mapped },
                                                set: { store.setMapping($0, for: device) }),
                                  tint: palette.accent, label: "映射")
@@ -685,8 +687,8 @@ struct HarborEmptyState: View {
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(HarborColor.ink.opacity(0.05)))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(HarborColor.ink)
-                Text(detail).font(.system(size: 9.5)).foregroundStyle(HarborColor.tertiary)
+                Text(title).font(HarborType.rowTitleSemibold).foregroundStyle(HarborColor.ink)
+                Text(detail).font(HarborType.rowDetail).foregroundStyle(HarborColor.tertiary)
             }
             Spacer()
         }
@@ -698,13 +700,17 @@ struct HarborEmptyState: View {
 private struct HarborStaggeredRow: ViewModifier {
     let appeared: Bool
     let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 8)
-            .animation(.spring(response: 0.38, dampingFraction: 0.90)
-                        .delay(Double(index) * 0.035), value: appeared)
+        if reduceMotion {
+            content
+        } else {
+            content
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 8)
+                .animation(HarborMotion.selection.delay(Double(index) * 0.035), value: appeared)
+        }
     }
 }
 

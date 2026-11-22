@@ -209,6 +209,107 @@ enum DeviceGrouping: String, CaseIterable, Identifiable {
     }
 }
 
+/// Follow the system, or pin the whole app to one appearance.
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon"
+        }
+    }
+
+    /// `nil` hands the decision back to macOS.
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+/// Built-in backgrounds for the main window. Four washes that sit behind the glass
+/// cards and cost nothing to ship: no image assets, no disk copy.
+enum BackgroundWash: String, CaseIterable, Identifiable {
+    case dawn
+    case deepSea
+    case dune
+    case polar
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dawn: return "晨雾"
+        case .deepSea: return "深海"
+        case .dune: return "沙丘"
+        case .polar: return "极夜"
+        }
+    }
+
+    /// Dark washes need white page ink; light ones keep the normal ink.
+    var isDark: Bool {
+        switch self {
+        case .dawn, .dune: return false
+        case .deepSea, .polar: return true
+        }
+    }
+
+    var gradient: LinearGradient {
+        switch self {
+        case .dawn:
+            return LinearGradient(colors: [Color(hex: 0xDCE6F2), Color(hex: 0xF3E7E1), Color(hex: 0xC9D6E8)],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .deepSea:
+            return LinearGradient(colors: [Color(hex: 0x0B2239), Color(hex: 0x14496B), Color(hex: 0x1F7A8C)],
+                                  startPoint: .top, endPoint: .bottomTrailing)
+        case .dune:
+            return LinearGradient(colors: [Color(hex: 0xF2E3CE), Color(hex: 0xD9B48C), Color(hex: 0x8C6A4A)],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .polar:
+            return LinearGradient(colors: [Color(hex: 0x11142B), Color(hex: 0x2A2F63), Color(hex: 0x4B3F72)],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+
+    /// The palette-independent scrim drawn over the wash so cards stay readable.
+    var scrim: Color {
+        isDark ? .black.opacity(0.18) : .white.opacity(0.06)
+    }
+}
+
+/// How the appearance page is laid out. `preview` puts a live window at the top,
+/// `compact` is the System Settings-style row card for people who want less chrome.
+enum AppearancePageStyle: String, CaseIterable, Identifiable {
+    case preview
+    case compact
+
+    var id: String { rawValue }
+
+    var title: String { self == .preview ? "预览优先" : "精简" }
+
+    var detail: String {
+        self == .preview ? "顶部一扇实时预览窗，下面分组设置" : "一行一项，密度更高"
+    }
+
+    var symbol: String { self == .preview ? "rectangle.inset.filled" : "list.bullet" }
+}
+
 enum MainSection: String, CaseIterable, Identifiable {
     case overview
     case devices
@@ -269,6 +370,11 @@ final class AppearanceStore: ObservableObject {
     @Published private(set) var revision = 0
     @Published private(set) var backgroundImage: NSImage?
     @Published private(set) var backgroundPath: String?
+    @Published private(set) var wash: BackgroundWash?
+    @Published private(set) var mode: AppearanceMode
+    @Published var pageStyle: AppearancePageStyle {
+        didSet { persistPageStyle() }
+    }
     @Published var backgroundBlur: Double {
         didSet { persistBackground() }
     }
@@ -289,12 +395,17 @@ final class AppearanceStore: ObservableObject {
 
     init(preset: ThemePreset = .harbor, layout: DeviceLayout = .list,
          grouping: DeviceGrouping = .connection, customHex: UInt32? = nil,
-         persist: Bool = true, previewBackground: NSImage? = nil) {
+         persist: Bool = true, previewBackground: NSImage? = nil,
+         mode: AppearanceMode = .system, wash: BackgroundWash? = nil,
+         pageStyle: AppearancePageStyle = .preview) {
         self.persists = persist
         self.preset = preset
         self.layout = layout
         self.grouping = grouping
         self.customHex = customHex
+        self.mode = mode
+        self.wash = wash
+        self.pageStyle = pageStyle
         self.backgroundImage = nil
         self.backgroundPath = nil
         self.backgroundBlur = persist ? Preferences.backgroundBlur : 0
@@ -312,12 +423,57 @@ final class AppearanceStore: ObservableObject {
         self.init(preset: ThemePreset(rawValue: Preferences.themePreset) ?? .harbor,
                   layout: DeviceLayout(rawValue: Preferences.deviceLayout) ?? .list,
                   grouping: DeviceGrouping(rawValue: Preferences.deviceGrouping) ?? .connection,
-                  customHex: Preferences.themeCustomHex)
+                  customHex: Preferences.themeCustomHex,
+                  mode: AppearanceMode(rawValue: Preferences.appearanceMode) ?? .system,
+                  wash: Preferences.backgroundWash.flatMap(BackgroundWash.init(rawValue:)),
+                  pageStyle: AppearancePageStyle(rawValue: Preferences.appearancePageStyle) ?? .preview)
+    }
+
+    /// A photo wins over a built-in wash; the wash is the fallback that ships with the app.
+    var hasBackground: Bool { backgroundImage != nil || wash != nil }
+
+    /// True when the background is dark enough that page chrome has to switch to white ink.
+    var needsLightInk: Bool {
+        if backgroundImage != nil { return true }
+        return wash?.isDark ?? false
+    }
+
+    func setMode(_ mode: AppearanceMode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+        persistMode()
+        AppearanceModeApplier.apply(mode)
+    }
+
+    func setWash(_ wash: BackgroundWash?) {
+        guard self.wash != wash else { return }
+        if wash != nil {
+            // A wash and a photo are mutually exclusive: only one can be behind the window.
+            clearBackground(animated: false)
+        }
+        withAnimation(HarborMotion.value) {
+            self.wash = wash
+        }
+        persistWash()
+    }
+
+    func setPageStyle(_ style: AppearancePageStyle) {
+        guard pageStyle != style else { return }
+        withAnimation(HarborMotion.value) {
+            pageStyle = style
+        }
+    }
+
+    /// Switching to a photo drops the wash, so the window never shows both.
+    private func clearWash() {
+        guard wash != nil else { return }
+        wash = nil
+        persistWash()
     }
 
     func select(_ preset: ThemePreset) {
         guard self.preset != preset || customHex != nil else { return }
-        withAnimation(.easeInOut(duration: 0.24)) {
+        withAnimation(HarborMotion.value) {
             self.preset = preset
             customHex = nil
             revision &+= 1
@@ -327,7 +483,7 @@ final class AppearanceStore: ObservableObject {
 
     func selectCustom(_ color: Color) {
         guard let hex = Self.hexValue(color) else { return }
-        withAnimation(.easeInOut(duration: 0.24)) {
+        withAnimation(HarborMotion.value) {
             customHex = hex
             revision &+= 1
         }
@@ -336,7 +492,7 @@ final class AppearanceStore: ObservableObject {
 
     func setLayout(_ layout: DeviceLayout) {
         guard self.layout != layout else { return }
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+        withAnimation(HarborMotion.selection) {
             self.layout = layout
         }
     }
@@ -361,22 +517,34 @@ final class AppearanceStore: ObservableObject {
             try? manager.removeItem(at: destination)
             return
         }
-        withAnimation(.easeInOut(duration: 0.32)) {
+        clearWash()
+        withAnimation(HarborMotion.value) {
             backgroundPath = destination.path
             backgroundImage = image
         }
         Preferences.backgroundImagePath = destination.path
     }
 
-    func clearBackground() {
+    func clearBackground(animated: Bool = true) {
         if let backgroundPath, isManagedBackground(backgroundPath) {
             try? FileManager.default.removeItem(atPath: backgroundPath)
         }
-        withAnimation(.easeInOut(duration: 0.25)) {
+        if animated {
+            withAnimation(HarborMotion.value) {
+                backgroundPath = nil
+                backgroundImage = nil
+            }
+        } else {
             backgroundPath = nil
             backgroundImage = nil
         }
         Preferences.backgroundImagePath = nil
+    }
+
+    /// One entry point for the "no background" tile in the gallery.
+    func clearAnyBackground() {
+        clearBackground()
+        setWash(nil)
     }
 
     /// Only delete files this app copied into its own Application Support folder. A
@@ -397,7 +565,7 @@ final class AppearanceStore: ObservableObject {
 
     func setGrouping(_ grouping: DeviceGrouping) {
         guard self.grouping != grouping else { return }
-        withAnimation(.easeInOut(duration: 0.22)) {
+        withAnimation(HarborMotion.value) {
             self.grouping = grouping
         }
     }
@@ -422,6 +590,21 @@ final class AppearanceStore: ObservableObject {
         guard persists else { return }
         Preferences.backgroundBlur = backgroundBlur
         Preferences.backgroundDim = backgroundDim
+    }
+
+    private func persistWash() {
+        guard persists else { return }
+        Preferences.backgroundWash = wash?.rawValue
+    }
+
+    private func persistMode() {
+        guard persists else { return }
+        Preferences.appearanceMode = mode.rawValue
+    }
+
+    private func persistPageStyle() {
+        guard persists else { return }
+        Preferences.appearancePageStyle = pageStyle.rawValue
     }
 
     private static func hexValue(_ color: Color) -> UInt32? {

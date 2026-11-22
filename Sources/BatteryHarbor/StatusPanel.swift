@@ -69,6 +69,7 @@ struct StatusPanel: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var onlineCount: Int { store.all.filter(PanelMetrics.isOnline).count }
     private var totalCount: Int { store.all.count }
@@ -292,7 +293,7 @@ struct StatusPanel: View {
             Text(device.percent.map { "\($0)%" } ?? "—")
                 .font(.system(size: 15.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(tint)
-                .contentTransition(.numericText())
+                .contentTransition(reduceMotion ? .identity : .numericText())
             HarborLevelBar(percent: device.percent, color: tint, height: 3, width: 44)
         }
         .padding(.horizontal, 6)

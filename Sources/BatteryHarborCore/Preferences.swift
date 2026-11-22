@@ -24,6 +24,9 @@ public enum Preferences {
     public static let backgroundImagePathKey = "BackgroundImagePath"
     public static let backgroundBlurKey = "BackgroundBlur"
     public static let backgroundDimKey = "BackgroundDim"
+    public static let backgroundWashKey = "BackgroundWash"
+    public static let appearanceModeKey = "AppearanceMode"
+    public static let appearancePageStyleKey = "AppearancePageStyle"
     public static var interval: TimeInterval {
         get { ReportPolicy.interval(UserDefaults.standard.object(forKey: intervalKey)) }
         set { UserDefaults.standard.set(newValue, forKey: intervalKey) }
@@ -130,6 +133,27 @@ public enum Preferences {
                 ? 0.30 : UserDefaults.standard.double(forKey: backgroundDimKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: backgroundDimKey) }
+    }
+    /// A built-in gradient behind the main window, used when no photo is set.
+    public static var backgroundWash: String? {
+        get { UserDefaults.standard.string(forKey: backgroundWashKey) }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: backgroundWashKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: backgroundWashKey)
+            }
+        }
+    }
+    /// Follow the system appearance, or pin light / dark.
+    public static var appearanceMode: String {
+        get { UserDefaults.standard.string(forKey: appearanceModeKey) ?? "system" }
+        set { UserDefaults.standard.set(newValue, forKey: appearanceModeKey) }
+    }
+    /// Which layout the appearance page uses: `preview` (hero + sections) or `compact` (rows).
+    public static var appearancePageStyle: String {
+        get { UserDefaults.standard.string(forKey: appearancePageStyleKey) ?? "preview" }
+        set { UserDefaults.standard.set(newValue, forKey: appearancePageStyleKey) }
     }
     public static func mapped(_ identity: String) -> Bool {
         (UserDefaults.standard.dictionary(forKey: mappedKey)?[identity] as? NSNumber)?.boolValue ?? false
