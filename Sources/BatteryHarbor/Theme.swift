@@ -34,12 +34,56 @@ private struct HarborOnPhotoKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// The three ink levels a surface needs, resolved once per page. Over a wallpaper the page
+/// chrome sits directly on a photo, where the adaptive `HarborColor` greys lose their contrast:
+/// a light photo needs near-black secondary text, a dark one needs 70 % white.
+struct HarborInk {
+    var primary: Color
+    var secondary: Color
+    var tertiary: Color
+    var hairline: Color
+    var shadow: Color
+
+    /// Normal window background: everything follows the system appearance.
+    static let standard = HarborInk(primary: HarborColor.ink,
+                                    secondary: HarborColor.secondary,
+                                    tertiary: HarborColor.tertiary,
+                                    hairline: HarborColor.hairline,
+                                    shadow: .clear)
+
+    /// Bright wallpaper behind: fixed dark ink, no shadow needed.
+    static let onLightBackdrop = HarborInk(primary: Color(hex: 0x121212),
+                                           secondary: Color(hex: 0x3A3A3C),
+                                           tertiary: Color(hex: 0x55555A),
+                                           hairline: Color(hex: 0x121212).opacity(0.14),
+                                           // A white halo, not a dark one: dark ink on a busy
+                                           // photo needs light behind it to stay crisp.
+                                           shadow: .white.opacity(0.90))
+
+    /// Dark wallpaper behind: white ink with a soft shadow for the busiest photos.
+    static let onDarkBackdrop = HarborInk(primary: .white,
+                                          secondary: .white.opacity(0.86),
+                                          tertiary: .white.opacity(0.70),
+                                          hairline: .white.opacity(0.16),
+                                          shadow: .black.opacity(0.55))
+}
+
+private struct HarborInkKey: EnvironmentKey {
+    static let defaultValue = HarborInk.standard
+}
+
 extension EnvironmentValues {
     /// True while a custom photo is behind the window; page-level chrome switches to
     /// white ink so titles and section labels stay readable over the photo.
     var harborOnPhoto: Bool {
         get { self[HarborOnPhotoKey.self] }
         set { self[HarborOnPhotoKey.self] = newValue }
+    }
+
+    /// Ink for anything drawn directly on the page background rather than inside a card.
+    var harborInk: HarborInk {
+        get { self[HarborInkKey.self] }
+        set { self[HarborInkKey.self] = newValue }
     }
 }
 
@@ -243,8 +287,17 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Built-in backgrounds for the main window. Four washes that sit behind the glass
-/// cards and cost nothing to ship: no image assets, no disk copy.
+/// One soft light source inside a wash. `radius` is a fraction of the window's short side,
+/// so the composition holds at every size.
+struct WashBloom {
+    let color: Color
+    let center: UnitPoint
+    let radius: Double
+    let opacity: Double
+}
+
+/// Built-in backgrounds for the main window. Four washes that sit behind the paper cards and
+/// cost nothing to ship: no image assets, no disk copy.
 enum BackgroundWash: String, CaseIterable, Identifiable {
     case dawn
     case deepSea
@@ -262,6 +315,15 @@ enum BackgroundWash: String, CaseIterable, Identifiable {
         }
     }
 
+    var caption: String {
+        switch self {
+        case .dawn: return "冷雾里的一线晨光"
+        case .deepSea: return "光落进很深的水"
+        case .dune: return "被晒暖的沙脊"
+        case .polar: return "极光下的雪原"
+        }
+    }
+
     /// Dark washes need white page ink; light ones keep the normal ink.
     var isDark: Bool {
         switch self {
@@ -270,26 +332,65 @@ enum BackgroundWash: String, CaseIterable, Identifiable {
         }
     }
 
-    var gradient: LinearGradient {
+    /// The base field: four stops along one axis. Everything else is light on top of it.
+    var baseGradient: LinearGradient {
         switch self {
         case .dawn:
-            return LinearGradient(colors: [Color(hex: 0xDCE6F2), Color(hex: 0xF3E7E1), Color(hex: 0xC9D6E8)],
+            return LinearGradient(colors: [Color(hex: 0xD7E5F4), Color(hex: 0xF2E3D6),
+                                           Color(hex: 0xBFD3E8), Color(hex: 0x9DB6CE)],
                                   startPoint: .topLeading, endPoint: .bottomTrailing)
         case .deepSea:
-            return LinearGradient(colors: [Color(hex: 0x0B2239), Color(hex: 0x14496B), Color(hex: 0x1F7A8C)],
+            return LinearGradient(colors: [Color(hex: 0x04121C), Color(hex: 0x072437),
+                                           Color(hex: 0x0A3A4E), Color(hex: 0x03101A)],
                                   startPoint: .top, endPoint: .bottomTrailing)
         case .dune:
-            return LinearGradient(colors: [Color(hex: 0xF2E3CE), Color(hex: 0xD9B48C), Color(hex: 0x8C6A4A)],
+            return LinearGradient(colors: [Color(hex: 0xFDF3E3), Color(hex: 0xF1DBB9),
+                                           Color(hex: 0xDCB185), Color(hex: 0xA87B52)],
                                   startPoint: .topLeading, endPoint: .bottomTrailing)
         case .polar:
-            return LinearGradient(colors: [Color(hex: 0x11142B), Color(hex: 0x2A2F63), Color(hex: 0x4B3F72)],
-                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+            return LinearGradient(colors: [Color(hex: 0x05070F), Color(hex: 0x0B1230),
+                                           Color(hex: 0x17224A), Color(hex: 0x070B18)],
+                                  startPoint: .top, endPoint: .bottom)
         }
     }
 
-    /// The palette-independent scrim drawn over the wash so cards stay readable.
-    var scrim: Color {
-        isDark ? .black.opacity(0.18) : .white.opacity(0.06)
+    var blooms: [WashBloom] {
+        switch self {
+        case .dawn:
+            return [WashBloom(color: Color(hex: 0xFFCE9E), center: .init(x: 0.28, y: 0.34),
+                              radius: 0.70, opacity: 0.60),
+                    WashBloom(color: Color(hex: 0x7E9CB8), center: .init(x: 0.92, y: 0.88),
+                              radius: 0.80, opacity: 0.38),
+                    WashBloom(color: .white, center: .init(x: 0.52, y: 0.44),
+                              radius: 0.45, opacity: 0.22)]
+        case .deepSea:
+            return [WashBloom(color: Color(hex: 0x37E0CE), center: .init(x: 0.40, y: 0.00),
+                              radius: 0.55, opacity: 0.26),
+                    WashBloom(color: Color(hex: 0x0B4C6B), center: .init(x: 0.86, y: 0.34),
+                              radius: 0.75, opacity: 0.55),
+                    WashBloom(color: Color(hex: 0x02080D), center: .init(x: 0.08, y: 0.94),
+                              radius: 0.65, opacity: 0.55)]
+        case .dune:
+            return [WashBloom(color: Color(hex: 0xFFF3DC), center: .init(x: 0.10, y: 0.05),
+                              radius: 0.75, opacity: 0.65),
+                    WashBloom(color: Color(hex: 0xB07C4E), center: .init(x: 0.96, y: 0.96),
+                              radius: 0.70, opacity: 0.45)]
+        case .polar:
+            return [WashBloom(color: Color(hex: 0x2E6E7E), center: .init(x: 0.28, y: 0.12),
+                              radius: 0.85, opacity: 0.38),
+                    WashBloom(color: Color(hex: 0x4B3F72), center: .init(x: 0.82, y: 0.30),
+                              radius: 0.70, opacity: 0.38)]
+        }
+    }
+
+    /// A representative colour for chips, check marks and the "no wallpaper" comparison.
+    var accent: Color {
+        switch self {
+        case .dawn: return Color(hex: 0xE9B486)
+        case .deepSea: return Color(hex: 0x1C7C8C)
+        case .dune: return Color(hex: 0xC08B5C)
+        case .polar: return Color(hex: 0x3D6E86)
+        }
     }
 }
 
@@ -356,6 +457,47 @@ final class AppRouter: ObservableObject {
 
 // MARK: - Appearance store
 
+/// Which ink a backdrop needs. A photo is not automatically dark: a bright sky needs dark
+/// text, and the old "any image ⇒ white ink" rule is what made the appearance page unreadable
+/// over a light wallpaper.
+enum BackdropTone {
+    case light
+    case dark
+
+    var needsLightInk: Bool { self == .dark }
+}
+
+extension NSImage {
+    /// Relative luminance (0…1) of the image, sampled on a 12×12 grid. Cheap enough to run
+    /// once when a wallpaper is chosen, accurate enough to pick an ink colour.
+    func harborLuminance() -> Double {
+        guard let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0.5 }
+        let side = 12
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue
+        let luminance: Double? = pixels.withUnsafeMutableBytes { buffer -> Double? in
+            guard let base = buffer.baseAddress,
+                  let context = CGContext(data: base, width: side, height: side,
+                                          bitsPerComponent: 8, bytesPerRow: side * 4,
+                                          space: space, bitmapInfo: info) else { return nil }
+            context.interpolationQuality = .medium
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+            let bytes = buffer.bindMemory(to: UInt8.self)
+            var total = 0.0
+            for index in 0..<(side * side) {
+                let offset = index * 4
+                let r = Double(bytes[offset]) / 255
+                let g = Double(bytes[offset + 1]) / 255
+                let b = Double(bytes[offset + 2]) / 255
+                total += 0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+            return total / Double(side * side)
+        }
+        return luminance ?? 0.5
+    }
+}
+
 /// Theme + device layout, persisted independently from the battery engine.
 @MainActor
 final class AppearanceStore: ObservableObject {
@@ -370,6 +512,8 @@ final class AppearanceStore: ObservableObject {
     @Published private(set) var revision = 0
     @Published private(set) var backgroundImage: NSImage?
     @Published private(set) var backgroundPath: String?
+    /// Average luminance of the chosen photo; decides which ink the window uses.
+    @Published private(set) var backgroundLuminance: Double = 0.5
     @Published private(set) var wash: BackgroundWash?
     @Published private(set) var mode: AppearanceMode
     @Published var pageStyle: AppearancePageStyle {
@@ -412,10 +556,12 @@ final class AppearanceStore: ObservableObject {
         self.backgroundDim = persist ? Preferences.backgroundDim : 0.30
         if let previewBackground {
             self.backgroundImage = previewBackground
+            self.backgroundLuminance = previewBackground.harborLuminance()
         } else if persist, let path = Preferences.backgroundImagePath,
                   let image = NSImage(contentsOfFile: path) {
             self.backgroundImage = image
             self.backgroundPath = path
+            self.backgroundLuminance = image.harborLuminance()
         }
     }
 
@@ -432,11 +578,21 @@ final class AppearanceStore: ObservableObject {
     /// A photo wins over a built-in wash; the wash is the fallback that ships with the app.
     var hasBackground: Bool { backgroundImage != nil || wash != nil }
 
-    /// True when the background is dark enough that page chrome has to switch to white ink.
-    var needsLightInk: Bool {
-        if backgroundImage != nil { return true }
-        return wash?.isDark ?? false
+    /// The tone of whatever is behind the window. For a photo it comes from the measured
+    /// luminance, dimmed by the same amount the view applies, so the ink follows the actual
+    /// backdrop instead of assuming every photo is dark.
+    var backdropTone: BackdropTone {
+        guard backgroundImage != nil else {
+            return (wash?.isDark ?? false) ? .dark : .light
+        }
+        let effective = backgroundLuminance * (1 - backgroundDim)
+        // 0.40, not 0.50: with the header scrim in place the dark-ink path is safe from here
+        // up, while white ink on a mid-grey photo is the case that actually fails.
+        return effective > 0.40 ? .light : .dark
     }
+
+    /// True when the background is dark enough that page chrome has to switch to white ink.
+    var needsLightInk: Bool { backdropTone.needsLightInk }
 
     func setMode(_ mode: AppearanceMode) {
         guard self.mode != mode else { return }
@@ -521,6 +677,7 @@ final class AppearanceStore: ObservableObject {
         withAnimation(HarborMotion.value) {
             backgroundPath = destination.path
             backgroundImage = image
+            backgroundLuminance = image.harborLuminance()
         }
         Preferences.backgroundImagePath = destination.path
     }

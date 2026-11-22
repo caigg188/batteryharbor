@@ -334,6 +334,31 @@ if arguments.contains("--version") {
     print(appVersion)
     exit(0)
 }
+if arguments.contains("--image-tone") {
+    // Diagnostic: which ink would a given wallpaper get?
+    let path = argument(after: "--image-tone", fallback: "")
+    guard let image = NSImage(contentsOfFile: path) else {
+        print("cannot read \(path)")
+        exit(1)
+    }
+    let luminance = image.harborLuminance()
+    let dim = Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30
+    let effective = luminance * (1 - dim)
+    print("luminance=\(String(format: "%.3f", luminance)) dim=\(dim) effective=\(String(format: "%.3f", effective)) tone=\(effective > 0.50 ? "light" : "dark")")
+    exit(0)
+}
+if arguments.contains("--login-status") {    // Diagnostics for the login item: the system's answer plus the stored intent.
+    let status: String
+    switch LoginItem.status {
+    case .enabled: status = "enabled"
+    case .requiresApproval: status = "requiresApproval"
+    case .notFound: status = "notFound"
+    case .notRegistered: status = "notRegistered"
+    @unknown default: status = "unknown"
+    }
+    print("intent=\(Preferences.autoStart) status=\(status)")
+    exit(0)
+}
 if arguments.contains("--dump") {
     let index = arguments.firstIndex(of: "--dump").map { $0 + 1 }
     let seconds = index.flatMap { $0 < arguments.count ? Double(arguments[$0]) : nil } ?? 8
@@ -385,6 +410,7 @@ if arguments.contains("--snapshot-wallpaper-demo") {
                                      previewBackground: NSImage(contentsOfFile: wallpaperPath))
     appearance.setBackgroundBlur(Double(argument(after: "--blur", fallback: "0")) ?? 0)
     appearance.setBackgroundDim(Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30)
+    print("wallpaper tone=\(appearance.backdropTone) luminance=\(String(format: "%.3f", appearance.backgroundLuminance))")
     let router = AppRouter(section: section)
     let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
         .environmentObject(appearance)

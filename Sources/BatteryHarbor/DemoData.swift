@@ -75,7 +75,9 @@ enum DemoData {
         store.inputAccess = 0
         store.mediaKeysAuthorized = true
         store.reportInterval = 3600
-        store.autoStart = false
+        // Launch at login is on by default, so the demo shows it on.
+        store.autoStart = true
         store.autoStartNeedsApproval = false
+        store.autoStartUnavailable = false
     }
 }

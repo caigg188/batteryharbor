@@ -380,11 +380,157 @@ struct HarborDisplayCard: View {
 
 // MARK: - Device row / card
 
+/// How a row exposes "publish this device's battery to macOS".
+///
+/// A mapping switch sitting in every row reads as a second, unexplained control: it is a
+/// preference, not a per-device reading. Three ways to keep the ability without the clutter.
+enum MappingAffordance: String, CaseIterable, Identifiable {
+    /// A: the switch becomes a state badge, the action moves to the context menu.
+    case menu
+    /// B: a single icon toggle in the same column, no label.
+    case icon
+    /// C: a trailing action cluster (mapping chip, refresh, menu) that lights up on hover.
+    case actions
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .menu: return "状态徽标 + 右键菜单"
+        case .icon: return "单图标开关"
+        case .actions: return "行尾操作区"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .menu: return "行内只显示是否已映射，切换放进右键菜单"
+        case .icon: return "保留原位，用一枚图标代替开关和文字"
+        case .actions: return "映射、刷新、更多收进行尾的一组按钮"
+        }
+    }
+}
+
+/// The mapping state, drawn as a badge. Deliberately not a switch: nothing in a device row
+/// should look like a settings control when it is really a state.
+struct HarborMappingBadge: View {
+    let mapped: Bool
+    var interactive = false
+    var action: (() -> Void)?
+
+    @State private var hover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let tint = mapped ? Color.harborGreen : HarborColor.tertiary
+        Group {
+            if interactive {
+                Button { action?() } label: { glyph(tint) }
+                    .buttonStyle(.plain)
+                    .onHover { hover = $0 }
+                    .help(mapped ? "已映射到系统电量，点击取消" : "映射到系统电量，让菜单栏与系统电池组件读到它")
+            } else {
+                glyph(tint)
+                    .help(mapped ? "已映射到系统电量 · 右键可取消" : "未映射 · 右键可映射")
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("映射到系统电量")
+        .accessibilityValue(mapped ? "开" : "关")
+        .accessibilityAddTraits(interactive ? .isButton : [])
+    }
+
+    private func glyph(_ tint: Color) -> some View {
+        // A: a bare state mark (no container, dim when off).
+        // B: a real control, so it gets a container and full-strength ink when off.
+        Image(systemName: mapped ? "battery.100percent.bolt" : "battery.0percent")
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(mapped ? tint
+                                   : (interactive ? HarborColor.tertiary : HarborColor.tertiary.opacity(0.30)))
+            .frame(width: interactive ? 26 : 20, height: 20)
+            .background {
+                if interactive {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(mapped ? tint.opacity(0.14)
+                                     : HarborColor.ink.opacity(hover ? 0.07 : 0.035))
+                }
+            }
+            .overlay {
+                if interactive {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(mapped ? tint.opacity(0.32) : HarborColor.hairline, lineWidth: 1)
+                }
+            }
+            .animation(reduceMotion ? nil : HarborMotion.hover, value: hover)
+    }
+}
+
+/// A tiny borderless action used inside a device row (refresh, more).
+struct HarborRowActionButton: View {
+    let symbol: String
+    let help: String
+    var enabled = true
+    var action: () -> Void
+
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(hover && enabled ? HarborColor.ink : HarborColor.tertiary)
+                .frame(width: 22, height: 22)
+                .background {
+                    if hover && enabled {
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .fill(HarborColor.ink.opacity(0.06))
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.38)
+        .onHover { hover = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// The mapping toggle in option C: a small chip that reads as an action, not a setting.
+struct HarborMappingChip: View {
+    let mapped: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: mapped ? "battery.100percent.bolt" : "battery.0percent")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text("映射").font(.system(size: 10, weight: .medium))
+            }
+            .foregroundStyle(mapped ? Color.harborGreen : HarborColor.secondary)
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(Capsule().fill(mapped ? Color.harborGreen.opacity(0.12)
+                                              : HarborColor.ink.opacity(0.05)))
+            .overlay(Capsule().strokeBorder(mapped ? Color.harborGreen.opacity(0.28)
+                                                   : HarborColor.hairline, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(mapped ? "已映射到系统电量，点击取消" : "映射到系统电量")
+        .accessibilityLabel("映射到系统电量")
+        .accessibilityValue(mapped ? "开" : "关")
+    }
+}
+
 struct HarborDeviceRow: View {
     @ObservedObject var store: DeviceStore
     let device: UIDevice
     let palette: ThemePalette
     var showMapping = true
+    var mapping: MappingAffordance = .menu
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
     @State private var renaming = false
@@ -393,6 +539,7 @@ struct HarborDeviceRow: View {
     @Environment(\.colorScheme) private var scheme
 
     private var tint: Color { levelTint(device, palette) }
+    private var canMap: Bool { showMapping && device.selectable && !device.isBluetooth }
     private var offline: (status: String, detail: String, compact: String)? {
         DeviceOrder.offlineState(device)
     }
@@ -434,25 +581,7 @@ struct HarborDeviceRow: View {
                     HarborLevelBar(percent: device.percent, color: tint, height: 3, width: 64)
                 }
             }
-            if showMapping && device.selectable && !device.isBluetooth {
-                VStack(spacing: 2) {
-                    HarborSwitch(isOn: Binding(get: { device.mapped },
-                                               set: { store.setMapping($0, for: device) }),
-                                 tint: palette.accent, label: "映射")
-                    Text("映射").font(.system(size: 9.5)).foregroundStyle(HarborColor.tertiary)
-                }
-                .frame(width: 40)
-                .help("把电量发布到 macOS 系统电池组件")
-            }
-            if !device.isBluetooth {
-                Button { store.refresh(device) } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 10.5))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(HarborColor.tertiary)
-                .disabled(!device.connected)
-                .help("刷新此设备电量")
-            }
+            trailingControls
         }
         .padding(.horizontal, 14)
         .frame(height: 68)
@@ -468,6 +597,13 @@ struct HarborDeviceRow: View {
                 renaming = true
             } label: { Label("重命名…", systemImage: "pencil") }
             Button { store.refresh(device) } label: { Label("重新读取", systemImage: "arrow.clockwise") }
+            if canMap {
+                Divider()
+                Toggle(isOn: Binding(get: { device.mapped },
+                                     set: { store.setMapping($0, for: device) })) {
+                    Text("映射到系统电量")
+                }
+            }
             Divider()
             Button(role: .destructive) { deleting = true } label: { Label("删除设备", systemImage: "trash") }
         }
@@ -483,6 +619,44 @@ struct HarborDeviceRow: View {
                  : "该设备当前未连接，重新扫描不会添加；如果它以后重新连接，会自动出现。")
         }
     }
+
+    @ViewBuilder
+    private var trailingControls: some View {
+        switch mapping {
+        case .menu:
+            if canMap {
+                HarborMappingBadge(mapped: device.mapped)
+            }
+            if !device.isBluetooth {
+                HarborRowActionButton(symbol: "arrow.clockwise", help: "刷新此设备电量",
+                                      enabled: device.connected) { store.refresh(device) }
+            }
+        case .icon:
+            if canMap {
+                HarborMappingBadge(mapped: device.mapped, interactive: true) {
+                    store.setMapping(!device.mapped, for: device)
+                }
+            }
+            if !device.isBluetooth {
+                HarborRowActionButton(symbol: "arrow.clockwise", help: "刷新此设备电量",
+                                      enabled: device.connected) { store.refresh(device) }
+            }
+        case .actions:
+            HStack(spacing: 6) {
+                if canMap {
+                    HarborMappingChip(mapped: device.mapped) {
+                        store.setMapping(!device.mapped, for: device)
+                    }
+                }
+                if !device.isBluetooth {
+                    HarborRowActionButton(symbol: "arrow.clockwise", help: "刷新此设备电量",
+                                          enabled: device.connected) { store.refresh(device) }
+                }
+            }
+            .opacity(hover ? 1 : 0.62)
+            .animation(reduceMotion ? nil : HarborMotion.hover, value: hover)
+        }
+    }
 }
 
 struct HarborDeviceCard: View {
@@ -490,6 +664,7 @@ struct HarborDeviceCard: View {
     let device: UIDevice
     let palette: ThemePalette
     var showMapping = true
+    var mapping: MappingAffordance = .menu
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var renaming = false
@@ -498,6 +673,7 @@ struct HarborDeviceCard: View {
     @State private var hover = false
 
     private var tint: Color { levelTint(device, palette) }
+    private var canMap: Bool { showMapping && device.selectable && !device.isBluetooth }
     private var offline: (status: String, detail: String, compact: String)? {
         DeviceOrder.offlineState(device)
     }
@@ -534,13 +710,8 @@ struct HarborDeviceCard: View {
                     .font(HarborType.caption)
                     .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
                     .lineLimit(1)
-                Spacer()
-                if showMapping && device.selectable && !device.isBluetooth {
-                    Text("映射").font(HarborType.caption).foregroundStyle(HarborColor.secondary)
-                    HarborSwitch(isOn: Binding(get: { device.mapped },
-                                               set: { store.setMapping($0, for: device) }),
-                                 tint: palette.accent, label: "映射")
-                }
+                Spacer(minLength: 6)
+                cardControls
             }
         }
         .padding(13)
@@ -555,6 +726,13 @@ struct HarborDeviceCard: View {
                 renaming = true
             } label: { Label("重命名…", systemImage: "pencil") }
             Button { store.refresh(device) } label: { Label("重新读取", systemImage: "arrow.clockwise") }
+            if canMap {
+                Divider()
+                Toggle(isOn: Binding(get: { device.mapped },
+                                     set: { store.setMapping($0, for: device) })) {
+                    Text("映射到系统电量")
+                }
+            }
             Divider()
             Button(role: .destructive) { deleting = true } label: { Label("删除设备", systemImage: "trash") }
         }
@@ -570,6 +748,42 @@ struct HarborDeviceCard: View {
                  : "该设备当前未连接，重新扫描不会添加；如果它以后重新连接，会自动出现。")
         }
     }
+
+    @ViewBuilder
+    private var cardControls: some View {
+        switch mapping {
+        case .menu:
+            if canMap { HarborMappingBadge(mapped: device.mapped) }
+            if !device.isBluetooth {
+                HarborRowActionButton(symbol: "arrow.clockwise", help: "刷新此设备电量",
+                                      enabled: device.connected) { store.refresh(device) }
+            }
+        case .icon:
+            if canMap {
+                HarborMappingBadge(mapped: device.mapped, interactive: true) {
+                    store.setMapping(!device.mapped, for: device)
+                }
+            }
+            if !device.isBluetooth {
+                HarborRowActionButton(symbol: "arrow.clockwise", help: "刷新此设备电量",
+                                      enabled: device.connected) { store.refresh(device) }
+            }
+        case .actions:
+            HStack(spacing: 6) {
+                if canMap {
+                    HarborMappingChip(mapped: device.mapped) {
+                        store.setMapping(!device.mapped, for: device)
+                    }
+                }
+                if !device.isBluetooth {
+                    HarborRowActionButton(symbol: "arrow.clockwise", help: "刷新此设备电量",
+                                          enabled: device.connected) { store.refresh(device) }
+                }
+            }
+            .opacity(hover ? 1 : 0.62)
+            .animation(reduceMotion ? nil : HarborMotion.hover, value: hover)
+        }
+    }
 }
 
 struct HarborDeviceCollection: View {
@@ -578,7 +792,9 @@ struct HarborDeviceCollection: View {
     let palette: ThemePalette
     let layout: DeviceLayout
     var showMapping = true
+    var mapping: MappingAffordance = .menu
     @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Offline devices always sit below the live ones inside the same section.
     private var ordered: [UIDevice] { DeviceOrder.sorted(devices) }
@@ -603,7 +819,7 @@ struct HarborDeviceCollection: View {
                             Divider().overlay(HarborColor.hairline).padding(.leading, 62)
                         }
                         HarborDeviceRow(store: store, device: device, palette: palette,
-                                        showMapping: showMapping)
+                                        showMapping: showMapping, mapping: mapping)
                             .staggeredRow(appeared: appeared, index: index)
                     }
                 }
@@ -612,14 +828,14 @@ struct HarborDeviceCollection: View {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(Array(ordered.enumerated()), id: \.element.id) { index, device in
                         HarborDeviceCard(store: store, device: device, palette: palette,
-                                         showMapping: showMapping)
+                                         showMapping: showMapping, mapping: mapping)
                             .staggeredRow(appeared: appeared, index: index)
                     }
                 }
             }
         }
         .animation(HarborMotion.list, value: ordered.map(\.id))
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: layout)
+        .animation(reduceMotion ? nil : HarborMotion.selection, value: layout)
         .onAppear { appeared = true }
     }
 }
@@ -647,15 +863,15 @@ struct RenameDeviceSheet: View {
                     Text("重命名设备").font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(HarborColor.ink)
                     Text("只改显示名称，不影响设备识别、映射或电量读取。")
-                        .font(.system(size: 9.5)).foregroundStyle(HarborColor.tertiary)
+                        .font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
                 }
             }
             TextField("设备名称", text: $name)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .focused($focused)
             Text("留空保存会恢复设备原名。")
-                .font(.system(size: 9)).foregroundStyle(HarborColor.tertiary)
+                .font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }

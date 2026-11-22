@@ -7,6 +7,7 @@ public enum Preferences {
 
     public static let intervalKey = "ReportInterval"
     public static let autoStartKey = "AutoStartEnabled"
+    public static let loginItemInitializedKey = "LoginItemInitialized"
     public static let mappedKey = "MappedDevices"
     public static let knownKey = "KnownDevices"
     public static let samplesKey = "CachedReadings"
@@ -31,9 +32,21 @@ public enum Preferences {
         get { ReportPolicy.interval(UserDefaults.standard.object(forKey: intervalKey)) }
         set { UserDefaults.standard.set(newValue, forKey: intervalKey) }
     }
+    /// Launch at login defaults to on: a menu-bar battery monitor that is not running is
+    /// not monitoring anything. An explicit off is stored and always wins afterwards.
     public static var autoStart: Bool {
-        get { UserDefaults.standard.bool(forKey: autoStartKey) }
+        get {
+            guard let stored = UserDefaults.standard.object(forKey: autoStartKey) as? NSNumber else {
+                return true
+            }
+            return stored.boolValue
+        }
         set { UserDefaults.standard.set(newValue, forKey: autoStartKey) }
+    }
+    /// True once this install has made its one-time decision about the login item.
+    public static var loginItemInitialized: Bool {
+        get { UserDefaults.standard.bool(forKey: loginItemInitializedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: loginItemInitializedKey) }
     }
     public static var themePreset: String {
         get { UserDefaults.standard.string(forKey: themePresetKey) ?? "harbor" }

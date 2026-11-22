@@ -144,18 +144,13 @@ struct HarborCustomBackground: View {
     }
 }
 
-/// A built-in gradient behind the whole window, with the same scrim a photo gets so the
-/// glass cards keep their contrast.
+/// A built-in gradient behind the whole window. The artwork itself carries the contrast
+/// budget for the cards that sit on top of it, so no extra scrim is layered on here.
 struct HarborWashBackground: View {
     let wash: BackgroundWash
 
     var body: some View {
-        wash.gradient
-            .overlay(wash.scrim)
-            .overlay {
-                LinearGradient(colors: [.white.opacity(wash.isDark ? 0.02 : 0.10), .clear],
-                               startPoint: .top, endPoint: .center)
-            }
+        HarborWashArtwork(wash: wash)
             .ignoresSafeArea()
     }
 }
@@ -258,9 +253,11 @@ struct HarborPaper: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    /// How much of the surface colour sits on top of the material.
+    /// How much of the surface colour sits on top of the material. Over a wallpaper the card
+    /// has to stay a card: at the old 0.52 in dark mode a bright photo turned it pale grey
+    /// while the ink stayed light, which is exactly the unreadable state this fixes.
     private var veil: Double {
-        if onPhoto { return scheme == .dark ? 0.52 : 0.66 }
+        if onPhoto { return scheme == .dark ? 0.80 : 0.84 }
         return scheme == .dark ? 0.56 : 0.72
     }
 
@@ -273,7 +270,7 @@ struct HarborPaper: ViewModifier {
                         shape.fill(base)
                     } else if materialOnly {
                         // Offscreen snapshots cannot composite a material.
-                        shape.fill(base.opacity(onPhoto ? (scheme == .dark ? 0.78 : 0.88) : 0.90))
+                        shape.fill(base.opacity(onPhoto ? (scheme == .dark ? 0.88 : 0.92) : 0.90))
                         shape.fill(Color.white.opacity(scheme == .dark ? 0.03 : 0.04))
                     } else {
                         shape.fill(.ultraThinMaterial)
@@ -485,6 +482,7 @@ struct HarborRing: View {
 struct HarborGlassButtonStyle: ButtonStyle {
     var tint: Color = .white
     var height: CGFloat = 30
+    @Environment(\.harborOnPhoto) private var onPhoto
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -494,9 +492,9 @@ struct HarborGlassButtonStyle: ButtonStyle {
             .frame(height: height)
             .background {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(HarborColor.surface.opacity(0.96))
+                    .fill(HarborColor.surface.opacity(onPhoto ? 1 : 0.96))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(tint.opacity(0.10)))
+                        .fill(tint.opacity(onPhoto ? 0.04 : 0.10)))
                     .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
             }
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -567,7 +565,7 @@ struct HarborSectionHeader<Trailing: View>: View {
     let title: String
     var count: Int? = nil
     @ViewBuilder var trailing: () -> Trailing
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborInk) private var ink
 
     init(_ title: String, count: Int? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
         self.title = title
@@ -577,20 +575,60 @@ struct HarborSectionHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Text(title).font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(onPhoto ? Color.white : HarborColor.ink)
-                .shadow(color: onPhoto ? .black.opacity(0.4) : .clear, radius: 7, y: 1)
+            Text(title).font(HarborType.section)
+                .foregroundStyle(ink.primary)
+                .shadow(color: ink.shadow, radius: 7, y: 1)
             if let count {
                 Text("\(count)")
-                    .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(onPhoto ? Color.white.opacity(0.78) : HarborColor.secondary)
+                    .font(HarborType.chipSemibold.monospacedDigit())
+                    .foregroundStyle(ink.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 1.5)
-                    .background(Capsule().fill(onPhoto ? Color.white.opacity(0.16) : HarborColor.ink.opacity(0.06)))
+                    .background(Capsule().fill(ink.primary.opacity(0.10)))
             }
             Spacer()
-            trailing()
+            HStack(spacing: 6) { trailing() }
         }
         .padding(.horizontal, 2)
+    }
+}
+
+/// An icon-only control for a section header. Sections own their data source (HID receivers,
+/// CoreBluetooth, DDC), so each one can be refreshed on its own instead of only from the
+/// page header that may already be scrolled out of view.
+struct HarborSectionActionButton: View {
+    let symbol: String
+    let help: String
+    /// Spin the glyph once per click, so a refresh that returns the same numbers still
+    /// looks like it did something.
+    var rotates = false
+    var action: () -> Void
+
+    @State private var angle = 0.0
+    @State private var hover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            if rotates {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { angle += 360 }
+            }
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .semibold))
+                .rotationEffect(.degrees(angle))
+                .foregroundStyle(hover ? HarborColor.ink : HarborColor.secondary)
+                .frame(width: 24, height: 22)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(HarborColor.surface.opacity(hover ? 0.98 : 0.88)))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(HarborColor.hairline, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -660,6 +698,11 @@ enum HarborType {
 
     /// Settings row height: title + explanation on two lines.
     static let rowHeight: CGFloat = 58
+    /// Every control that sits in a page header is this tall, so the trailing cluster of
+    /// two pages can never drift apart again.
+    static let headerControlHeight: CGFloat = 30
+    /// Inner height of a segmented control; its 2pt trough padding brings it to 30.
+    static let segmentHeight: CGFloat = 26
     /// Vertical rhythm between sections.
     static let sectionGap: CGFloat = 22
     static let cardRadius: CGFloat = 14
@@ -682,6 +725,7 @@ struct HarborSegmented<Item: Hashable>: View {
     @Namespace private var pill
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.harborOnPhoto) private var onPhoto
 
     var body: some View {
         HStack(spacing: 2) {
@@ -716,7 +760,8 @@ struct HarborSegmented<Item: Hashable>: View {
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(HarborColor.ink.opacity(scheme == .dark ? 0.10 : 0.055)))
+            .fill(onPhoto ? HarborColor.surface.opacity(0.86)
+                          : HarborColor.ink.opacity(scheme == .dark ? 0.10 : 0.055)))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .strokeBorder(HarborColor.hairline, lineWidth: 1))
         .fixedSize()
@@ -832,6 +877,9 @@ struct HarborSettingsGroup<Content: View>: View {
 struct HarborSettingsRow<Trailing: View>: View {
     let title: String
     var detail: String? = nil
+    /// Warnings (a permission that was denied, a login item the system refuses) read in
+    /// amber; ordinary explanations stay tertiary.
+    var detailTint: Color? = nil
     var symbol: String? = nil
     var tint: Color = HarborColor.tertiary
     @ViewBuilder var trailing: () -> Trailing
@@ -853,7 +901,7 @@ struct HarborSettingsRow<Trailing: View>: View {
                 if let detail {
                     Text(detail)
                         .font(HarborType.rowDetail)
-                        .foregroundStyle(HarborColor.tertiary)
+                        .foregroundStyle(detailTint ?? HarborColor.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -880,21 +928,21 @@ struct HarborSettingsDivider: View {
 struct HarborSettingsSectionLabel: View {
     let title: String
     var detail: String? = nil
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborInk) private var ink
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
                 .font(HarborType.section)
-                .foregroundStyle(onPhoto ? .white : HarborColor.ink)
+                .foregroundStyle(ink.primary)
             if let detail {
                 Text(detail)
                     .font(HarborType.caption)
-                    .foregroundStyle(onPhoto ? .white.opacity(0.68) : HarborColor.tertiary)
+                    .foregroundStyle(ink.secondary)
             }
             Spacer(minLength: 0)
         }
-        .shadow(color: onPhoto ? .black.opacity(0.35) : .clear, radius: 6, y: 1)
+        .shadow(color: ink.shadow, radius: 5, y: 0)
         .padding(.horizontal, 2)
     }
 }

@@ -40,6 +40,8 @@ struct MainWindowView: View {
                 ZStack {
                     if !appearance.hasBackground {
                         HarborAurora(palette: appearance.palette)
+                    } else {
+                        headerScrim
                     }
                     page
                         .id(pageID)
@@ -50,6 +52,7 @@ struct MainWindowView: View {
         }
         .background(HarborColor.canvas)
         .environment(\.harborOnPhoto, appearance.needsLightInk)
+        .environment(\.harborInk, inkSet)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: appearance.grouping) { _, _ in
             // Only device pages depend on the grouping; changing it from Settings keeps
@@ -63,11 +66,32 @@ struct MainWindowView: View {
         }
     }
 
+    /// One ink set for the whole window, resolved from what is actually behind it.
+    private var inkSet: HarborInk {
+        guard appearance.hasBackground else { return .standard }
+        return appearance.backdropTone == .dark ? .onDarkBackdrop : .onLightBackdrop
+    }
+
     private var pageID: String {
         if router.section == .devices {
             return "devices-\(router.group.map { String(describing: $0) } ?? "all")"
         }
         return router.section.rawValue
+    }
+
+    /// A soft wash behind the page title, in the direction of the ink it carries. Photos vary
+    /// wildly in brightness; this is what guarantees the header reads on any of them.
+    private var headerScrim: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [appearance.backdropTone == .dark
+                                    ? Color.black.opacity(0.42)
+                                    : Color.white.opacity(0.42),
+                                    .clear],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 148)
+            Spacer(minLength: 0)
+        }
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -97,18 +121,26 @@ struct HarborSidebar: View {
     @Namespace private var navSelection
     @State private var hovered: String?
     @Environment(\.harborMaterialOnly) private var materialOnly
+    @Environment(\.harborInk) private var ink
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var groups: [DeviceGroup] { store.groups(for: appearance.grouping) }
     private var preferences: [MainSection] { [.appearance, .general] }
 
-    /// True while a dark backdrop (photo or dark wash) is behind the window. The sidebar
-    /// becomes smoked glass and switches to white ink so the left side stays visible.
-    private var onPhoto: Bool { appearance.needsLightInk }
-    private var sidebarInk: Color { onPhoto ? .white : HarborColor.ink }
-    private var sidebarSecondary: Color { onPhoto ? .white.opacity(0.76) : HarborColor.secondary }
-    private var sidebarTertiary: Color { onPhoto ? .white.opacity(0.52) : HarborColor.tertiary }
-    private var sidebarHairline: Color { onPhoto ? .white.opacity(0.14) : HarborColor.hairline }
+    /// True while any backdrop (photo or built-in wash) is behind the window. The sidebar then
+    /// becomes a tinted sheet over that backdrop instead of the system material, which would
+    /// sample the desktop and turn a wash into flat grey.
+    private var onBackdrop: Bool { appearance.hasBackground }
+    /// Which ink the backdrop needs — measured for a photo, declared for a wash.
+    private var lightInk: Bool { onBackdrop && appearance.backdropTone == .dark }
+
+    private var sidebarInk: Color { ink.primary }
+    private var sidebarSecondary: Color { ink.secondary }
+    private var sidebarTertiary: Color { ink.tertiary }
+    private var sidebarHairline: Color { ink.hairline }
+    private var sidebarHoverFill: Color {
+        onBackdrop ? sidebarInk.opacity(0.08) : HarborColor.ink.opacity(0.055)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -150,8 +182,8 @@ struct HarborSidebar: View {
         .frame(width: 218)
         .frame(maxHeight: .infinity)
         .background {
-            if onPhoto {
-                HarborPhotoSidebar(palette: appearance.palette)
+            if onBackdrop {
+                HarborBackdropSidebar(tone: appearance.backdropTone)
             } else if reduceTransparency {
                 // Respect "Reduce transparency": a solid sidebar instead of a material.
                 ZStack {
@@ -234,7 +266,7 @@ struct HarborSidebar: View {
                             .matchedGeometryEffect(id: "nav-selection", in: navSelection)
                     } else if hovered == id {
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(onPhoto ? Color.white.opacity(0.10) : HarborColor.ink.opacity(0.055))
+                            .fill(sidebarHoverFill)
                     }
                 }
             }
@@ -288,7 +320,7 @@ struct HarborSidebar: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
                 Text("HARBOR WATCH")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .tracking(1.2)
                     .foregroundStyle(sidebarTertiary)
                 Spacer()
@@ -300,7 +332,7 @@ struct HarborSidebar: View {
                     .foregroundStyle(sidebarInk)
                 Spacer()
                 Text("v\(harborAppVersion)")
-                    .font(.system(size: 8.5).monospacedDigit())
+                    .font(.system(size: 9).monospacedDigit())
                     .foregroundStyle(sidebarTertiary)
             }
             Divider().overlay(sidebarHairline)
@@ -316,11 +348,11 @@ struct HarborSidebar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
-                if onPhoto {
+                if onBackdrop {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.black.opacity(scheme == .dark ? 0.36 : 0.26))
+                        .fill(lightInk ? Color.black.opacity(0.30) : Color.white.opacity(0.52))
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(0.035))
+                        .fill(lightInk ? Color.white.opacity(0.04) : Color.white.opacity(0.12))
                 } else if materialOnly {
                     // Offscreen snapshots cannot composite a material; without a measured
                     // fill the watch card turns light grey on the dark pages.
@@ -339,7 +371,7 @@ struct HarborSidebar: View {
                 .strokeBorder(sidebarHairline, lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: .black.opacity(onPhoto ? 0.18 : 0.04), radius: 8, y: 3)
+        .shadow(color: .black.opacity(lightInk ? 0.18 : 0.05), radius: 8, y: 3)
     }
 
     private var lastSyncText: String {
@@ -357,10 +389,10 @@ struct HarborSidebar: View {
     private func watchStat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 8))
+                .font(.system(size: 9))
                 .foregroundStyle(sidebarTertiary)
             Text(value)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(sidebarInk)
                 .lineLimit(1)
         }
@@ -369,21 +401,23 @@ struct HarborSidebar: View {
     }
 }
 
-/// The photo-mode sidebar is intentionally a real translucent layer rather than the
-/// system `.sidebar` material, because the photo is inside the window (not the desktop).
-/// The dark wash keeps white navigation readable while the scene still shows through.
-private struct HarborPhotoSidebar: View {
-    let palette: ThemePalette
-    @Environment(\.colorScheme) private var scheme
+/// The sidebar over a wallpaper. Deliberately a real translucent sheet instead of the system
+/// `.sidebar` material: the backdrop lives *inside* this window, and `NSVisualEffectView`
+/// samples the window's backdrop (the desktop), which turned every wash into flat grey.
+///
+/// The tint is chosen from the measured tone of the backdrop, so a warm dune wallpaper gets a
+/// warm cream sidebar and a bright photo gets a light sheet with dark ink.
+private struct HarborBackdropSidebar: View {
+    let tone: BackdropTone
+
+    private var light: Bool { tone == .light }
 
     var body: some View {
         ZStack {
-            // A plain tinted layer, not `.ultraThinMaterial`: the photo lives inside
-            // this window, and the system sidebar material samples the window backdrop
-            // instead of the in-app image, which washed the photo out to grey.
-            Rectangle().fill(Color.black.opacity(scheme == .dark ? 0.38 : 0.16))
-            Rectangle().fill(palette.accent.opacity(scheme == .dark ? 0.10 : 0.08))
-            LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.08)],
+            Rectangle().fill(light ? Color.white.opacity(0.55) : Color.black.opacity(0.42))
+            Rectangle().fill(light ? Color(hex: 0xFFF6EC).opacity(0.10) : Color.white.opacity(0.04))
+            LinearGradient(colors: [.white.opacity(light ? 0.22 : 0.10), .clear,
+                                    .black.opacity(light ? 0.03 : 0.10)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
@@ -419,7 +453,7 @@ struct HarborPageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
     @ViewBuilder var trailing: () -> Trailing
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborInk) private var ink
 
     init(_ title: String, _ subtitle: String, @ViewBuilder trailing: @escaping () -> Trailing) {
         self.title = title
@@ -428,16 +462,16 @@ struct HarborPageHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(HarborType.pageTitle)
-                    .foregroundStyle(onPhoto ? Color.white : HarborColor.ink)
-                    .shadow(color: onPhoto ? .black.opacity(0.42) : .clear, radius: 9, y: 1)
+                    .foregroundStyle(ink.primary)
+                    .shadow(color: ink.shadow, radius: 9, y: 1)
                 Text(subtitle)
                     .font(HarborType.pageSubtitle)
-                    .foregroundStyle(onPhoto ? Color.white.opacity(0.78) : HarborColor.secondary)
-                    .shadow(color: onPhoto ? .black.opacity(0.35) : .clear, radius: 7, y: 1)
+                    .foregroundStyle(ink.secondary)
+                    .shadow(color: ink.shadow, radius: 7, y: 1)
             }
             Spacer(minLength: 12)
             HStack(spacing: 8) { trailing() }
@@ -454,10 +488,13 @@ extension HarborPageHeader where Trailing == EmptyView {
 struct HarborRefreshButton: View {
     @ObservedObject var store: DeviceStore
     @State private var angle = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.5)) { angle += 360 }
+            if !reduceMotion {
+                withAnimation(.easeInOut(duration: 0.45)) { angle += 360 }
+            }
             store.refreshAll()
         } label: {
             HStack(spacing: 5) {
@@ -475,10 +512,13 @@ struct HarborRefreshButton: View {
 struct HarborRescanButton: View {
     @ObservedObject var store: DeviceStore
     @State private var angle = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.55)) { angle += 360 }
+            if !reduceMotion {
+                withAnimation(.easeInOut(duration: 0.45)) { angle += 360 }
+            }
             store.rescan()
         } label: {
             HStack(spacing: 5) {
@@ -551,7 +591,9 @@ struct HarborOverviewPage: View {
                 HarborHeroCard(store: store, palette: appearance.palette)
 
                 HarborSectionHeader("显示器", count: store.displays.count) {
-                    EmptyView()
+                    HarborSectionActionButton(symbol: "arrow.clockwise",
+                                              help: "重新读取显示器亮度与音量",
+                                              rotates: true) { store.refreshDisplays() }
                 }
                 if store.displays.isEmpty {
                     HarborEmptyState(symbol: "display", title: "暂无显示器",
@@ -563,13 +605,20 @@ struct HarborOverviewPage: View {
                 }
 
                 HarborSectionHeader("2.4G 设备", count: store.wireless.count) {
+                    HarborSectionActionButton(symbol: "arrow.clockwise",
+                                              help: "重新读取 2.4G 设备电量",
+                                              rotates: true) { store.refreshWireless() }
                     HarborLayoutSwitcher(appearance: appearance, palette: appearance.palette)
                 }
                 HarborDeviceCollection(store: store, devices: store.wireless,
                                        palette: appearance.palette, layout: appearance.layout)
 
                 if !store.bluetooth.isEmpty {
-                    HarborSectionHeader("蓝牙设备", count: store.bluetooth.count)
+                    HarborSectionHeader("蓝牙设备", count: store.bluetooth.count) {
+                        HarborSectionActionButton(symbol: "arrow.clockwise",
+                                                  help: "重新读取蓝牙设备电量",
+                                                  rotates: true) { store.refreshBluetooth() }
+                    }
                     HarborDeviceCollection(store: store, devices: store.bluetooth,
                                            palette: appearance.palette, layout: appearance.layout,
                                            showMapping: false)

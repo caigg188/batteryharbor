@@ -155,6 +155,8 @@ final class DeviceStore: ObservableObject {
     @Published var reportInterval: Double = 3600
     @Published var autoStart = false
     @Published var autoStartNeedsApproval = false
+    /// The bundle itself cannot be registered as a login item (typically: not in /Applications).
+    @Published var autoStartUnavailable = false
     @Published var chargeReminderThreshold = 20
     @Published var panelScope: PanelDeviceScope = .all
 
@@ -220,6 +222,7 @@ final class DeviceStore: ObservableObject {
         assign(\.reportInterval, Preferences.interval)
         assign(\.autoStart, Preferences.autoStart)
         assign(\.autoStartNeedsApproval, LoginItem.needsApproval)
+        assign(\.autoStartUnavailable, LoginItem.isUnavailable)
         assign(\.chargeReminderThreshold, Preferences.chargeReminderThreshold)
         assign(\.panelScope, PanelDeviceScope(rawValue: Preferences.panelScope) ?? .all)
     }
@@ -397,6 +400,21 @@ final class DeviceStore: ObservableObject {
         appleBattery.refresh()
         reload()
     }
+    /// Section-level refresh: the two device families come from different subsystems
+    /// (HID receivers vs. CoreBluetooth / IOBluetooth), so they can be refreshed on their own.
+    func refreshWireless() {
+        engine.kick()
+        reload()
+    }
+    func refreshBluetooth() {
+        bluetoothBattery.refresh()
+        appleBattery.refresh()
+        reload()
+    }
+    func refreshDisplays() {
+        displayController.refreshControls()
+        reload()
+    }
     func refresh(_ device: UIDevice) {
         switch device.kind {
         case .wireless: engine.refresh(identity: device.id)
@@ -412,6 +430,10 @@ final class DeviceStore: ObservableObject {
         reload()
     }
     func setAutoStart(_ enabled: Bool) {
+        // Persist the intent first: the switch is bound to it, so it must never bounce back
+        // just because `SMAppService` needs a moment (or a trip to System Settings).
+        Preferences.autoStart = enabled
+        autoStart = enabled
         LoginItem.setEnabled(enabled)
         reload()
     }

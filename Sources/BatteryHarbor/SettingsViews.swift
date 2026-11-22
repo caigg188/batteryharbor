@@ -13,7 +13,7 @@ struct HarborAppearancePage: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborInk) private var ink
 
     var body: some View {
         ScrollView {
@@ -54,7 +54,7 @@ struct HarborAppearancePage: View {
                         symbol: { $0.symbol },
                         itemLabel: { $0.title },
                         tint: appearance.palette.selectionFill(for: scheme),
-                        height: 26,
+                        height: HarborType.segmentHeight,
                         compact: true)
             .help("预览优先：顶部一扇实时预览窗；精简：一行一项")
     }
@@ -64,11 +64,11 @@ struct HarborAppearancePage: View {
             resetAppearance()
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "arrow.counterclockwise").font(.system(size: 9, weight: .semibold))
-                Text("恢复默认").font(HarborType.chip)
+                Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .semibold))
+                Text("恢复默认")
             }
         }
-        .buttonStyle(HarborGlassButtonStyle(height: 26))
+        .buttonStyle(HarborGlassButtonStyle(height: HarborType.headerControlHeight))
         .help("港湾蓝 · 每台设备一行 · 无应用内壁纸 · 跟随系统外观")
     }
 
@@ -88,7 +88,7 @@ struct HarborAppearancePage: View {
             HarborMiniWindow(palette: appearance.palette, scheme: scheme, layout: appearance.layout,
                              devices: store.all, wash: appearance.wash, image: appearance.backgroundImage,
                              dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
-                             width: 430, height: 272)
+                             tone: appearance.backdropTone, width: 430, height: 272)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Circle().fill(Color.harborGreen).frame(width: 5, height: 5)
@@ -168,7 +168,7 @@ struct HarborAppearancePage: View {
                 HarborMiniWindow(palette: appearance.palette, scheme: scheme, layout: appearance.layout,
                                  devices: store.all, wash: appearance.wash, image: appearance.backgroundImage,
                                  dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
-                                 width: 392, height: 248)
+                                 tone: appearance.backdropTone, width: 392, height: 248)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(16)
@@ -293,7 +293,7 @@ struct HarborAppearancePage: View {
             VStack(spacing: 6) {
                 ZStack {
                     if let wash {
-                        wash.gradient
+                        HarborWashArtwork(wash: wash, detailed: false)
                     } else {
                         HarborColor.ink.opacity(0.05)
                     }
@@ -533,7 +533,7 @@ struct HarborAppearancePage: View {
                     .frame(width: 64, height: 36).clipped()
                     .overlay(Color.black.opacity(appearance.backgroundDim))
             } else if let wash = appearance.wash {
-                wash.gradient.frame(width: 64, height: 36)
+                HarborWashArtwork(wash: wash, detailed: false).frame(width: 64, height: 36)
             } else {
                 LinearGradient(colors: [appearance.palette.accent.opacity(0.22), HarborColor.innerGlass],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -577,7 +577,8 @@ struct HarborAppearancePage: View {
                 .font(HarborType.caption)
             Spacer(minLength: 0)
         }
-        .foregroundStyle(onPhoto ? Color.white.opacity(0.72) : HarborColor.secondary)
+        .foregroundStyle(ink.tertiary)
+        .shadow(color: ink.shadow, radius: 6, y: 1)
         .padding(.horizontal, 4)
     }
 }
@@ -700,12 +701,10 @@ struct HarborGeneralPage: View {
                                     width: 110)
                     }
                     HarborSettingsDivider()
-                    HarborSettingsRow(title: "登录时启动",
-                                      detail: store.autoStartNeedsApproval
-                                      ? "需要在系统设置的登录项中批准"
-                                      : "登录 macOS 后自动运行 BatteryHarbor") {
+                    HarborSettingsRow(title: "登录时启动", detail: autoStartDetail,
+                                      detailTint: autoStartNeedsAttention ? Color.harborAmberText : nil) {
                         HStack(spacing: 10) {
-                            if store.autoStartNeedsApproval {
+                            if store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart) {
                                 Button("打开系统设置") { store.openLoginItems() }
                                     .buttonStyle(HarborGlassButtonStyle(height: 24))
                             }
@@ -726,8 +725,23 @@ struct HarborGeneralPage: View {
         .scrollIndicators(.hidden)
     }
 
-    // MARK: grouping (05-C)
+    /// Why the login switch may not take effect right away. macOS owns the login item, so
+    /// the honest answer is either "on", "waiting for approval" or "this copy can't".
+    private var autoStartDetail: String {
+        if store.autoStartUnavailable && store.autoStart {
+            return "当前副本不在「应用程序」文件夹，系统无法登记登录项"
+        }
+        if store.autoStartNeedsApproval {
+            return "需要在系统设置的登录项中批准"
+        }
+        return store.autoStart ? "登录 macOS 后自动运行 BatteryHarbor" : "已关闭，不会随登录启动"
+    }
 
+    private var autoStartNeedsAttention: Bool {
+        store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart)
+    }
+
+    // MARK: grouping (05-C)
     private var groupingSection: some View {
         VStack(alignment: .leading, spacing: 9) {
             HarborSettingsSectionLabel(title: "侧栏分组", detail: "当前：\(appearance.grouping.detail)")
