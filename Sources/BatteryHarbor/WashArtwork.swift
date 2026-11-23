@@ -49,8 +49,27 @@ struct HarborWashArtwork: View {
     let wash: BackgroundWash
     /// Gallery tiles are too small for grain and vignette to read; they are skipped there.
     var detailed = true
+    /// Gallery tiles use the 640×400 crop, composed for a 1.6:1 slot.
+    var thumb = false
 
     var body: some View {
+        if let artwork = HarborWashAssets.image(for: wash, thumb: thumb) {
+            GeometryReader { geo in
+                Image(nsImage: artwork)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
+        } else {
+            painted
+        }
+    }
+
+    /// Fallback for a bare `swift build` binary without the .app resources, and the shape of
+    /// the artwork before it was graded: base field, blooms, one composition, vignette, grain.
+    private var painted: some View {
         GeometryReader { geo in
             let size = geo.size
             let unit = min(size.width, size.height)

@@ -382,6 +382,9 @@ if arguments.contains("--snapshot-demo") {
     let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
                                      mode: AppearanceMode(rawValue: argument(after: "--mode", fallback: "system")) ?? .system,
                                      wash: wash, pageStyle: pageStyle)
+    appearance.setBackgroundBlur(Double(argument(after: "--blur", fallback: "0")) ?? 0)
+    appearance.setBackgroundDim(Double(argument(after: "--dim",
+                                                fallback: String(Preferences.backgroundDimDefault))) ?? Preferences.backgroundDimDefault)
     let router = AppRouter(section: section)
     let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
         .environmentObject(appearance)

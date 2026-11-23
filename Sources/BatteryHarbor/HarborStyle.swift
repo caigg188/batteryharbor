@@ -144,14 +144,25 @@ struct HarborCustomBackground: View {
     }
 }
 
-/// A built-in gradient behind the whole window. The artwork itself carries the contrast
-/// budget for the cards that sit on top of it, so no extra scrim is layered on here.
+/// A built-in wallpaper behind the whole window. The artwork carries its own contrast budget
+/// (graded black point, vignette, grain), so no extra scrim is layered on; the blur and dim
+/// the user set in the gallery apply here exactly as they do to a custom photo.
 struct HarborWashBackground: View {
     let wash: BackgroundWash
+    var blur: Double = 0
+    var dim: Double = 0
 
     var body: some View {
-        HarborWashArtwork(wash: wash)
-            .ignoresSafeArea()
+        GeometryReader { geo in
+            HarborWashArtwork(wash: wash)
+                // Overscan so a heavy blur never fades the window edges.
+                .frame(width: geo.size.width + blur * 2, height: geo.size.height + blur * 2)
+                .offset(x: -blur, y: -blur)
+                .blur(radius: blur)
+                .overlay(Color.black.opacity(dim))
+        }
+        .clipped()
+        .ignoresSafeArea()
     }
 }
 
@@ -167,7 +178,7 @@ struct HarborGlass: ViewModifier {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.harborMaterialOnly) private var materialOnly
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborOnBackdrop) private var onBackdrop
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -180,10 +191,10 @@ struct HarborGlass: ViewModifier {
                         .fill(.clear)
                         .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
                         .overlay {
-                            // A light veil keeps dark wallpapers from turning the card
-                            // into a dark sheet while still letting the photo show.
-                            shape.fill(HarborColor.surface.opacity(onPhoto
-                                                                   ? (scheme == .dark ? 0.18 : 0.26)
+                            // Over a wallpaper the veil has to be heavier than usual: a bright
+                            // photo behind 0.18 of surface turns white ink into grey soup.
+                            shape.fill(HarborColor.surface.opacity(onBackdrop
+                                                                   ? (scheme == .dark ? 0.34 : 0.40)
                                                                    : (scheme == .dark ? 0.24 : 0.32)))
                         }
                         .overlay {
@@ -200,19 +211,19 @@ struct HarborGlass: ViewModifier {
                     // Without this the dark pages render as flat grey plastic.
                     ZStack {
                         shape.fill(HarborColor.surface.opacity(scheme == .dark
-                                                               ? (onPhoto ? 0.72 : 0.60)
-                                                               : (onPhoto ? 0.86 : 0.82)))
+                                                               ? (onBackdrop ? 0.74 : 0.60)
+                                                               : (onBackdrop ? 0.88 : 0.82)))
                         shape.fill(Color.white.opacity(scheme == .dark ? 0.04 : 0.08))
                     }
                 } else {
                     ZStack {
                         shape.fill(.ultraThinMaterial)
-                        // Over a photo the card has to stay readable but still show the
-                        // scene: a thinner veil than the opaque-window treatment.
-                        shape.fill(HarborColor.surface.opacity(onPhoto
-                                                               ? (scheme == .dark ? 0.16 : 0.20)
+                        // Over a wallpaper the card keeps its glass but carries a heavier
+                        // veil, so the scene shows through without washing the ink out.
+                        shape.fill(HarborColor.surface.opacity(onBackdrop
+                                                               ? (scheme == .dark ? 0.32 : 0.36)
                                                                : (scheme == .dark ? 0.22 : 0.30)))
-                        shape.fill(tint.opacity(onPhoto
+                        shape.fill(tint.opacity(onBackdrop
                                                 ? (scheme == .dark ? tintOpacity * 0.14 : tintOpacity * 0.18)
                                                 : (scheme == .dark ? tintOpacity * 0.32 : tintOpacity)))
                     }
@@ -249,7 +260,7 @@ struct HarborPaper: ViewModifier {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.harborMaterialOnly) private var materialOnly
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborOnBackdrop) private var onBackdrop
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -257,7 +268,7 @@ struct HarborPaper: ViewModifier {
     /// has to stay a card: at the old 0.52 in dark mode a bright photo turned it pale grey
     /// while the ink stayed light, which is exactly the unreadable state this fixes.
     private var veil: Double {
-        if onPhoto { return scheme == .dark ? 0.80 : 0.84 }
+        if onBackdrop { return scheme == .dark ? 0.80 : 0.84 }
         return scheme == .dark ? 0.56 : 0.72
     }
 
@@ -270,7 +281,7 @@ struct HarborPaper: ViewModifier {
                         shape.fill(base)
                     } else if materialOnly {
                         // Offscreen snapshots cannot composite a material.
-                        shape.fill(base.opacity(onPhoto ? (scheme == .dark ? 0.88 : 0.92) : 0.90))
+                        shape.fill(base.opacity(onBackdrop ? (scheme == .dark ? 0.88 : 0.92) : 0.90))
                         shape.fill(Color.white.opacity(scheme == .dark ? 0.03 : 0.04))
                     } else {
                         shape.fill(.ultraThinMaterial)
@@ -482,7 +493,7 @@ struct HarborRing: View {
 struct HarborGlassButtonStyle: ButtonStyle {
     var tint: Color = .white
     var height: CGFloat = 30
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborOnBackdrop) private var onBackdrop
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -492,9 +503,9 @@ struct HarborGlassButtonStyle: ButtonStyle {
             .frame(height: height)
             .background {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(HarborColor.surface.opacity(onPhoto ? 1 : 0.96))
+                    .fill(HarborColor.surface.opacity(onBackdrop ? 1 : 0.96))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(tint.opacity(onPhoto ? 0.04 : 0.10)))
+                        .fill(tint.opacity(onBackdrop ? 0.04 : 0.10)))
                     .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
             }
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -725,7 +736,7 @@ struct HarborSegmented<Item: Hashable>: View {
     @Namespace private var pill
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.harborOnPhoto) private var onPhoto
+    @Environment(\.harborOnBackdrop) private var onBackdrop
 
     var body: some View {
         HStack(spacing: 2) {
@@ -760,7 +771,7 @@ struct HarborSegmented<Item: Hashable>: View {
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(onPhoto ? HarborColor.surface.opacity(0.86)
+            .fill(onBackdrop ? HarborColor.surface.opacity(0.86)
                           : HarborColor.ink.opacity(scheme == .dark ? 0.10 : 0.055)))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .strokeBorder(HarborColor.hairline, lineWidth: 1))

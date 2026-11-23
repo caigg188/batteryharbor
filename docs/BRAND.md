@@ -121,20 +121,35 @@ BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自�
 
 ### 四款内置壁纸
 
-四款都是「有地平线的风景」，因为地平线是唯一在 100×62 的画廊缩略图、392×248 的预览窗和
-1000×800 的主窗口三个尺度上都还能读出来的结构。统一配方（`HarborWashArtwork`）：
+四款是**成片**，不是画出来的渐变：晨雾（珍珠丝缎）、深海（青玻璃）、沙丘（雾中沙脊）、
+极夜（极光雪原）。前两款与最后一款由生图模型出画面（Qwen Image 3.0 Pro / Gemini 3 Pro Image），
+沙丘是水墨方向（GPT Image 2），四张来自三个模型，靠一条统一调色管线洗成一套。
 
-1. 四段基色渐变（`BackgroundWash.baseGradient`）；
-2. 2–3 个大光晕（`blooms`，半径按短边归一化）；
-3. 一处构图：晨雾的雾带与水线、深海的三道光柱、沙丘的三道沙脊、极夜的极光帘与雪原；
-4. 暗角 + 6% 胶片颗粒（`HarborGrain`，128×128 确定性噪点平铺，同时压住 8bit 渐变的色带）。
+**调色管线**（`design/wallpaper-directions/grade.swift`，可复现）：Lanczos 放大到 2560×1707 →
+曝光 / 对比 / 饱和 → 通道级白平衡（浅色两款暖 +2%、深色两款冷 −1.4%）→ 胶片曲线（黑位抬到
+0.020–0.028、白位滚到 0.970–0.986）→ 高光光晕（26px 模糊回叠 28%）→ 暗角 0.24–0.46 →
+确定性胶片颗粒（soft-light 1.6–2.1%）→ 微对比（unsharp 2.2 / 0.42）。**黑位与高光滚降是四张能
+成为一套的关键**：真实胶片不会到纯黑纯白，抬黑之后四张的「空气感」才一致。
 
-光源一律用 `.plusLighter` 叠加，读起来是「光」而不是「颜料」。极光帘由 26 + 20 条竖条沿三次曲线
-排布后整体模糊得到，不是一条平滑飘带。
+**资产**：`Assets/Wallpapers/wallpaper-<wash>.heic`（2560×1707，q0.85）与
+`wallpaper-<wash>-thumb.heic`（640×400，1.4× 中心裁切，给 100×62 的画廊格用）。八张合计 1.3 MB。
+`HarborWashAssets` 懒加载并缓存：只有当前选中的壁纸会读全尺寸图，画廊只读缩略图。
+
+**回退**：`swift build` 出来的裸二进制没有 bundle 资源，`HarborWashArtwork` 会自动退回
+程序化绘制（`baseGradient` + `blooms` + 构图 + 暗角 + 颗粒），保证开发态不空屏。
+
+- **明度**：`BackgroundWash.nominalLuminance` 记录四张的实测均值（0.73 / 0.12 / 0.78 / 0.31），
+  乘上用户设的暗度得到有效亮度，> 0.40 判浅色（深字 + 白色光晕），否则白字 + 黑阴影。
+  所以把浅色壁纸的暗度拉到 0.7 时，界面会自动翻成白字。
+- **模糊与暗度对内置壁纸同样生效**：`HarborWashBackground` 现在接受 blur / dim，带 overscan
+  防止大模糊时窗口边缘发虚。默认暗度 `Preferences.backgroundDimDefault = 0.18`（成片已经压过，
+  不需要再盖 30%）。
 
 - 侧栏跟随壁纸：有壁纸时侧栏不再用 `NSVisualEffectView`（它采样的是窗口背后的桌面，会把壁纸压成灰），
   改成一层着色片 —— 浅色背景 `white 0.55`、深色背景 `black 0.42`，颜色随背景明度切换，所以沙丘的
   侧栏是暖奶油色、深海的是冷墨蓝。
+- **卡片在有壁纸时加厚**：`harborOnBackdrop` 为真时 `harborCard` 的覆盖度提到 0.80 / 0.84
+  （玻璃 0.32 / 0.36）。深色模式下浅色壁纸不再把卡片洗成灰汤。
 - 自定义图片：外观页选图，复制到 `~/Library/Application Support/BatteryHarbor/Background.<ext>`，
   路径与模糊 / 暗度写入 `UserDefaults`；原图移动或删除不影响。`HarborCustomBackground` 负责
   `scaledToFill`、模糊、暗度和品牌色渐变。

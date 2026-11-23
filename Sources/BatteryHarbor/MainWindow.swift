@@ -33,7 +33,9 @@ struct MainWindowView: View {
                                        dim: appearance.backgroundDim,
                                        palette: appearance.palette)
             } else if let wash = appearance.wash {
-                HarborWashBackground(wash: wash)
+                HarborWashBackground(wash: wash,
+                                     blur: appearance.backgroundBlur,
+                                     dim: appearance.backgroundDim)
             }
             HStack(spacing: 0) {
                 HarborSidebar(store: store, appearance: appearance, router: router)
@@ -51,7 +53,7 @@ struct MainWindowView: View {
             }
         }
         .background(HarborColor.canvas)
-        .environment(\.harborOnPhoto, appearance.needsLightInk)
+        .environment(\.harborOnBackdrop, appearance.hasBackground)
         .environment(\.harborInk, inkSet)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: appearance.grouping) { _, _ in

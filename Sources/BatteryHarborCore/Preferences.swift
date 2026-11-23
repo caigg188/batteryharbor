@@ -140,10 +140,13 @@ public enum Preferences {
         }
         set { UserDefaults.standard.set(newValue, forKey: backgroundBlurKey) }
     }
+    /// The shipped wallpapers are already graded dark, so the default veil is light.
+    public static let backgroundDimDefault: Double = 0.18
+
     public static var backgroundDim: Double {
         get {
             UserDefaults.standard.object(forKey: backgroundDimKey) == nil
-                ? 0.30 : UserDefaults.standard.double(forKey: backgroundDimKey)
+                ? backgroundDimDefault : UserDefaults.standard.double(forKey: backgroundDimKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: backgroundDimKey) }
     }

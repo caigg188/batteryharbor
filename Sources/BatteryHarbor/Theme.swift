@@ -30,7 +30,7 @@ extension NSColor {
     }
 }
 
-private struct HarborOnPhotoKey: EnvironmentKey {
+private struct HarborOnBackdropKey: EnvironmentKey {
     static let defaultValue = false
 }
 
@@ -73,11 +73,12 @@ private struct HarborInkKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// True while a custom photo is behind the window; page-level chrome switches to
-    /// white ink so titles and section labels stay readable over the photo.
-    var harborOnPhoto: Bool {
-        get { self[HarborOnPhotoKey.self] }
-        set { self[HarborOnPhotoKey.self] = newValue }
+    /// True while any wallpaper (photo or built-in wash) is behind the window. Cards and
+    /// controls use it to raise their veil: over a bright wallpaper in dark mode a 0.56
+    /// surface turns into grey soup, so the content layer has to be more opaque than usual.
+    var harborOnBackdrop: Bool {
+        get { self[HarborOnBackdropKey.self] }
+        set { self[HarborOnBackdropKey.self] = newValue }
     }
 
     /// Ink for anything drawn directly on the page background rather than inside a card.
@@ -325,12 +326,22 @@ enum BackgroundWash: String, CaseIterable, Identifiable {
     }
 
     /// Dark washes need white page ink; light ones keep the normal ink.
-    var isDark: Bool {
+    var isDark: Bool { nominalLuminance < 0.40 }
+
+    /// Measured mean luminance of the shipped artwork. Used to pick the ink when the user
+    /// dims a light wallpaper far enough that it starts behaving like a dark one.
+    var nominalLuminance: Double {
         switch self {
-        case .dawn, .dune: return false
-        case .deepSea, .polar: return true
+        case .dawn: return 0.73
+        case .deepSea: return 0.12
+        case .dune: return 0.78
+        case .polar: return 0.31
         }
     }
+
+    /// Bundled 2560×1707 artwork and its 640×400 gallery crop.
+    var artworkName: String { "wallpaper-\(rawValue)" }
+    var thumbnailName: String { "wallpaper-\(rawValue)-thumb" }
 
     /// The base field: four stops along one axis. Everything else is light on top of it.
     var baseGradient: LinearGradient {
@@ -553,7 +564,7 @@ final class AppearanceStore: ObservableObject {
         self.backgroundImage = nil
         self.backgroundPath = nil
         self.backgroundBlur = persist ? Preferences.backgroundBlur : 0
-        self.backgroundDim = persist ? Preferences.backgroundDim : 0.30
+        self.backgroundDim = persist ? Preferences.backgroundDim : Preferences.backgroundDimDefault
         if let previewBackground {
             self.backgroundImage = previewBackground
             self.backgroundLuminance = previewBackground.harborLuminance()
@@ -579,15 +590,21 @@ final class AppearanceStore: ObservableObject {
     var hasBackground: Bool { backgroundImage != nil || wash != nil }
 
     /// The tone of whatever is behind the window. For a photo it comes from the measured
-    /// luminance, dimmed by the same amount the view applies, so the ink follows the actual
-    /// backdrop instead of assuming every photo is dark.
+    /// luminance; for a built-in wash from the artwork's known luminance. Both are dimmed by
+    /// the same amount the view applies, so the ink follows the actual backdrop instead of
+    /// assuming every image is dark.
     var backdropTone: BackdropTone {
-        guard backgroundImage != nil else {
-            return (wash?.isDark ?? false) ? .dark : .light
+        let luminance: Double
+        if backgroundImage != nil {
+            luminance = backgroundLuminance
+        } else if let wash {
+            luminance = wash.nominalLuminance
+        } else {
+            return .light
         }
-        let effective = backgroundLuminance * (1 - backgroundDim)
+        let effective = luminance * (1 - backgroundDim)
         // 0.40, not 0.50: with the header scrim in place the dark-ink path is safe from here
-        // up, while white ink on a mid-grey photo is the case that actually fails.
+        // up, while white ink on a mid-grey backdrop is the case that actually fails.
         return effective > 0.40 ? .light : .dark
     }
 

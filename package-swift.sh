@@ -92,6 +92,10 @@ icon_source="${project_dir}/Assets/AppIcon.icns"
 menu_icon_source="${project_dir}/Assets/MenuBarIcon.png"
 [[ -f "${menu_icon_source}" ]] && cp "${menu_icon_source}" "${bundle}/Contents/Resources/MenuBarIcon.png"
 
+# Built-in wallpapers: four graded 2560×1707 HEICs plus their 640×400 gallery crops.
+wallpapers="${project_dir}/Assets/Wallpapers"
+[[ -d "${wallpapers}" ]] && cp -R "${wallpapers}" "${bundle}/Contents/Resources/Wallpapers"
+
 # Device category glyphs (Harbor Blue), one PNG per category.
 device_icons="${project_dir}/Assets/DeviceIcons"
 [[ -d "${device_icons}" ]] && cp -R "${device_icons}" "${bundle}/Contents/Resources/DeviceIcons"

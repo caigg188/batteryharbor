@@ -77,7 +77,7 @@ struct HarborAppearancePage: View {
         appearance.setLayout(.list)
         appearance.clearAnyBackground()
         appearance.setBackgroundBlur(0)
-        appearance.setBackgroundDim(0.30)
+        appearance.setBackgroundDim(Preferences.backgroundDimDefault)
         appearance.setMode(.system)
     }
 
@@ -230,7 +230,7 @@ struct HarborAppearancePage: View {
 
     private var wallpaperGallery: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HarborSettingsSectionLabel(title: "应用内壁纸", detail: "四张内置渐变，或用自己的图片")
+            HarborSettingsSectionLabel(title: "应用内壁纸", detail: "四款内置壁纸，或用自己的图片")
             VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 10) {
                     wallpaperTile(wash: nil)
@@ -293,7 +293,7 @@ struct HarborAppearancePage: View {
             VStack(spacing: 6) {
                 ZStack {
                     if let wash {
-                        HarborWashArtwork(wash: wash, detailed: false)
+                        HarborWashArtwork(wash: wash, detailed: false, thumb: true)
                     } else {
                         HarborColor.ink.opacity(0.05)
                     }
@@ -503,7 +503,7 @@ struct HarborAppearancePage: View {
 
     private var wallpaperSummary: String {
         if appearance.backgroundImage != nil { return "已使用自己的图片" }
-        if let wash = appearance.wash { return "内置渐变 · \(wash.title)" }
+        if let wash = appearance.wash { return "内置壁纸 · \(wash.title)" }
         return "给主界面铺一张图，卡片与侧栏保留玻璃质感"
     }
 
@@ -533,7 +533,8 @@ struct HarborAppearancePage: View {
                     .frame(width: 64, height: 36).clipped()
                     .overlay(Color.black.opacity(appearance.backgroundDim))
             } else if let wash = appearance.wash {
-                HarborWashArtwork(wash: wash, detailed: false).frame(width: 64, height: 36)
+                HarborWashArtwork(wash: wash, detailed: false, thumb: true)
+                    .frame(width: 64, height: 36)
             } else {
                 LinearGradient(colors: [appearance.palette.accent.opacity(0.22), HarborColor.innerGlass],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
