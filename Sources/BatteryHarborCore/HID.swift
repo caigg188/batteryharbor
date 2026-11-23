@@ -66,8 +66,16 @@ public final class HIDChannel {
     /// Polled while waiting for a reply, so a shutdown does not have to wait out a timeout.
     public var isCancelled: (() -> Bool)?
 
-    public init(device: IOHIDDevice) {
+    // The support export must stay redacted even when a shell has BB_DEBUG set.
+    private let rawLogging: Bool
+
+    public convenience init(device: IOHIDDevice) {
+        self.init(device: device, rawLogging: true)
+    }
+
+    init(device: IOHIDDevice, rawLogging: Bool) {
         self.device = device
+        self.rawLogging = rawLogging
         IOHIDDeviceRegisterInputReportCallback(device, buffer, 1024, { context, result, _, _, reportID, pointer, length in
             guard let context else { return }
             let channel = Unmanaged<HIDChannel>.fromOpaque(context).takeUnretainedValue()
@@ -86,7 +94,7 @@ public final class HIDChannel {
         guard result == kIOReturnSuccess, length > 0, length <= 1024 else { return }
         if !allowedInputReports.isEmpty && !allowedInputReports.contains(reportID) { return }
         let data = Data(bytes: pointer, count: length)
-        if ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
+        if rawLogging, ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
             FileHandle.standardError.write("frame id=\(String(format: "%02x", reportID)) len=\(length) \(data.map { String(format: "%02x", $0) }.joined(separator: " "))\n".data(using: .utf8)!)
         }
         inputHandler?(reportID, data)

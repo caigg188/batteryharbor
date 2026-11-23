@@ -330,6 +330,12 @@ extension AppDelegate: NSWindowDelegate {
 
 
 let arguments = CommandLine.arguments
+if arguments.contains("--receiver-support") {
+    // Do not fall through to a legacy diagnostic or the app on invalid support arguments.
+    let operands = arguments.dropFirst()
+    exit(ReceiverSupportCommand.run(operands.first == "--receiver-support" ? Array(operands.dropFirst()) : [],
+                                    appVersion: appVersion))
+}
 if arguments.contains("--version") {
     print(appVersion)
     exit(0)
@@ -511,7 +517,7 @@ if arguments.contains("--ddc") {
 }
 if arguments.contains("--probe") {
     // Protocol diagnostic for Logitech receivers: walk every slot, print the battery-related
-    // feature indices and their raw replies. Read-only; meant for issue reports.
+    // feature indices and their raw replies. Read-only; local debugging only.
     let devices = HIDEnumerator.all()
     guard let device = devices.first(where: { ReceiverTable.kind(for: $0.info) == .logitech }) else {
         print("no logitech receiver"); exit(1)

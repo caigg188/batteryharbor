@@ -30,7 +30,7 @@ public struct HIDDeviceInfo: Equatable, Sendable {
     }
 }
 
-public enum ReceiverKind: Sendable {
+public enum ReceiverKind: String, Sendable {
     case none, qhw, logitech, yjx, aulaF75, aulaSC580, razer, keychron
     case glorious, steelSeries, compx, mchose, atkKeyboard, asusMouse, asusOmni, keychronLink
     case endgameGear, vaxee, nordicDongle, pmo
@@ -63,6 +63,12 @@ public struct ReceiverProfile: Equatable, Sendable {
 public enum ReceiverTable {
     public static func kind(for device: HIDDeviceInfo) -> ReceiverKind {
         profile(for: device)?.kind ?? .none
+    }
+
+    static func isASUSOmniBatteryInterface(_ device: HIDDeviceInfo) -> Bool {
+        device.isUSB && device.vendorID == 0x0b05 && device.productID == 0x1ace
+            && device.interfaceNumber == 2 && device.usagePage == 0xff00 && device.usage == 2
+            && HIDReportMatcher.matches(device.reportDescriptor, reportID: 2, mainTag: 9, payloadLength: 63)
     }
 
     /// A vendor HID collection whose product name says "receiver"/"dongle" but that no protocol

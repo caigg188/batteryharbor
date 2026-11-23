@@ -14,14 +14,18 @@ struct ReceiverSource {
     let enumerate: () -> [ReceiverEndpoint]
     let inputAccess: () -> IOHIDAccessType
 
-    static var system: Self {
+    static var system: Self { system(rawLogging: true) }
+
+    static func system(rawLogging: Bool) -> Self {
         Self(enumerate: {
             HIDEnumerator.all().map { device in
                 var entryID: UInt64 = 0
                 let service = IOHIDDeviceGetService(device.handle)
                 let generation = service != 0 && IORegistryEntryGetRegistryEntryID(service, &entryID) == kIOReturnSuccess
                     ? entryID : nil
-                return ReceiverEndpoint(info: device.info, generation: generation) { HIDChannel(device: device.handle) }
+                return ReceiverEndpoint(info: device.info, generation: generation) {
+                    HIDChannel(device: device.handle, rawLogging: rawLogging)
+                }
             }
         }, inputAccess: {
             IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)

@@ -82,6 +82,8 @@ public final class BatteryEngine: @unchecked Sendable {
     private let preferences: ReceiverPreferences
     private let publisher: any ReceiverPowerSourceSink
     private let clock: ReceiverClock
+    /// Set only in an isolated, one-pass support session; never inherits live preferences.
+    private let supportSlot: UInt8?
     private var known: [String: (physical: String, name: String, category: String)] = [:]
     private var samples: [String: DeviceSample] = [:]
     private var observations: [String: WirelessObservation] = [:]
@@ -125,10 +127,9 @@ public final class BatteryEngine: @unchecked Sendable {
     public static let tickInterval: TimeInterval = 1
     /// App-level query budget per pass. IOKit calls already in the driver may overrun it.
     public static let passBudget: TimeInterval = 2
-    public var diagnostic = false
     /// Completed passes over the HID device list, exposed so the scan cadence can be checked.
     public var scanCount: Int { lock.lock(); defer { lock.unlock() }; return scans }
-    /// Read from the UI and the diagnostics writer, so it lives behind the lock too.
+    /// The current Input Monitoring access, independent of any specific read failure.
     public var hidAccess: IOHIDAccessType { lock.withLock { access } }
 
     /// May be true before a multi-slot receiver has yielded any individual device row.
@@ -139,16 +140,16 @@ public final class BatteryEngine: @unchecked Sendable {
     public var snapshot: [WirelessRow] { lock.lock(); defer { lock.unlock() }; return rows }
 
     public convenience init() {
-        self.init(source: .system, preferences: .system, publisher: PowerSourcePublisher(), diagnostic: false)
+        self.init(source: .system, preferences: .system, publisher: PowerSourcePublisher())
     }
 
     init(source: ReceiverSource, preferences: ReceiverPreferences, publisher: any ReceiverPowerSourceSink,
-         clock: ReceiverClock = .system, diagnostic: Bool = true) {
+         clock: ReceiverClock = .system, supportSlot: UInt8? = nil) {
         self.source = source
         self.preferences = preferences
         self.publisher = publisher
         self.clock = clock
-        self.diagnostic = diagnostic
+        self.supportSlot = supportSlot
         let initialAccess = source.inputAccess()
         lastAccess = initialAccess
         access = initialAccess
@@ -210,14 +211,39 @@ public final class BatteryEngine: @unchecked Sendable {
         }
         // Listener channels stay open across passes; close them on the scan thread (the thread
         // that scheduled them) before dropping the references.
-        for channel in listeners.values { channel.close() }
-        listeners.removeAll()
+        closeListeners()
         for key in published.keys { publisher.withdraw(identity: key) }
         published.removeAll()
         lock.withLock {
             observations.removeAll()
             receiverProblems.removeAll()
             running = false
+        }
+    }
+
+    private func closeListeners() {
+        for channel in listeners.values { channel.close() }
+        listeners.removeAll()
+    }
+
+    /// Run a single step and keep the result solely as a shareable typed summary.
+    /// The caller owns this engine and supplies only endpoints for the selected receiver.
+    func captureSupportReading(physical: String, slot: UInt8) -> ReceiverSupportReport.Reading {
+        precondition(supportSlot == slot)
+        defer { closeListeners() }
+        pollOnce()
+        let id = logicalID(physical, Int(slot))
+        return lock.withLock {
+            let row = rows.first { $0.id == id }
+            let observed = observations[id]
+            let completed = jobs[physical]?.requestedFullSweep == false
+            return ReceiverSupportReport.Reading(
+                slot: slot, outcome: completed ? .completed : .budgetLimited,
+                peripheralLink: row?.peripheralLink ?? observed?.link ?? .unconfirmed,
+                availability: row?.readingAvailability ?? .unavailable,
+                issue: row?.readIssue ?? receiverProblems[physical]?.issue ?? observed?.problem?.issue,
+                percent: row?.sample?.percent, charging: row?.sample?.charging,
+                full: row?.sample?.full, approximate: row?.sample?.approximate)
         }
     }
 
@@ -429,7 +455,7 @@ public final class BatteryEngine: @unchecked Sendable {
 
         publishCurrentRows(present: present)
 
-        if ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
+        if supportSlot == nil, ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
             FileHandle.standardError.write("scan: \(devices.count) devices, present=\(present)\n".data(using: .utf8)!)
         }
     }
@@ -672,9 +698,7 @@ public final class BatteryEngine: @unchecked Sendable {
                 paired = ASUS.pairedKeyboard(data, reportID: 1); return paired != nil
             }
             if let paired, let keyboard = enumerated.first(where: {
-                $0.info.physicalID == physical && $0.info.interfaceNumber == 2 && $0.info.usagePage == 0xff00
-                    && $0.info.usage == 2
-                    && HIDReportMatcher.matches($0.info.reportDescriptor, reportID: 2, mainTag: 9, payloadLength: 63)
+                $0.info.physicalID == physical && ReceiverTable.isASUSOmniBatteryInterface($0.info)
             }) {
                 let keyboardChannel = BudgetedReceiverChannel(makeChannel(keyboard, reports: [2]), budget: budget)
                 if keyboardChannel.open() {
@@ -915,6 +939,9 @@ public final class BatteryEngine: @unchecked Sendable {
     }
 
     private func logitechSweep(physical: String, targets: Set<String>) -> LogitechSweep {
+        if let supportSlot {
+            return LogitechSweep(remainingSlots: [supportSlot][...], knownSlots: [supportSlot])
+        }
         // Start with previously identified devices, then visit the remaining physical slots.
         let knownSlots = lock.withLock {
             known.keys.filter { Self.physicalID(of: $0) == physical }
@@ -942,7 +969,7 @@ public final class BatteryEngine: @unchecked Sendable {
                 // Battery is useful even if the optional name/type lookup cannot finish in
                 // this pass. Preserve the previous name if it is already known.
                 let previous = lock.withLock { known[identity] }
-                let device = budget.remaining >= hidppWindow(timeout: timeout)
+                let device = supportSlot == nil && budget.remaining >= hidppWindow(timeout: timeout)
                     ? logitechDevice(channel, slot: slot, identity: identity, timeout: timeout) : nil
                 store(reading, physical: physical, slot: Int(slot),
                       name: device?.name ?? previous?.name ?? "Logitech 设备 \(slot)",
@@ -1214,14 +1241,11 @@ public final class BatteryEngine: @unchecked Sendable {
                                       peripheralLink: link, readingAvailability: availability, readIssue: issue,
                                       mapped: mapped, published: isPublished, selectable: !unrecognized, fresh: fresh))
         }
-        if ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
+        if supportSlot == nil, ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
             FileHandle.standardError.write("rows: known=\(knownCopy.count) result=\(result.count)\n".data(using: .utf8)!)
         }
-        // Persistence and the diagnostics snapshot only change when the rows do; doing that
-        // work on every pass is pure churn.
-        guard publishRows(result) else { return }
-        persist()
-        if !diagnostic { writeDiagnostics() }
+        // Save the normal cache only on changed rows. Never write a support report here.
+        if publishRows(result) { persist() }
     }
 
     /// Publishes the rows and reports whether they differ from the previously published set.
@@ -1293,36 +1317,6 @@ public final class BatteryEngine: @unchecked Sendable {
         preferences.defaults.set(samplesOut, forKey: Preferences.samplesKey)
     }
 
-    private func writeDiagnostics() {
-        let directory = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/BatteryHarbor", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let report: [String: Any] = [
-            "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0",
-            "time": clock.date().timeIntervalSince1970,
-            "hidAccess": Int(hidAccess.rawValue),
-            "devices": snapshot.map { row -> [String: Any] in
-                var entry: [String: Any] = ["identity": row.id, "physical": row.physical, "name": row.name,
-                                            "category": row.category, "status": row.status,
-                                            "connected": row.connected, "fresh": row.fresh, "mapped": row.mapped,
-                                             "receiverPresent": row.receiverPresent, "peripheralLink": row.peripheralLink.rawValue,
-                                             "readingAvailability": row.readingAvailability.rawValue]
-                if let issue = row.readIssue { entry["readIssue"] = issue.rawValue }
-                if let sample = row.sample {
-                    if let percent = sample.percent { entry["percent"] = percent }
-                    if let charge = sample.charge.label { entry["charge"] = charge }
-                    if let charging = sample.charging { entry["charging"] = charging }
-                    if let full = sample.full { entry["full"] = full }
-                    entry["updated"] = sample.updated.timeIntervalSince1970
-                }
-                return entry
-            },
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted]) {
-            // Atomic: a support snapshot should never be readable half-written.
-            try? data.write(to: directory.appendingPathComponent("diagnostics.json"), options: .atomic)
-        }
-    }
 }
 
 private extension NSLock {

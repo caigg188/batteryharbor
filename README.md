@@ -33,7 +33,7 @@
 - **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 与报告描述符匹配协议，只发只读查询。
 - **蓝牙外设**：BLE Battery Service `0x180F / 0x2A19`；AirPods / Beats 的左 / 右 / 盒电量由 `system_profiler` 补齐。只展示，不映射。
 - **系统电量映射**：每台 2.4G 设备行尾一枚状态徽标，右键菜单切换，把读数发布到 macOS 配件电源列表。
-- **未识别也能报**：无协议实现的接收器显示占位行，配合 `--hid` 把 `VID:PID` 与描述符发 issue。
+- **未识别也能报**：无协议实现的接收器显示占位行；可用 [`--receiver-support`](#usb-接收器支持报告) 生成单个 USB 接收器的元数据报告，核对后随 issue 提交。
 - **刷新策略**：30 分钟 / 1 小时 / 2 小时 / 3 小时，支持单设备、单分组（显示器 / 2.4G / 蓝牙）与全部刷新；2.4G 查询失败按 60→120 秒退避重试。应用每轮安排最多 2 秒的查询等待，未完成的 Logitech 探测下轮继续；已进入驱动的同步调用不保证在此限时内返回。
 - **设备管理**：右键重命名或删除；在线删除后可重新扫描，离线删除后等真正重连才恢复。
 
@@ -205,21 +205,43 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 
 ## 命令行
 
+### USB 接收器支持报告
+
+`--receiver-support` 每次只为一个 USB 接收器收集报告，不扫描 BLE 或 DDC。以下以 Logitech `046d:c53f` 为例：
+
 ```sh
 APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 
-$APP --version                  # 版本
-$APP --dump 12                  # 等 12 秒，输出设备快照 JSON
-$APP --hid                      # 枚举 HID 接口与协议识别结果
-$APP --ble 8                    # 列出已连接 BLE 设备的 GATT 服务与可读特征
-$APP --keychron                 # Keychron Link 接收器只读诊断
-$APP --pmo                      # PMO80 2.4G 接收器电池探测
-$APP --ddc                      # 显示器、DDC 通道与 IORegistry 细节
-$APP --probe                    # 罗技接收器逐槽位特性表与原始回包
-$APP --diagnose-permissions     # 权限状态
+"$APP" --receiver-support list                                    # 只列候选 VID:PID 和同型号数量
+"$APP" --receiver-support preview 046d:c53f                       # 只将这一个接收器的元数据输出到 stdout
+"$APP" --receiver-support preview 046d:c53f 1                     # 加槽号才尝试只读查询
+"$APP" --receiver-support export receiver-report.json 046d:c53f 1  # 核对 JSON，再决定是否保存
 ```
 
-调试原始 HID 帧：`BB_DEBUG=1 $APP --dump 5 2>hid.log`
+- `list` 和不带槽号的 `preview` / `export` 都不打开 HID 接口。候选列表没找到目标时，可以直接指定已知的 VID:PID。同一 VID:PID 有多个接收器，或无法区分物理位置时，不会猜选；断开其他同型号接收器后再试。
+- 不指定槽号就只收集元数据。指定槽号也只会尝试现有的只读电量查询：Logitech 用 `1`…`6`，且仅查询选定槽；其他单设备协议用 `0`。未知协议或无法核实的接口只给元数据，不尝试查询。多个接口都匹配时请省略槽号，工具不会任选一个接口打开。
+- `preview` 只输出到 stdout，不写文件。`export` 收集同样的信息，并显示将要写入的精确 JSON；只有在终端明确键入 `yes` 才创建新文件。确认只控制写文件，不控制此前的采集。`export` 不会覆盖已有文件，也不会自动上传。省略最后的槽号可只导出元数据。
+
+报告只包含版本信息、输入监控状态、VID/PID、接口号与 Usage Page / Usage、协议、标准 HID 电量字段的逻辑最大值、按方向列出的报告 ID 与有效载荷位数（不计 ID 前缀），以及选定槽位的读数或类型化失败。不包含用户设置的设备名、序列号或 UUID、IORegistry ID 或 USB 地址、路径、时间戳、原始报告描述符、其他外设数据或原始帧。核对后，只在需要时手动分享这份报告。
+
+### 本地调试（输出不可直接分享）
+
+以下命令仍可在本地使用。**不要把 `--dump`、`--hid`（含 `--hid --descriptors`）、`--ble`、`--probe`、`--ddc` 或 `BB_DEBUG` 的输出直接贴到公开报告中。** 它们可能包含全设备信息、标识符、描述符或原始帧。
+
+```sh
+"$APP" --version                  # 版本
+"$APP" --dump 12                  # 等 12 秒，输出设备快照 JSON
+"$APP" --hid                      # 枚举 HID 接口与协议识别结果
+"$APP" --hid --descriptors        # 另打印完整 HID 报告描述符
+"$APP" --ble 8                    # 列出已连接 BLE 设备的 GATT 服务与可读特征
+"$APP" --keychron                 # Keychron Link 接收器只读诊断
+"$APP" --pmo                      # PMO80 2.4G 接收器电池探测
+"$APP" --ddc                      # 显示器、DDC 通道与 IORegistry 细节
+"$APP" --probe                    # 罗技接收器逐槽位特性表与原始回包
+"$APP" --diagnose-permissions     # 权限状态
+```
+
+本地查看原始 HID 帧：`BB_DEBUG=1 "$APP" --dump 5 2>hid.log`。新版正常运行时不再自动生成 `diagnostics.json`，也不会自动读取、迁移或删除旧文件；请勿公开分享旧版留下的诊断文件。
 
 ## 已知限制
 
@@ -256,8 +278,8 @@ docs/                             品牌规范、协议参考、截图
 
 欢迎贡献，尤其是真机测试数据：
 
-- **补真机测试**：接上设备实测，把结果发成 [真机测试报告](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml)，用来更新 README 的[真机测试](#真机测试)表。**没列出的型号都欢迎补。**
-- **补兼容协议**：QMK 系 2.4G 键盘、Corsair Slipstream、HyperX、2.4G 手柄等还没覆盖，带 `--hid` / `--probe` / `--ble` 输出提 issue 或直接发 PR。
+- **补真机测试**：用 [真机测试报告](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml)，每份只选一项：USB 接收器电量、蓝牙电量、DDC 亮度或 DDC 音量。结果用于更新[真机测试](#真机测试)表；**没列出的型号都欢迎补。**
+- **补兼容协议**：QMK 系 2.4G 键盘、Corsair Slipstream、HyperX、2.4G 手柄等还没覆盖。请描述现象；涉及 USB 接收器时，可附上核对过的[单接收器报告](#usb-接收器支持报告)，无需附全设备日志或原始帧。
 - **改代码 / 改文档**：流程与约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，提交前跑 `swift test`。
 
 参与本项目即表示同意 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。

@@ -1,86 +1,71 @@
 name: 真机测试报告
-description: 报告一台设备的实测结果，用来更新 README 的兼容性表格
+description: 报告一台设备在一种连接或功能下的实测结果
 title: "[真机测试] "
 body:
   - type: markdown
     attributes:
       value: |
-        感谢实测！**不需要改代码**，填完这张表就够了，维护者会把结果补进 README。
+        感谢实测！**每份报告只选一种连接或功能**，下方只填该项的专用字段。如果同一设备测了两种连接，或显示器同时测了亮度和音量，请分别填写。
 
-        提交前请先跑下面几条命令，把输出贴到对应字段：
+        仅测 USB 接收器时，可按 [USB 接收器支持报告](https://github.com/caigg188/batteryharbor#usb-接收器支持报告) 用 `--receiver-support` 采集单个接收器的 JSON；不确定槽号时可只收集元数据。测 2.4G 前先断开该设备的蓝牙。
 
-        ```sh
-        APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
-        $APP --hid        # 接收器 VID/PID、接口号、Usage、识别到的协议
-        $APP --probe      # 罗技接收器：逐槽位特性表与原始回包
-        $APP --ble 8      # 蓝牙：GATT 服务与可读特征
-        ```
+        只分享你已核对的单接收器 JSON 和实测现象。请勿直接贴 `--dump`、`--hid`（含 `--hid --descriptors`）、`--ble`、`--probe`、`--ddc` 或 `BB_DEBUG` 的本地调试输出；不要附未经审查的全设备日志、原始帧或旧版 `diagnostics.json`。
 
-        > 测 2.4G 之前**先断开该设备的蓝牙**，否则厂商通道常只回错误帧。
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 测试的连接或功能
+      multiple: false
+      options:
+        - USB 接收器（2.4G 电量）
+        - 蓝牙电量
+        - DDC 亮度
+        - DDC 音量
+    validations:
+      required: true
 
   - type: input
     id: device
     attributes:
       label: 设备型号
-      description: 尽量写完整型号，含版本或固件信息更好
-      placeholder: 例如 Logitech G304 / Keychron K3 Max（固件 0.2.2）
+      description: 填厂商型号，可附公开的固件版本；不要填自定义设备名、序列号或 UUID。
+      placeholder: 例如 Logitech G304 或 Keychron K3 Max
     validations:
       required: true
 
-  - type: dropdown
-    id: connection
-    attributes:
-      label: 测试的连接方式
-      multiple: true
-      options:
-        - 2.4G 接收器
-        - 蓝牙
-    validations:
-      required: true
-
-  - type: dropdown
+  - type: textarea
     id: result
     attributes:
-      label: 电量读取结果
-      options:
-        - 能读到，数值正确
-        - 能读到，但数值不准
-        - 读不到
-        - 显示了「未识别该接收器的电量协议」
-    validations:
-      required: true
-
-  - type: input
-    id: vidpid
-    attributes:
-      label: 接收器 VID:PID
-      description: 从 `--hid` 输出里取，格式如 `046d:c547`
-      placeholder: "046d:c547"
-
-  - type: textarea
-    id: hid
-    attributes:
-      label: --hid 输出
-      description: 粘贴该接收器相关的行（含接口号、Usage Page、识别到的协议）
-      render: text
+      label: 实测结果
+      description: 说明所选功能是否正常、读数是否符合预期。遇到异常时请说明当时的条件（例如接收器在位但外设休眠）。
     validations:
       required: true
 
   - type: textarea
-    id: detail
+    id: receiver_report
     attributes:
-      label: 补充说明
-      description: 异常现象、电量变化是否合理、休眠后能否恢复、原始帧等
-      placeholder: |
-        例如：2.4G 读到 87%，拔掉蓝牙后数值立即更新；
-        休眠 5 分钟后接收器在线但设备离线，唤醒后恢复。
+      label: 单接收器支持报告（仅 USB 接收器，可选）
+      description: 核对 `--receiver-support` 生成的单接收器 JSON 后再粘贴。拿不到报告时，可在实测结果中写明已知 VID:PID、输入监控状态和实测现象。
+      render: json
+
+  - type: textarea
+    id: bluetooth
+    attributes:
+      label: 连接、电量与授权（仅蓝牙）
+      description: 请写明测试时设备是否已连接、macOS 是否显示其电量、BatteryHarbor 的蓝牙授权状态。不要提供 GATT 内容或设备 UUID。
+      placeholder: 已连接；macOS 有电量；蓝牙授权已允许。
+
+  - type: textarea
+    id: ddc
+    attributes:
+      label: 接线与结果（仅 DDC）
+      description: 写明 HDMI / DisplayPort / USB-C 等接线方式（直连或经扩展坞、KVM 等），以及所选亮度或音量能否读取、调节是否成功。不需要 EDID 或序列号。
+      placeholder: USB-C 经扩展坞；能读亮度，调节失败。
 
   - type: checkboxes
     id: confirm
     attributes:
       label: 确认
       options:
-        - label: 测试时该设备的蓝牙已断开（测 2.4G 时）
-          required: false
         - label: 这是实机测试，不是推测结果
           required: true

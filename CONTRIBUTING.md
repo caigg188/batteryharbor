@@ -4,31 +4,22 @@
 
 ## 最有用的贡献：真机测试
 
-不需要写代码。接上设备实测后，用 [真机测试报告模板](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml) 提交，维护者会把结果补进 README 的[真机测试](README.md#真机测试)表。
+不需要写代码。用 [真机测试报告模板](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml) 提交实测结果，或用 [Bug 报告模板](https://github.com/caigg188/batteryharbor/issues/new?template=bug_report.yml) 说明异常。**每份只报一种连接或功能**；维护者会把实测结果补进 [真机测试](<README.md#真机测试>)表。
 
-提交前先跑这几条，把输出一起贴上来：
+- **USB 接收器（2.4G）**：先断开该设备的蓝牙，说明是接收器未连接、外设离线／休眠，还是已连接却读不到电量。可按 [USB 接收器支持报告](<README.md#usb-接收器支持报告>) 使用 `list` → `preview` → `export`，只选目标 VID:PID。没有报告时，写明已知 VID:PID、输入监控状态和实测现象即可。
 
-```sh
-APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
+  省略槽号时只收集元数据，不打开接口；只有指定有效槽号且协议已识别，才会尝试现有的只读电量查询。核对终端显示的 JSON 后，只有明确键入 `yes` 才写入新文件，不覆盖、不上传。
+- **蓝牙电量**：填厂商型号、测试时是否已连接、macOS 是否显示电量、BatteryHarbor 的蓝牙授权状态。不用运行 `--receiver-support`，不要附 GATT 内容或设备 UUID。
+- **DDC**：亮度、音量分别报告。写明 HDMI / DisplayPort / USB-C 等接线方式（直连或经扩展坞、KVM 等），以及能否读取当前值、调节是否成功。不用运行 `--receiver-support`，不需要 EDID 或序列号。
 
-$APP --hid                      # 接收器 VID/PID、接口号、Usage、识别到的协议
-$APP --probe                    # 罗技接收器：逐槽位特性表与原始回包
-$APP --ble 8                    # 蓝牙：GATT 服务与可读特征
-$APP --dump 12                  # 无界面运行 12 秒，输出设备快照 JSON
-```
-
-几个能显著提高定位效率的细节：
-
-- **先断开蓝牙再测 2.4G**。同一台设备同时保持蓝牙链路时，2.4G 厂商通道常只回错误帧。
-- 说明是**接收器**还是**设备本身**没连上：接收器在线但设备休眠时，只会有错误帧。
-- 附上**原始帧**：`BB_DEBUG=1 $APP --dump 5 2>hid.log`，把 `hid.log` 里的相关行贴出来。
+`--receiver-support` 仅限 USB，不扫描 BLE 或 DDC。`--dump`、`--hid`（包括 `--hid --descriptors`）、`--ble`、`--probe`、`--ddc` 和 `BB_DEBUG` 仅供本地调试，输出不能直接分享。请勿附未经审查的全设备日志、任何原始帧或旧版生成的 `diagnostics.json`。
 
 ## 补兼容协议
 
 1. 先在 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md) 看该协议族是否已有记录，再决定是补参数还是新增解码器。
-2. 解码器在 `Sources/BatteryHarborCore/Protocols.swift`，接收器识别在 `Sources/BatteryHarborCore/ReceiverTable.swift`。
-3. **必须补测试**：`tests/BatteryHarborTests/` 用公开报文或构造帧，不碰真实硬件。涉及查询、重试或缓存行为时，用 `ReceiverReplayFixtures.swift` 的模拟接收器和时钟跑实际引擎，不只测解码器。
-4. 在 README 的协议表里登记；**没有实机验证的要注明**，别把「代码支持」写成「已验证」。
+2. 解码器在 [Protocols.swift](<Sources/BatteryHarborCore/Protocols.swift>)，接收器识别在 [ReceiverTable.swift](<Sources/BatteryHarborCore/ReceiverTable.swift>)。
+3. **必须补测试**：根据报告里的协议、报告 ID／长度和类型化现象，在 [ReceiverReplayFixtures.swift](<tests/BatteryHarborTests/ReceiverReplayFixtures.swift>) 构造定向合成帧或模拟响应。例如把无应答模拟为超时，把长度异常模拟为指定报告 ID 的短帧。涉及查询、重试或缓存时，用模拟接收器和时钟跑实际引擎，不访问宿主设备。导出的 JSON 只用于分析，不会发到硬件，也不能自动回放。
+4. 在 [兼容的接收器协议](<README.md#兼容的接收器协议>)表里登记；**没有实机验证的要注明**，别把「代码支持」写成「已验证」。
 
 ## 开发环境
 
@@ -73,7 +64,7 @@ $APP --snapshot-panel-demo panel.png            # 菜单栏面板
   `feat(protocols):`、`fix(logitech):`、`docs(readme):`、`chore:`、`test:`。
 - 一个 PR 做一件事；纯格式化或重排请单独提。
 - PR 描述里写清楚：**改了什么、为什么改、怎么验证的**（跑了哪些命令、测了哪台设备）。
-- 涉及协议解码的 PR，请附上报文来源或实测日志。
+- 涉及协议解码的 PR，请链接公开资料或说明合成测试帧的依据；需要补充实测证据时，附经审阅的单接收器报告或文字描述，不附原始帧或全设备日志。
 
 ## 行为准则
 

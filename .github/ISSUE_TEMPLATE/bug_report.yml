@@ -5,14 +5,31 @@ body:
   - type: markdown
     attributes:
       value: |
-        提交前请先看一眼 [已知限制](https://github.com/caigg188/batteryharbor#已知限制)：
-        外设休眠读不到电量、DDC 不透传、蓝牙不参与映射都属于预期行为。
+        提交前请先看一眼 [已知限制](https://github.com/caigg188/batteryharbor#已知限制)：外设休眠可能读不到电量，部分接线不透传 DDC，蓝牙不参与系统电量映射。
+
+        **每份报告只选一种连接或功能**，下方只填该项的专用字段。仅涉及 USB 接收器时，可按 [USB 接收器支持报告](https://github.com/caigg188/batteryharbor#usb-接收器支持报告) 用 `--receiver-support` 采集单个接收器的 JSON；可省略槽号只收集元数据。
+
+        只分享你已核对的单接收器 JSON 和问题现象。请勿直接贴 `--dump`、`--hid`（含 `--hid --descriptors`）、`--ble`、`--probe`、`--ddc` 或 `BB_DEBUG` 的本地调试输出；不要附未经审查的全设备日志、原始帧或旧版 `diagnostics.json`。
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 出问题的连接或功能
+      multiple: false
+      options:
+        - USB 接收器（2.4G 电量）
+        - 蓝牙电量
+        - DDC 亮度
+        - DDC 音量
+        - 其他（例如启动或界面）
+    validations:
+      required: true
 
   - type: textarea
     id: what
     attributes:
       label: 问题描述
-      description: 发生了什么，和你的预期有什么不同
+      description: 发生了什么，和你的预期有什么不同？没有单接收器报告时，可写明已知 VID:PID、输入监控状态与具体现象。
     validations:
       required: true
 
@@ -22,9 +39,9 @@ body:
       label: 复现步骤
       placeholder: |
         1. 打开应用，进入「概览」
-        2. 接上 XXX 接收器
-        3. 等 30 秒
-        4. 看到 ...
+        2. 接上 USB 接收器
+        3. 刷新 2.4G 电量
+        4. 看到……
     validations:
       required: true
 
@@ -45,23 +62,30 @@ body:
     validations:
       required: true
 
-  - type: textarea
-    id: diagnostics
+  - type: input
+    id: device
     attributes:
-      label: 诊断输出
-      description: |
-        ```sh
-        APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
-        $APP --dump 12
-        $APP --diagnose-permissions
-        ```
-        涉及 HID 的再加 `--hid`，涉及显示器的加 `--ddc`。
-      render: text
-    validations:
-      required: false
+      label: 设备型号（涉及外设时填写）
+      description: 填所选功能对应的厂商型号，不要填自定义设备名、序列号或 UUID。
+      placeholder: 例如 Logitech G304 或 Keychron K3 Max
 
   - type: textarea
-    id: extra
+    id: receiver_report
     attributes:
-      label: 补充信息
-      description: 截图、日志、设备型号，以及你已经排除过的可能原因
+      label: 单接收器支持报告（仅 USB 接收器，可选）
+      description: 核对 `--receiver-support` 生成的单接收器 JSON 后再粘贴；请勿附完整诊断输出。
+      render: json
+
+  - type: textarea
+    id: bluetooth
+    attributes:
+      label: 连接、电量与授权（仅蓝牙）
+      description: 请写明问题出现时设备是否已连接、macOS 是否显示其电量、BatteryHarbor 的蓝牙授权状态。不要提供 GATT 内容或设备 UUID。
+      placeholder: 已连接；macOS 有电量；蓝牙授权已允许。
+
+  - type: textarea
+    id: ddc
+    attributes:
+      label: 接线与结果（仅 DDC）
+      description: 写明 HDMI / DisplayPort / USB-C 等接线方式（直连或经扩展坞、KVM 等），以及所选亮度或音量能否读取、调节是否成功。不需要 EDID 或序列号。
+      placeholder: HDMI 直连；能读音量，调节后数值未变。

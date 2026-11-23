@@ -9,21 +9,37 @@
 
 ---
 
-## 1. 内部工具速查
+## 1. 支持报告与内部工具速查
 
 以下命令里的 `$APP` 指 `/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor`。
 
-| 工具 | 用途 |
+### USB 接收器支持报告
+
+| 命令 | 采集范围 |
 | --- | --- |
-| `$APP --hid` | 每个 HID 接口一行：VID/PID、接口号、Usage、传输方式、识别到的协议 |
-| `$APP --hid --descriptors` | 同上，并打印完整报告描述符（十六进制），逆向新设备的第一步 |
-| `$APP --ble 8` | 列出已连接 BLE 设备的 GATT 服务、特征属性与可读值；只读，不写入 |
-| `$APP --keychron` | Keychron Link 接收器只读诊断：`0xFF60` Raw HID 命令与 `0xB1/0xB2/0xB3` 接收器状态 |
-| `$APP --pmo` | PMO80 2.4G 接收器只读电池探测：PMO HUB `0xAA/0x10/0x30/0x11` |
-| `$APP --probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器 0x07/0x0D |
-| `$APP --dump 12` | 无界面跑 12 秒，输出设备快照 JSON（2.4G / 蓝牙 / 显示器 / 权限） |
-| `BB_DEBUG=1 $APP --dump 5 2>hid.log` | 打印所有收发的 HID 帧，排查协议时最有用 |
-| `$APP --ddc` | 显示器 DDC 通道发现细节 |
+| `"$APP" --receiver-support list` | 仅列 USB 接收器候选的 VID:PID 和同型号数量，不开接口 |
+| `"$APP" --receiver-support preview 046d:c53f` | 单接收器元数据到 stdout，不开接口；加槽号（例如 `1`）才尝试只读电量查询 |
+| `"$APP" --receiver-support export receiver-report.json 046d:c53f 1` | 同样采集并显示精确 JSON；终端明确键入 `yes` 后才写新文件，不覆盖、不上传。省略槽号仅导元数据 |
+
+只处理 USB，不扫描 BLE 或 DDC。候选列表没找到目标时可直接指定已知 VID:PID；同 VID:PID 有多个接收器或无法区分其物理位置时，不猜选，断开其他同型号设备再试。Logitech 只允许槽 `1`…`6`，且只查询指定槽；其他已识别的单设备协议用 `0`。未指定槽号不读电量。未知协议只提供元数据，不探测硬件；请求读数时可记录 `notSupported`。
+
+定位问题时看 VID/PID、接口与 Usage、协议、按方向列出的报告 ID／长度和选定槽的读数或类型化失败。不要把结构摘要当成描述符或原始帧。完整字段范围和分享操作见 [USB 接收器支持报告](<../README.md#usb-接收器支持报告>)。
+
+### 本地调试（输出不可直接分享）
+
+这些旧入口仍保留，**不要直接分享 `--dump`、`--hid`（含 `--hid --descriptors`）、`--ble`、`--probe`、`--ddc` 或 `BB_DEBUG` 的输出**。公开 issue 和 PR 不需要全设备日志、原始帧或旧版留下的 `diagnostics.json`。
+
+| 工具 | 本地用途 |
+| --- | --- |
+| `"$APP" --hid` | 每个 HID 接口一行：VID/PID、接口号、Usage、传输方式、识别到的协议 |
+| `"$APP" --hid --descriptors` | 同上，并打印完整报告描述符（十六进制） |
+| `"$APP" --ble 8` | 列出已连接 BLE 设备的 GATT 服务、特征属性与可读值；只读，不写入 |
+| `"$APP" --keychron` | Keychron Link 接收器只读诊断：`0xFF60` Raw HID 命令与 `0xB1/0xB2/0xB3` 接收器状态 |
+| `"$APP" --pmo` | PMO80 2.4G 接收器只读电池探测：PMO HUB `0xAA/0x10/0x30/0x11` |
+| `"$APP" --probe` | 罗技接收器逐槽位诊断：`0x0005/0x1000/0x1001/0x1004` 特性索引、电量原始回包、HID++ 1.0 寄存器 0x07/0x0D |
+| `"$APP" --dump 12` | 无界面跑 12 秒，输出设备快照 JSON（2.4G / 蓝牙 / 显示器 / 权限） |
+| `BB_DEBUG=1 "$APP" --dump 5 2>hid.log` | 在本地文件记录收发的 HID 帧 |
+| `"$APP" --ddc` | 显示器 DDC 通道发现细节 |
 
 代码入口：
 
@@ -210,7 +226,7 @@
 
 | 服务 | 特征 | 属性 | 实测值 / 用途 |
 | --- | --- | --- | --- |
-| `0x180A` Device Information | `2A24` / `2A25` / `2A26` / `2A29` / `2A50` | read | 型号 `Keychron K3 Max`、序列号 `SN1234567890`、固件 `0.2.2`、厂商 `Keychron`、PnP `3434:0A38` |
+| `0x180A` Device Information | `2A24` / `2A25` / `2A26` / `2A29` / `2A50` | read | 型号 `Keychron K3 Max`、序列号（不记录具体值）、固件 `0.2.2`、厂商 `Keychron`、PnP `3434:0A38` |
 | `0x180F` Battery Service | `2A19` Battery Level | read / notify | `0x3C` → `0x3C`（60%）；多次采样 60–63%，稳定 |
 | `00010203-0405-0607-0809-0A0B0C0D1912` | `…2B12` / `…2B14` / `…2B15` | read / writeNoResp / notify | Telink SPP/OTA 通道；读到 `00`、`00000000`、20 字节状态；不是键位/灯效控制 |
 
@@ -314,14 +330,11 @@ PMO HUB 使用同一通道还可做改键、灯光等控制，但本项目只实
 
 ## 6. 新增一个设备的流程
 
-1. `--hid --descriptors`，记录 VID/PID、每个接口的 Usage、报告 ID 和长度
-2. 确认设备处于目标模式，**并且另一条链路（蓝牙）已断开**
-3. 找描述符里的厂商集合（Usage Page ≥ `0xFF00`），确定用哪个 report ID / 长度
-4. 临时代码发只读候选帧，`BB_DEBUG=1` 抓回包；不要发写 Flash / DFU / 恢复出厂
-5. 解码必须校验：长度、序号回显、命令回显、校验和、取值范围
-6. 在 `ReceiverTable` 加 profile、在 `Protocols` 加 codec、在引擎加查询分支
-7. 补测试（构造帧 + 拒绝非法帧），再实机确认
-8. 更新 README 的「真机测试」和「兼容的接收器协议」，如实标注验证程度
+1. 先看经审阅的单接收器报告和文字现象：VID/PID、接口 Usage、协议、报告方向／ID／长度、选定槽的读数或类型化失败。没有读数时，区分未查询、不支持和查询失败。
+2. 测 2.4G 时确认设备处于目标模式，**并且另一条链路（蓝牙）已断开**。如需核对厂商集合（Usage Page ≥ `0xFF00`）或报告布局，在本地调试，原始描述符和帧不要上传。只使用确认过的只读查询，不发写 Flash / DFU / 恢复出厂命令。
+3. 根据类型化现象，在 [ReceiverReplayFixtures.swift](<../tests/BatteryHarborTests/ReceiverReplayFixtures.swift>) 为相关协议与槽位构造定向合成帧或模拟响应。用模拟接收器和时钟复现读取、失败和重试；报告 JSON 只提供定位线索，不发送到硬件，也不是可自动回放的录制文件。
+4. 解码必须校验长度、序号回显、命令回显、校验和与取值范围，并补拒绝非法帧的测试。按需在 [ReceiverTable.swift](<../Sources/BatteryHarborCore/ReceiverTable.swift>) 加 profile、在 [Protocols.swift](<../Sources/BatteryHarborCore/Protocols.swift>) 加 codec、在引擎加查询分支。
+5. 在获准的测试环境中实机确认，再更新 [真机测试](<../README.md#真机测试>)和 [兼容的接收器协议](<../README.md#兼容的接收器协议>)，如实标注验证程度。
 
 ---
 
