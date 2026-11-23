@@ -96,7 +96,7 @@
 
 ### 从源码构建
 
-需要 **macOS 14+**、**Xcode 16+ / Swift 6**。
+应用最低运行系统是 **macOS 14**；从源码构建需要 **Xcode 26+（macOS 26 SDK 或更新）** 及其支持的 macOS。包在旧系统上保留材质回退。当前真机验证以 Apple Silicon 为主；Intel 和各系统版本未做完整实机覆盖。
 
 ```sh
 git clone https://github.com/caigg188/batteryharbor.git
@@ -235,21 +235,20 @@ $APP --diagnose-permissions     # 权限状态
 
 ```sh
 swift test
-# 沙箱或 CI 里 manifest 编译被拦时用: swift test --disable-sandbox
 ```
 
-80 项测试，覆盖协议编解码、接收器路由、标准 HID 电量字段、调度与退避、删除与重扫、设备身份迁移、蓝牙行状态、电源源发布和外观偏好。
+默认测试无需外设或系统授权。macOS CI 会运行测试、生成经临时签名的 `.app` 并核对版本与资源。会扫描真实 HID 或写入临时系统电源源的集成测试默认跳过；运行方式见[贡献指南](CONTRIBUTING.md#开发环境)。
 
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
 Sources/BatteryHarborCore/        无 UI，可单独测试：引擎、协议、HID、DDC、显示器、蓝牙、偏好、策略
 Sources/BatteryHarbor/            进程外壳与 SwiftUI：菜单栏、主窗口、面板、主题、截图工具
-tests/BatteryHarborTests/         80 项 XCTest
+tests/BatteryHarborTests/         默认测试与显式开启的宿主集成测试
 Assets/                           应用图标、菜单栏图标、设备字形
 docs/                             品牌规范、协议参考、截图
 ```
 
-约定：Core 不依赖 SwiftUI / AppKit；设备回复必须校验长度、ID、序号 / 校验和与取值范围；DDC 写入必须回读确认；不加网络请求、遥测、账号系统或后台服务。
+约定：Core 不包含界面，协议与策略可脱离硬件测试；设备回复必须校验长度、ID、序号 / 校验和与取值范围；DDC 写入必须回读确认；不加网络请求、遥测、账号系统或后台服务。
 
 截图由应用离屏渲染，数据来自 `DemoData.swift`，可用 `--snapshot-demo` / `--snapshot-panel-demo` 复核。
 

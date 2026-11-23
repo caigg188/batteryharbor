@@ -1,0 +1,53 @@
+name: macOS CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      BATTERYHARBOR_RUN_MACOS_INTEGRATION_TESTS: '0'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Record toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+      - name: Test without hardware or permissions
+        run: swift test
+      - name: Assemble an ad hoc signed app
+        env:
+          CODE_SIGN_IDENTITY: '-'
+        run: ./build.sh
+      - name: Verify the app bundle without launching its UI
+        run: |
+          bundle=build.noindex/BatteryHarbor.app
+          plist="$bundle/Contents/Info.plist"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          test "$executable" = BatteryHarbor
+          binary="$bundle/Contents/MacOS/$executable"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 14.0
+          test "$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" { print $2 }')" = 14.0
+          codesign --verify --strict "$bundle"
+          test "$("$binary" --version)" = "$version"
+          for asset in Assets/AppIcon.icns Assets/MenuBarIcon.png Assets/DeviceIcons/*.png Assets/Wallpapers/*.heic; do
+            test -s "$bundle/Contents/Resources/${asset#Assets/}"
+          done

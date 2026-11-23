@@ -6,6 +6,11 @@ import XCTest
 /// second and every pass leaked its autoreleased Foundation objects (a running copy of the app
 /// reached 17 GB in half an hour).
 final class EngineCadenceTests: XCTestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try MacOSIntegrationTest.requireOptIn()
+    }
+
     /// Diagnostics are off so a test run never rewrites the support snapshot.
     private func makeEngine() -> BatteryEngine {
         let engine = BatteryEngine()

@@ -8,6 +8,17 @@
 # holds the final DMG.
 set -eu
 project_dir="${0:A:h}"
+
+sdk_version=$(xcrun --sdk macosx --show-sdk-version) || {
+  print -u2 'Cannot find the macOS SDK; select Xcode 26 or newer with xcode-select or DEVELOPER_DIR.'
+  exit 1
+}
+sdk_major="${sdk_version%%.*}"
+if [[ "${sdk_major}" != <-> ]] || (( sdk_major < 26 )); then
+  print -u2 "The macOS 26 SDK or newer is required to build (found ${sdk_version}). The app still targets macOS 14+."
+  exit 1
+fi
+
 output_dir="${1:-${project_dir}/build.noindex}"
 case "${output_dir}/" in
   *.noindex/*) ;;
@@ -70,11 +81,12 @@ package_dmg() {
   print "Verified release: ${image}"
 }
 
-# SwiftPM's own seatbelt sandbox cannot nest inside the harness file sandbox
-# (sandbox_apply: Operation not permitted), and it also blocks the manifest and
-# module caches. The enclosing sandbox already limits writes to the workspace and
-# the external artifacts volume, so the inner sandbox is always disabled here.
-swift_flags=(--disable-sandbox)
+# Keep SwiftPM's default sandbox outside environments that cannot nest it.
+# Set this only when the enclosing environment already restricts the build.
+swift_flags=()
+if [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]]; then
+  swift_flags+=(--disable-sandbox)
+fi
 
 print "→ swift build (unsigned release)"
 ( cd "${project_dir}" && swift build -c release --product BatteryHarbor "${swift_flags[@]}" )

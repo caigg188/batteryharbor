@@ -13,7 +13,9 @@ final class PowerSourceTests: XCTestCase {
         XCTAssertEqual(publisher.liveSourceCount, 0, "a fresh publisher holds no handles")
     }
 
-    func testReadingWithoutALevelIsNotPublished() {
+    func testReadingWithoutALevelIsNotPublished() throws {
+        // Exercise the real publisher only after opt-in, even if validation regresses.
+        try MacOSIntegrationTest.requireOptIn()
         let publisher = PowerSourcePublisher()
         // Cable mode: charging with no percentage. Publishing 0 % would look like an empty battery.
         XCTAssertFalse(publisher.publish(identity: "test:no-level", name: "Unit Test", category: "Mouse",
@@ -21,11 +23,15 @@ final class PowerSourceTests: XCTestCase {
         XCTAssertEqual(publisher.liveSourceCount, 0)
     }
 
-    func testWithdrawDropsTheHandle() {
+    func testWithdrawDropsTheHandle() throws {
+        try MacOSIntegrationTest.requireOptIn()
         let publisher = PowerSourcePublisher()
         let published = publisher.publish(identity: "test:unit-battery", name: "Unit Test",
                                           category: "Mouse", reading: BatteryReading(percent: 42))
-        guard published else { return }  // an unsigned test binary may be refused; nothing to check then
+        guard published else {
+            throw XCTSkip("macOS declined to publish a power source from the test process.")
+        }
+        defer { publisher.withdraw(identity: "test:unit-battery") }
 
         XCTAssertEqual(publisher.liveSourceCount, 1)
         publisher.withdraw(identity: "test:unit-battery")
@@ -33,6 +39,5 @@ final class PowerSourceTests: XCTestCase {
         XCTAssertEqual(publisher.publish(identity: "test:unit-battery", name: "Unit Test",
                                          category: "Mouse", reading: BatteryReading(percent: 41)), true,
                        "a withdrawn identity can be published again")
-        publisher.withdraw(identity: "test:unit-battery")
     }
 }

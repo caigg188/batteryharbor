@@ -32,15 +32,25 @@ $APP --dump 12                  # 无界面运行 12 秒，输出设备快照 JS
 
 ## 开发环境
 
-需要 macOS 14+、Xcode 16+ / Swift 6。
+需要 **Xcode 26+（macOS 26 SDK 或更新）**及其支持的 macOS。应用部署目标仍是 macOS 14。
 
 ```sh
 git clone https://github.com/caigg188/batteryharbor.git
 cd batteryharbor
-swift test                      # 沙箱 / CI 里被拦时加 --disable-sandbox
-./build.sh                      # release 构建 + 组装 .app + 签名
+swift test                      # 默认不操作真实外设或系统电源源
+./build.sh                      # release 构建 + 组装 .app + 签名；无证书时用临时签名
 open build.noindex/BatteryHarbor.app
 ```
+
+macOS CI 在干净检出中固定 Xcode 26.0.1，运行默认测试，用 `CODE_SIGN_IDENTITY=- ./build.sh` 构建临时签名的应用，再检查包内版本、最低系统版本和资源。
+
+只在了解影响、允许访问外设和系统电池菜单的测试机上，显式运行宿主集成测试：
+
+```sh
+BATTERYHARBOR_RUN_MACOS_INTEGRATION_TESTS=1 swift test
+```
+
+受限开发环境不能嵌套 SwiftPM 沙箱时，才使用 `swift test --disable-sandbox` 和 `SWIFTPM_DISABLE_SANDBOX=1 ./build.sh`；普通终端与 CI 不需要这两个选项。
 
 改界面后想复核截图：
 
@@ -51,11 +61,11 @@ $APP --snapshot-panel-demo panel.png            # 菜单栏面板
 
 ## 代码约定
 
-- `BatteryHarborCore` 不依赖 SwiftUI / AppKit；协议与策略逻辑放这里并补测试。
+- `BatteryHarborCore` 不包含界面；协议与策略逻辑放这里，并保证可脱离硬件测试。
 - 设备回复必须校验长度、ID、序号 / 校验和与取值范围；失败就保留缓存，**不伪造读数**。
 - DDC 写入必须回读确认；失败就停用控件，不用界面遮罩假装已经生效。
 - 只发只读查询，不写设备；不加网络请求、遥测、账号系统或后台服务。
-- 提交前跑 `swift test`，80 项应全绿。
+- 提交前跑 `swift test`。宿主集成测试应明确标注执行或跳过，不把跳过写成真机通过。
 
 ## 提交与 PR
 
