@@ -27,7 +27,12 @@ public struct WirelessRow: Identifiable, Equatable, Sendable {
     public var category: String
     public var status: String
     public var sample: DeviceSample?
+    /// Legacy property: this is USB receiver presence, not peripheral connectivity.
     public var connected: Bool
+    public var receiverPresent: Bool { connected }
+    public var peripheralLink: WirelessPeripheralLink
+    public var readingAvailability: WirelessReadingAvailability
+    public var readIssue: WirelessReadIssue?
     public var mapped: Bool
     public var published: Bool
     public var selectable: Bool
@@ -58,8 +63,6 @@ public final class BatteryEngine: @unchecked Sendable {
         let knownSlots: Set<UInt8>
         var current = LogitechSlotQuery()
         var foundReading = false
-        var probed = 0
-        var rejections = 0
     }
 
     private struct LogitechSlotQuery {
@@ -81,8 +84,15 @@ public final class BatteryEngine: @unchecked Sendable {
     private let clock: ReceiverClock
     private var known: [String: (physical: String, name: String, category: String)] = [:]
     private var samples: [String: DeviceSample] = [:]
-    private var errors: [String: String] = [:]
-    private var published: [String: BatteryReading] = [:]
+    private var observations: [String: WirelessObservation] = [:]
+    /// Interface failures apply to a whole receiver; read outcomes belong to individual slots.
+    private var receiverProblems: [String: WirelessReadProblem] = [:]
+    private struct PublishedReading: Equatable {
+        let reading: BatteryReading
+        let name: String
+        let category: String
+    }
+    private var published: [String: PublishedReading] = [:]
     private var listeners: [String: any ReceiverChannel] = [:]
     /// Resolved HID++ feature indices and device names, so a due pass does not rediscover them.
     private var features: [String: [UInt16: UInt8]] = [:]
@@ -120,6 +130,11 @@ public final class BatteryEngine: @unchecked Sendable {
     public var scanCount: Int { lock.lock(); defer { lock.unlock() }; return scans }
     /// Read from the UI and the diagnostics writer, so it lives behind the lock too.
     public var hidAccess: IOHIDAccessType { lock.withLock { access } }
+
+    /// May be true before a multi-slot receiver has yielded any individual device row.
+    public var needsInputMonitoring: Bool {
+        lock.withLock { receiverProblems.values.contains { $0.issue == .inputMonitoringDenied } }
+    }
 
     public var snapshot: [WirelessRow] { lock.lock(); defer { lock.unlock() }; return rows }
 
@@ -199,7 +214,11 @@ public final class BatteryEngine: @unchecked Sendable {
         listeners.removeAll()
         for key in published.keys { publisher.withdraw(identity: key) }
         published.removeAll()
-        lock.lock(); running = false; lock.unlock()
+        lock.withLock {
+            observations.removeAll()
+            receiverProblems.removeAll()
+            running = false
+        }
     }
 
     // MARK: scheduling
@@ -254,15 +273,12 @@ public final class BatteryEngine: @unchecked Sendable {
             let firstAttempt = visited.isEmpty
             visited.insert(physical)
             var job = candidate
-            let previousError = errors[physical]
-            let before = sampleVersion(physical: physical)
             let budget = ReceiverQueryBudget(deadline: deadline, uptime: clock.uptime)
             switch run(&job, physical: physical, budget: budget) {
             case .deferred:
                 // A job that could not even start a query keeps its place ahead of a job
                 // that already used this pass. Rotate the first attempt even if opening its
                 // channel consumed the entire window.
-                if sampleVersion(physical: physical) == before { errors[physical] = previousError }
                 if budget.overranOperationWindow {
                     // Keep partial progress, but a repeatedly stalled driver must not cause
                     // another blocking hardware call on every wake of the scan loop.
@@ -280,8 +296,8 @@ public final class BatteryEngine: @unchecked Sendable {
                                                 jitter: produced ? Double.random(in: 0...60) : 0)
             }
             lock.withLock { jobs[physical] = job }
-            publishCurrentRows()
         }
+        if !visited.isEmpty { publishCurrentRows() }
     }
 
     private func publishCurrentRows(present enumeratedPresent: Set<String>? = nil) {
@@ -335,7 +351,7 @@ public final class BatteryEngine: @unchecked Sendable {
 
         var seen = Set<String>()
         var unrecognized = Set<String>()
-        var changedProtocols = Set<String>()
+        var replacedInterfaces = Set<String>()
         for (device, profile) in ordered {
             let info = device.info
             guard info.isUSB else { continue }
@@ -369,9 +385,10 @@ public final class BatteryEngine: @unchecked Sendable {
 
             lock.lock()
             if var job = jobs[physical] {
+                let previousGeneration = job.device.generation
                 job.device = device
-                if job.kind != kind {
-                    changedProtocols.insert(physical)
+                if job.kind != kind || previousGeneration != device.generation {
+                    replacedInterfaces.insert(physical)
                     job.kind = kind
                     job.failures = 0
                     job.dueAt = now
@@ -406,12 +423,9 @@ public final class BatteryEngine: @unchecked Sendable {
         unsupported = unrecognized
         lock.unlock()
 
-        // Do not keep an old listener or protocol cache once its matching interface is gone.
-        for physical in changedProtocols.union(gone) {
-            listeners.removeValue(forKey: physical)?.close()
-            invalidateCaches(physical: physical)
-            errors.removeValue(forKey: physical)
-        }
+        // An interface can disappear and reappear between enumerations at the same USB
+        // address. Both a new service generation and a witnessed unplug end the old session.
+        for physical in replacedInterfaces.union(gone) { resetReceiverSession(physical) }
 
         publishCurrentRows(present: present)
 
@@ -435,28 +449,26 @@ public final class BatteryEngine: @unchecked Sendable {
     /// Pure form of the adoption rule, so the ambiguity guard can be tested without hardware.
     /// Returns nothing when two receivers of the same model make the match ambiguous.
     static func adoptableIdentities(known identities: [String], present: Set<String>) -> [(old: String, new: String)] {
-        var groups: [String: [String]] = [:]
-        for identity in identities {
-            guard let physical = physicalID(of: identity) else { continue }
-            let slot = identity.split(separator: ".").last.map(String.init) ?? "0"
+        func model(of physical: String) -> String? {
             let parts = physical.split(separator: ":")
-            guard parts.count == 3 else { continue }
-            groups["\(parts[0]):\(parts[1]):\(slot)", default: []].append(identity)
+            guard parts.count == 3 else { return nil }
+            return "\(parts[0]):\(parts[1])"
+        }
+        var groups: [String: [String: [String]]] = [:]  // model → physical receiver → its slots
+        for identity in identities {
+            guard let physical = physicalID(of: identity), let model = model(of: physical) else { continue }
+            groups[model, default: [:]][physical, default: []].append(identity)
         }
         var result: [(old: String, new: String)] = []
-        for (_, group) in groups {
-            let missing = group.filter { identity in
-                guard let physical = physicalID(of: identity) else { return false }
-                return !present.contains(physical)
+        for (receiverModel, oldReceivers) in groups {
+            guard oldReceivers.count == 1, let (oldPhysical, oldSlots) = oldReceivers.first,
+                  !present.contains(oldPhysical) else { continue }
+            let candidates = present.filter { model(of: $0) == receiverModel }
+            guard candidates.count == 1, let newPhysical = candidates.first else { continue }
+            for old in oldSlots {
+                guard let slot = old.split(separator: ".").last else { continue }
+                result.append((old, "\(Preferences.identityPrefix)\(newPhysical).\(slot)"))
             }
-            guard missing.count == 1, missing.count == group.count, let old = missing.first,
-                  let oldPhysical = physicalID(of: old) else { continue }
-            let parts = oldPhysical.split(separator: ":")
-            guard parts.count == 3 else { continue }
-            let candidates = present.filter { $0.hasPrefix("\(parts[0]):\(parts[1]):") }
-            guard candidates.count == 1, let newPhysical = candidates.first, newPhysical != oldPhysical else { continue }
-            let slot = old.split(separator: ".").last.map(String.init) ?? "0"
-            result.append((old, "\(Preferences.identityPrefix)\(newPhysical).\(slot)"))
         }
         return result.sorted { $0.old < $1.old }
     }
@@ -466,8 +478,10 @@ public final class BatteryEngine: @unchecked Sendable {
         guard let info = known.removeValue(forKey: old) else { lock.unlock(); return }
         known[new] = (physical, info.name, info.category)
         if let sample = samples.removeValue(forKey: old) { samples[new] = sample }
-        if let cached = features.removeValue(forKey: old) { features[new] = cached }
-        if let name = names.removeValue(forKey: old) { names[new] = name }
+        // Keep the number and preferences across port moves, never the old link evidence.
+        observations.removeValue(forKey: old)
+        features.removeValue(forKey: old)
+        names.removeValue(forKey: old)
         let wasPublished = published.removeValue(forKey: old) != nil
         lock.unlock()
         if wasPublished { publisher.withdraw(identity: old) }
@@ -484,12 +498,19 @@ public final class BatteryEngine: @unchecked Sendable {
         preferences.moveDeletion(from: old, to: new)
     }
 
-    private func invalidateCaches(physical: String) {
-        lock.lock()
-        let prefix = "\(Preferences.identityPrefix)\(physical)."
-        features = features.filter { !$0.key.hasPrefix(prefix) }
-        names = names.filter { !$0.key.hasPrefix(prefix) }
-        lock.unlock()
+    private func resetReceiverSession(_ physical: String) {
+        listeners.removeValue(forKey: physical)?.close()
+        let withdrawn = lock.withLock { () -> [String] in
+            let prefix = "\(Preferences.identityPrefix)\(physical)."
+            features = features.filter { !$0.key.hasPrefix(prefix) }
+            names = names.filter { !$0.key.hasPrefix(prefix) }
+            receiverProblems.removeValue(forKey: physical)
+            observations = observations.filter { !$0.key.hasPrefix(prefix) }
+            let affected = published.keys.filter { $0.hasPrefix(prefix) }
+            for identity in affected { published.removeValue(forKey: identity) }
+            return affected
+        }
+        for identity in withdrawn { publisher.withdraw(identity: identity) }
     }
 
     private func inputReports(for kind: ReceiverKind) -> Set<UInt32> {
@@ -529,9 +550,10 @@ public final class BatteryEngine: @unchecked Sendable {
             let channel = BudgetedReceiverChannel(makeChannel(job.device, reports: inputReports(for: kind)), budget: budget)
             guard channel.open() else {
                 guard !budget.deferred else { return .deferred }
-                errors[physical] = "设备访问被拒绝 \(String(format: "0x%08x", channel.lastError))；请检查输入监控权限"
+                recordOpenFailure(channel.lastError, physical: physical)
                 return .complete(produced: false)
             }
+            setReceiverProblem(nil, physical: physical)
             defer { channel.close() }
             switch kind {
             case .logitech:
@@ -544,15 +566,14 @@ public final class BatteryEngine: @unchecked Sendable {
                 }
                 if let reading {
                     store(reading, physical: physical, slot: 0, name: job.name, category: "Keyboard")
-                    errors.removeValue(forKey: physical)
-                } else {
-                    errors[physical] = "未收到有效电量；可能休眠或官方驱动正在使用设备"
+                } else if !budget.deferred {
+                    recordObservation(physical: physical, problem: .init(.noResponse, "未收到有效电量；可能休眠或官方驱动正在使用设备"))
                 }
             case .aulaF75, .aulaSC580:
-                queryAula(channel, kind: kind, physical: physical, name: job.name)
+                queryAula(channel, kind: kind, physical: physical, name: job.name, budget: budget)
             default:
                 guard let profile = ReceiverTable.profile(for: job.device.info) else {
-                    errors[physical] = "未识别该接收器的电量协议"
+                    setReceiverProblem(.init(.unsupportedProtocol, "未识别该接收器的电量协议"), physical: physical)
                     return .complete(produced: false)
                 }
                 query(profile: profile, channel: channel, physical: physical, name: job.name, budget: budget)
@@ -569,12 +590,33 @@ public final class BatteryEngine: @unchecked Sendable {
         return channel
     }
 
+    private func setReceiverProblem(_ problem: WirelessReadProblem?, physical: String) {
+        lock.withLock { receiverProblems[physical] = problem }
+    }
+
+    private func recordOpenFailure(_ error: IOReturn, physical: String) {
+        let code = String(format: "0x%08x", error)
+        let permissionError = error == kIOReturnNotPermitted || error == kIOReturnNotPrivileged
+        if permissionError, hidAccess != kIOHIDAccessTypeGranted {
+            setReceiverProblem(.init(.inputMonitoringDenied, "设备访问被拒绝 \(code)；请检查输入监控权限"), physical: physical)
+        } else {
+            setReceiverProblem(.init(.interfaceUnavailable, "接收器接口暂不可用 \(code)；可关闭其他驱动后重试"), physical: physical)
+        }
+    }
+
+    private func recordObservation(physical: String, slot: Int = 0, link: WirelessPeripheralLink? = nil,
+                                   problem: WirelessReadProblem? = nil) {
+        let identity = logicalID(physical, slot)
+        lock.withLock { observations[identity, default: WirelessObservation()].update(link: link, problem: problem) }
+    }
+
     // MARK: per-protocol queries
     private func query(profile: ReceiverProfile, channel: BudgetedReceiverChannel, physical: String, name: String,
                        budget: ReceiverQueryBudget) {
         var reading: BatteryReading?
         var displayName = name
-        var message: String?
+        var observedLink: WirelessPeripheralLink?
+        var problem: WirelessReadProblem?
         switch profile.kind {
         case .pmo:
             // Reserve all three windows before sending start so a budget yield does not
@@ -590,7 +632,7 @@ public final class BatteryEngine: @unchecked Sendable {
             }
         case .standardHID:
             if let field = profile.standard { reading = StandardBattery.read(field, from: channel) }
-            message = "标准 HID 电量字段暂无可读值；请唤醒设备后重试"
+            problem = .init(.noResponse, "标准 HID 电量字段暂无可读值；请唤醒设备后重试")
         case .razer:
             guard let transaction = profile.transaction else { return }
             if let query = Razer.query(transaction: transaction, command: 0x80),
@@ -607,12 +649,12 @@ public final class BatteryEngine: @unchecked Sendable {
         case .compx:
             let result = compxBattery(channel)
             reading = result.reading
-            message = result.message
+            observedLink = result.link
+            problem = result.problem
         case .mchose:
             guard let reportID = profile.reportID,
-                  let query = MCHOSE.query(payloadLength: reportID == 0x11 ? 20 : 64),
-                  let reply = channel.featureQuery(query, reportID: reportID, delay: 0.03) else { return }
-            reading = MCHOSE.decode(reply, reportID: reportID)
+                  let query = MCHOSE.query(payloadLength: reportID == 0x11 ? 20 : 64) else { break }
+            reading = MCHOSE.decode(channel.featureQuery(query, reportID: reportID, delay: 0.03), reportID: reportID)
         case .atkKeyboard:
             let sequence = UInt16.random(in: 1...65535)
             let length = profile.payloadLength ?? 31
@@ -640,6 +682,9 @@ public final class BatteryEngine: @unchecked Sendable {
                         reading = ASUS.decode(data, reportID: 2, keyboard: true); return reading != nil
                     }
                     keyboardChannel.close()
+                } else if !budget.deferred {
+                    recordOpenFailure(keyboardChannel.lastError, physical: physical)
+                    return
                 }
                 if reading != nil { displayName = "ASUS " + paired.name }
             }
@@ -652,7 +697,7 @@ public final class BatteryEngine: @unchecked Sendable {
                 reply = channel.featureQuery(EndgameGear.query(), reportID: 0xa1, delay: 0.35)
             }
             reading = EndgameGear.decode(reply)
-            if reading == nil, reply != nil { message = "接收器已应答但设备休眠或未就绪，稍后自动重试" }
+            if reading == nil, reply != nil { problem = .init(.noResponse, "接收器已应答但设备休眠或未就绪，稍后自动重试") }
         case .vaxee:
             reading = VAXEE.decode(channel.featureQuery(VAXEE.query(), reportID: 0x0e, delay: 0.12))
         case .nordicDongle:
@@ -676,33 +721,45 @@ public final class BatteryEngine: @unchecked Sendable {
         }
         if let reading {
             store(reading, physical: physical, slot: 0, name: displayName, category: profile.category)
-            errors.removeValue(forKey: physical)
+        } else if observedLink == .offline {
+            recordObservation(physical: physical, link: .offline)
+        } else if budget.deferred {
+            // A validated link reply is evidence even if the battery query had to yield.
+            if let observedLink {
+                let identity = logicalID(physical, 0)
+                lock.withLock { observations[identity, default: WirelessObservation()].updateLink(observedLink) }
+            }
         } else {
-            errors[physical] = message ?? "未收到有效电量（\(String(format: "0x%08x", channel.lastError))）；请唤醒设备或关闭占用接收器的网页驱动"
+            let detail = "未收到有效电量（\(String(format: "0x%08x", channel.lastError))）；请唤醒设备或关闭占用接收器的网页驱动"
+            recordObservation(physical: physical, link: observedLink, problem: problem ?? .init(.noResponse, detail))
         }
     }
 
-    /// Two commands: "is the paired device online" then "what is its battery". Telling the two
-    /// failures apart is what lets the row say "device is off" instead of a bare timeout.
-    private func compxBattery(_ channel: any ReceiverChannel) -> (reading: BatteryReading?, message: String?) {
-        guard let onlineQuery = Compx.query(command: 3) else { return (nil, "未识别该接收器的电量协议") }
-        var online: BatteryReading?
+    /// Only a validated negative link reply establishes that the peripheral is offline.
+    /// Silence says nothing about the link, and an affirmative reply need not include a percentage.
+    private func compxBattery(_ channel: any ReceiverChannel) -> (reading: BatteryReading?, link: WirelessPeripheralLink?, problem: WirelessReadProblem?) {
+        guard let onlineQuery = Compx.query(command: 3) else { return (nil, nil, nil) }
+        var online: Bool?
         _ = channel.exchange(reportID: 8, payload: onlineQuery) { _, data in
-            online = Compx.decode(data, reportID: 8, command: 3); return online != nil
+            online = Compx.decode(data, reportID: 8, command: 3)?.online
+            return online != nil
         }
         guard let online else {
-            return (nil, "接收器无回复（\(String(format: "0x%08x", channel.lastError))）；请关闭占用接收器的网页驱动后重试")
+            let message = "接收器无回复（\(String(format: "0x%08x", channel.lastError))）；请关闭占用接收器的网页驱动后重试"
+            return (nil, nil, .init(.noResponse, message))
         }
-        guard online.online == true else { return (nil, "设备未开机或未切到 2.4G") }
-        guard let batteryQuery = Compx.query(command: 4) else { return (nil, nil) }
+        guard online else { return (nil, .offline, nil) }
+        guard let batteryQuery = Compx.query(command: 4) else { return (nil, .online, nil) }
         var reading: BatteryReading?
         _ = channel.exchange(reportID: 8, payload: batteryQuery) { _, data in
-            reading = Compx.decode(data, reportID: 8, command: 4); return reading != nil
+            reading = Compx.decode(data, reportID: 8, command: 4)
+            return reading != nil
         }
-        return (reading, reading == nil ? "设备在线，但这次没有回报电量；稍后会自动重试" : nil)
+        return (reading, .online, reading == nil ? .init(.noBatteryLevel, "设备在线，但这次没有回报电量；稍后会自动重试") : nil)
     }
 
-    private func queryAula(_ channel: any ReceiverChannel, kind: ReceiverKind, physical: String, name: String) {
+    private func queryAula(_ channel: any ReceiverChannel, kind: ReceiverKind, physical: String, name: String,
+                           budget: ReceiverQueryBudget) {
         var reading: BatteryReading?
         if kind == .aulaF75 {
             _ = channel.exchange(reportID: 0x13, payload: AulaF75.query()) { _, data in
@@ -721,13 +778,14 @@ public final class BatteryEngine: @unchecked Sendable {
                 }
             }
         }
-        if reading?.percent != nil {
-            store(reading!, physical: physical, slot: 0, name: name, category: kind == .aulaF75 ? "Keyboard" : "Mouse")
-            errors.removeValue(forKey: physical)
+        if let reading, reading.percent != nil {
+            store(reading, physical: physical, slot: 0, name: name, category: kind == .aulaF75 ? "Keyboard" : "Mouse")
         } else if reading != nil {
-            errors[physical] = "设备已连接充电线，接收器不提供真实百分比；切回 2.4G 后刷新"
-        } else {
-            errors[physical] = "未收到有效电量（\(String(format: "0x%08x", channel.lastError))）；请切到 2.4G、唤醒设备并关闭其他驱动"
+            recordObservation(physical: physical, link: .online,
+                              problem: .init(.noBatteryLevel, "设备已连接充电线，接收器不提供真实百分比；切回 2.4G 后刷新"))
+        } else if !budget.deferred {
+            let detail = "未收到有效电量（\(String(format: "0x%08x", channel.lastError))）；请切到 2.4G、唤醒设备并关闭其他驱动"
+            recordObservation(physical: physical, problem: .init(.noResponse, detail))
         }
     }
 
@@ -890,26 +948,19 @@ public final class BatteryEngine: @unchecked Sendable {
                       name: device?.name ?? previous?.name ?? "Logitech 设备 \(slot)",
                       category: device?.category ?? previous?.category ?? "Accessory")
                 sweep.foundReading = true
-                errors.removeValue(forKey: physical)
-            case .rejected:
-                sweep.rejections += 1
-            case .absent:
-                break
+            case .rejected, .absent:
+                // A feature error is not necessarily proof that a paired device disconnected.
+                // Do not let one silent slot downgrade the other slots on this receiver.
+                if sweep.knownSlots.contains(slot) {
+                    recordObservation(physical: physical, slot: Int(slot),
+                                      problem: .init(.noResponse, "未找到支持的电量回复；可能休眠或协议尚未适配"))
+                }
             case .deferred:
                 return .deferred
             }
             sweep.remainingSlots.removeFirst()
             sweep.current = LogitechSlotQuery()
-            sweep.probed += 1
             if budget.deferred, !sweep.remainingSlots.isEmpty { return .deferred }
-        }
-        if sweep.foundReading {
-            errors.removeValue(forKey: physical)
-        } else if sweep.probed > 0, sweep.rejections == sweep.probed {
-            errors[physical] = "接收器已连接，但未检测到已配对设备；请开启设备或重新配对"
-        } else {
-            let hasCached = lock.withLock { samples.keys.contains { Self.physicalID(of: $0) == physical } }
-            if !hasCached { errors[physical] = "未找到支持的电量回复；可能休眠或协议尚未适配" }
         }
         return .complete(produced: sweep.foundReading)
     }
@@ -942,14 +993,14 @@ public final class BatteryEngine: @unchecked Sendable {
         var listener = listeners[physical]
         if listener == nil {
             let channel = makeChannel(device, reports: [0])
-            guard channel.open() else {
-                errors[physical] = "设备访问被拒绝 \(String(format: "0x%08x", channel.lastError))；请检查输入监控权限"
+            guard BudgetedReceiverChannel(channel, budget: budget).open() else {
+                if !budget.deferred { recordOpenFailure(channel.lastError, physical: physical) }
                 return
             }
+            setReceiverProblem(nil, physical: physical)
             channel.setInputHandler { [weak self] _, data in
                 guard let self, let reading = KeychronLink.decode(data) else { return }
                 self.store(reading, physical: physical, slot: 0, name: name, category: "Keyboard")
-                self.lock.withLock { _ = self.errors.removeValue(forKey: physical) }
             }
             listeners[physical] = channel
             listener = channel
@@ -957,19 +1008,22 @@ public final class BatteryEngine: @unchecked Sendable {
         // A Link dongle answers only while the keyboard is awake, so poll at a bounded rate.
         let now = clock.uptime()
         let identity = logicalID(physical, 0)
-        let missing = lock.withLock { samples[identity] == nil }
-        if missing, targets.isEmpty || targets.contains(identity) || now - (linkAttempts[physical] ?? now) >= 120,
+        let usable = lock.withLock {
+            observations[identity]?.hasUsableSample(samples[identity], receiverReady: true,
+                                                     now: clock.date().timeIntervalSince1970, interval: preferences.interval) == true
+        }
+        let targeted = targets.contains(identity)
+        if targeted || (!usable && (targets.isEmpty || now - (linkAttempts[physical] ?? now) >= 120)),
            let listener {
             linkAttempts[physical] = now
             let channel = BudgetedReceiverChannel(listener, budget: budget)
+            let before = sampleVersion(physical: physical)
             _ = channel.exchange(reportID: 0, payload: KeychronLink.query()) { _, data in
                 KeychronLink.decode(data) != nil
             }
-        }
-        if samples[logicalID(physical, 0)] != nil {
-            errors.removeValue(forKey: physical)
-        } else {
-            errors[physical] = "等待键盘主动推送电量（当前固件实测无应答）"
+            if !budget.deferred, sampleVersion(physical: physical) == before {
+                recordObservation(physical: physical, problem: .init(.waitingForPush, "等待键盘主动推送电量（当前固件实测无应答）"))
+            }
         }
     }
 
@@ -980,14 +1034,14 @@ public final class BatteryEngine: @unchecked Sendable {
         var listener = listeners[physical]
         if listener == nil {
             let channel = makeChannel(device, reports: [0xab, 0xf0])
-            guard channel.open() else {
-                errors[physical] = "设备访问被拒绝 \(String(format: "0x%08x", channel.lastError))；请检查输入监控权限"
+            guard BudgetedReceiverChannel(channel, budget: budget).open() else {
+                if !budget.deferred { recordOpenFailure(channel.lastError, physical: physical) }
                 return
             }
+            setReceiverProblem(nil, physical: physical)
             channel.setInputHandler { [weak self] reportID, data in
                 guard let self, let reading = YJX.decode(data, reportID: UInt8(truncatingIfNeeded: reportID)) else { return }
                 self.store(reading, physical: physical, slot: 0, name: name, category: "Mouse")
-                self.lock.withLock { _ = self.errors.removeValue(forKey: physical) }
             }
             listeners[physical] = channel
             listener = channel
@@ -1005,10 +1059,9 @@ public final class BatteryEngine: @unchecked Sendable {
                 YJX.decode(data, reportID: UInt8(truncatingIfNeeded: reportID)) != nil
             }
         }
-        if sampleVersion(physical: physical) != before {
-            errors.removeValue(forKey: physical)
-        } else {
-            errors[physical] = "接口已打开，未收到有效 0x30 电量回复；请唤醒设备或关闭占用接收器的网页驱动"
+        if !budget.deferred, sampleVersion(physical: physical) == before {
+            recordObservation(physical: physical, problem: .init(.noResponse,
+                              "接口已打开，未收到有效 0x30 电量回复；请唤醒设备或关闭占用接收器的网页驱动"))
         }
     }
 
@@ -1025,17 +1078,21 @@ public final class BatteryEngine: @unchecked Sendable {
     private func store(_ reading: BatteryReading, physical: String, slot: Int, name: String, category: String) {
         guard category != "Unknown" else { return }
         let identity = logicalID(physical, slot)
-        // A newer protocol table can classify a device the cache stored as "Accessory"; let the
-        // better category win instead of keeping the old one for the life of the install.
-        let effective = lock.withLock { () -> String in
-            guard let previous = known[identity]?.category else { return category }
-            if previous == category || previous == "Accessory" { return category }
-            return category == "Accessory" ? previous : category
+        guard let percent = reading.percent, (0...100).contains(percent) else {
+            // Some devices affirm the link or charging state but do not supply a value.
+            // Do not erase an earlier percentage or refresh its timestamp in that case.
+            recordObservation(physical: physical, slot: slot, link: .online,
+                              problem: .init(.noBatteryLevel, "设备已响应，但没有可用的电量读数"))
+            return
         }
-        remember(identity: identity, physical: physical, name: name, category: effective)
         let sample = DeviceSample(reading: reading, at: clock.date())
         lock.withLock {
+            // A temporary generic classification must not erase a more precise category.
+            let previous = known[identity]?.category ?? "Accessory"
+            let effective = category == "Accessory" ? previous : category
+            known[identity] = (physical, name, effective)
             samples[identity] = sample
+            observations[identity] = WirelessObservation(link: .online, hasConfirmedSample: true)
             sampleVersions[physical, default: 0] &+= 1
             needsPublish = true
         }
@@ -1051,6 +1108,7 @@ public final class BatteryEngine: @unchecked Sendable {
             lock.lock()
             known.removeValue(forKey: identity)
             samples.removeValue(forKey: identity)
+            observations.removeValue(forKey: identity)
             published.removeValue(forKey: identity)
             lock.unlock()
             publisher.withdraw(identity: identity)
@@ -1063,11 +1121,20 @@ public final class BatteryEngine: @unchecked Sendable {
         lock.lock()
         let knownCopy = known
         let sampleCopy = samples
+        let observed = observations
+        let unavailable = Set(receiverProblems.keys).union(unsupported)
         lock.unlock()
         for (identity, info) in knownCopy {
             let sample = sampleCopy[identity]
-            let fresh = sample.map { ReportPolicy.isFresh(sample: $0.updated.timeIntervalSince1970, now: now, interval: interval) } ?? false
-            guard preferences.mapped(identity), present.contains(info.physical), fresh, let sample else {
+            let observation = observed[identity] ?? WirelessObservation()
+            let receiverReady = present.contains(info.physical) && !unavailable.contains(info.physical)
+            let alreadyPublished = lock.withLock { published[identity] != nil }
+            // A short silence can hold an existing display in the system menu, but it
+            // cannot create or restore one. New publication requires a current value.
+            guard preferences.mapped(identity),
+                  observation.hasUsableSample(sample, receiverReady: receiverReady, now: now, interval: interval),
+                  alreadyPublished || observation.readingIsCurrent(sample, receiverReady: receiverReady, now: now, interval: interval),
+                  let sample else {
                 // `published` is read by buildRows under the lock, so every write takes it too.
                 let wasPublished = lock.withLock { published.removeValue(forKey: identity) != nil }
                 if wasPublished { publisher.withdraw(identity: identity) }
@@ -1075,8 +1142,11 @@ public final class BatteryEngine: @unchecked Sendable {
             }
             let reading = BatteryReading(percent: sample.percent, charging: sample.charging,
                                          full: sample.full, approximate: sample.approximate)
-            if publisher.publish(identity: identity, name: info.name, category: info.category, reading: reading) {
-                lock.lock(); published[identity] = reading; lock.unlock()
+            let candidate = PublishedReading(reading: reading, name: info.name, category: info.category)
+            if observation.readingIsCurrent(sample, receiverReady: receiverReady, now: now, interval: interval),
+               lock.withLock({ published[identity] != candidate }),
+               publisher.publish(identity: identity, name: info.name, category: info.category, reading: reading) {
+                lock.withLock { published[identity] = candidate }
             }
         }
     }
@@ -1087,7 +1157,8 @@ public final class BatteryEngine: @unchecked Sendable {
         lock.lock()
         let knownCopy = known
         let sampleCopy = samples
-        let errorCopy = errors
+        let observed = observations
+        let receiverProblemsCopy = receiverProblems
         let publishedCopy = published
         let unsupportedCopy = unsupported
         lock.unlock()
@@ -1096,15 +1167,31 @@ public final class BatteryEngine: @unchecked Sendable {
             guard let info = knownCopy[identity] else { continue }
             let sample = sampleCopy[identity]
             let connected = present.contains(info.physical)
-            let fresh = sample.map { ReportPolicy.isFresh(sample: $0.updated.timeIntervalSince1970, now: now, interval: interval) } ?? false
+            let receiverProblem = receiverProblemsCopy[info.physical]
+            let unrecognized = unsupportedCopy.contains(info.physical) || receiverProblem?.issue == .unsupportedProtocol
+            let observation = observed[identity] ?? WirelessObservation()
+            let receiverReady = connected && receiverProblem == nil && !unrecognized
+            let fresh = observation.hasUsableSample(sample, receiverReady: receiverReady, now: now, interval: interval)
             let isPublished = publishedCopy[identity] != nil
             let mapped = preferences.mapped(identity)
-            let unrecognized = unsupportedCopy.contains(info.physical)
+            // Only explicit link evidence proves offline. A healthy reading ages out, while
+            // an affirmative link without a new level can still be reported independently.
+            let link: WirelessPeripheralLink
+            if !connected { link = .unconfirmed }
+            else if observation.link == .offline { link = .offline }
+            else if !receiverReady || (observation.hasConfirmedSample && !fresh && observation.problem == nil) { link = .unconfirmed }
+            else { link = observation.link }
+            let problem = receiverProblem ?? observation.problem
+            let issue: WirelessReadIssue? = !connected ? nil : unrecognized ? .unsupportedProtocol : problem?.issue
+            let current = observation.readingIsCurrent(sample, receiverReady: receiverReady, now: now, interval: interval)
+            let availability: WirelessReadingAvailability = sample?.percent == nil ? .unavailable : (current ? .current : .cached)
             var status: String
             if !connected {
                 status = "接收器未连接"
             } else if unrecognized {
                 status = "未识别该接收器的电量协议，可导出诊断反馈"
+            } else if link == .offline {
+                status = "设备未开机或未切到 2.4G"
             } else if isPublished {
                 status = "已映射到系统电量"
             } else if fresh {
@@ -1117,13 +1204,14 @@ public final class BatteryEngine: @unchecked Sendable {
             } else {
                 status = "等待有效电量"
             }
-            if connected, let error = errorCopy[info.physical],
-               (sample == nil || now - (sample?.updated.timeIntervalSince1970 ?? 0) > Self.errorGrace) {
-                status += "；" + error
+            if connected, !unrecognized, let problem,
+               (receiverProblem != nil || sample == nil || now - (sample?.updated.timeIntervalSince1970 ?? 0) > Self.errorGrace) {
+                status += "；" + problem.message
             }
             let slot = Int(identity.split(separator: ".").last ?? "") ?? 0
             result.append(WirelessRow(id: identity, physical: info.physical, slot: slot, name: info.name,
                                       category: info.category, status: status, sample: sample, connected: connected,
+                                      peripheralLink: link, readingAvailability: availability, readIssue: issue,
                                       mapped: mapped, published: isPublished, selectable: !unrecognized, fresh: fresh))
         }
         if ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
@@ -1216,10 +1304,13 @@ public final class BatteryEngine: @unchecked Sendable {
             "devices": snapshot.map { row -> [String: Any] in
                 var entry: [String: Any] = ["identity": row.id, "physical": row.physical, "name": row.name,
                                             "category": row.category, "status": row.status,
-                                            "connected": row.connected, "fresh": row.fresh, "mapped": row.mapped]
+                                            "connected": row.connected, "fresh": row.fresh, "mapped": row.mapped,
+                                             "receiverPresent": row.receiverPresent, "peripheralLink": row.peripheralLink.rawValue,
+                                             "readingAvailability": row.readingAvailability.rawValue]
+                if let issue = row.readIssue { entry["readIssue"] = issue.rawValue }
                 if let sample = row.sample {
-                    entry["percent"] = sample.percent as Any
-                    entry["charge"] = sample.charge.label as Any
+                    if let percent = sample.percent { entry["percent"] = percent }
+                    if let charge = sample.charge.label { entry["charge"] = charge }
                     if let charging = sample.charging { entry["charging"] = charging }
                     if let full = sample.full { entry["full"] = full }
                     entry["updated"] = sample.updated.timeIntervalSince1970

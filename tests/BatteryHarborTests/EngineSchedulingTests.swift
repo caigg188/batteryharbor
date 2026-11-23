@@ -67,6 +67,13 @@ final class EngineSchedulingTests: XCTestCase {
         XCTAssertTrue(adopted.isEmpty, "two identical receivers must not be guessed")
     }
 
+    func testSameModelReceiversWithDifferentSlotsAreStillAmbiguous() {
+        let first = "app.batteryharbor.046d:c547:00110000.1"
+        let second = "app.batteryharbor.046d:c547:00220000.2"
+        let adopted = BatteryEngine.adoptableIdentities(known: [first, second], present: ["046d:c547:00330000"])
+        XCTAssertTrue(adopted.isEmpty, "A new receiver must not inherit a mix of slots from two old receivers")
+    }
+
     func testReceiverStillPresentIsNotAdopted() {
         let old = "app.batteryharbor.046d:c547:00110000.1"
         XCTAssertTrue(BatteryEngine.adoptableIdentities(known: [old], present: ["046d:c547:00110000"]).isEmpty)

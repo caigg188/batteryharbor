@@ -2,6 +2,44 @@ import Foundation
 import CoreBluetooth
 import IOKit.hid
 
+/// The scanning feature can be unavailable independently of a peripheral's link or cache.
+public enum BluetoothScanState: String, Codable, Sendable {
+    case notDetermined
+    case denied
+    case restricted
+    case poweredOff
+    case unsupported
+    case initializing
+    case ready
+
+    var legacyStatus: String {
+        switch self {
+        case .denied: return "蓝牙权限未授权：系统设置 → 隐私与安全性 → 蓝牙"
+        case .restricted: return "系统限制了蓝牙访问"
+        case .unsupported: return "此 Mac 不支持蓝牙低功耗"
+        case .poweredOff: return "蓝牙已关闭"
+        default: return ""
+        }
+    }
+
+    static func resolve(authorization: CBManagerAuthorization, state: CBManagerState?) -> Self {
+        switch authorization {
+        case .notDetermined: return .notDetermined
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .allowedAlways:
+            switch state {
+            case .poweredOn: return .ready
+            case .poweredOff: return .poweredOff
+            case .unsupported: return .unsupported
+            case .unauthorized: return .denied
+            default: return .initializing
+            }
+        @unknown default: return .initializing
+        }
+    }
+}
+
 public struct BluetoothRow: Identifiable, Equatable, Sendable {
     public var id: String
     public var name: String
@@ -45,7 +83,14 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     private var timer: Timer?
     private let lock = NSLock()
     private var rows: [BluetoothRow] = []
-    public private(set) var status = ""
+    private var managerState: CBManagerState?
+
+    /// Reading the permission does not instantiate a CBCentralManager or request an alert.
+    public var scanState: BluetoothScanState {
+        lock.lock(); let state = managerState; lock.unlock()
+        return BluetoothScanState.resolve(authorization: CBManager.authorization, state: state)
+    }
+    public var status: String { scanState.legacyStatus }
 
     public override init() {
         super.init()
@@ -207,12 +252,7 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 
 extension BluetoothBattery: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        switch central.state {
-        case .poweredOn: status = ""
-        case .unauthorized: status = "蓝牙权限未授权：系统设置 → 隐私与安全性 → 蓝牙"
-        case .unsupported: status = "此 Mac 不支持蓝牙低功耗"
-        default: status = ""
-        }
+        lock.lock(); managerState = central.state; lock.unlock()
         refresh()
     }
 

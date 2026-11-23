@@ -5,6 +5,8 @@ import IOKit.hid
 /// are separate so a replay can supply interfaces without instantiating an IOHIDDevice.
 struct ReceiverEndpoint {
     let info: HIDDeviceInfo
+    /// Transient I/O Registry interface identity. Never persisted as a device preference.
+    var generation: UInt64? = nil
     let makeChannel: () -> any ReceiverChannel
 }
 
@@ -15,7 +17,11 @@ struct ReceiverSource {
     static var system: Self {
         Self(enumerate: {
             HIDEnumerator.all().map { device in
-                ReceiverEndpoint(info: device.info) { HIDChannel(device: device.handle) }
+                var entryID: UInt64 = 0
+                let service = IOHIDDeviceGetService(device.handle)
+                let generation = service != 0 && IORegistryEntryGetRegistryEntryID(service, &entryID) == kIOReturnSuccess
+                    ? entryID : nil
+                return ReceiverEndpoint(info: device.info, generation: generation) { HIDChannel(device: device.handle) }
             }
         }, inputAccess: {
             IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
