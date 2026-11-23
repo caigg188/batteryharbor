@@ -119,19 +119,22 @@ public final class HIDChannel {
     public func exchange(reportID: UInt8, payload: Data, timeout: TimeInterval = 0.65,
                          match: (UInt32, Data) -> Bool,
                          reject: ((UInt32, Data) -> Bool)? = nil) -> (reportID: UInt32, data: Data)? {
-        guard opened, isCancelled?() != true else { return nil }
         rejected = false
+        guard opened, timeout > 0, isCancelled?() != true else { lastError = kIOReturnAborted; return nil }
+        let deadline = ReceiverClock.monotonicTime() + timeout
         frames.removeAll()
         var packet = Data()
         if reportID != 0 { packet.append(reportID) }
         packet.append(payload)
+        guard !packet.isEmpty else { lastError = kIOReturnBadArgument; return nil }
         lastError = packet.withUnsafeBytes { raw in
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(reportID), raw.bindMemory(to: UInt8.self).baseAddress!, CFIndex(packet.count))
         }
         guard lastError == kIOReturnSuccess else { return nil }
-        let deadline = CFAbsoluteTimeGetCurrent() + timeout
-        while CFAbsoluteTimeGetCurrent() < deadline {
-            CFRunLoopRunInMode(.defaultMode, 0.02, true)
+        while true {
+            let remaining = deadline - ReceiverClock.monotonicTime()
+            guard remaining > 0 else { break }
+            CFRunLoopRunInMode(.defaultMode, min(0.02, remaining), true)
             if isCancelled?() == true { frames.removeAll(); lastError = kIOReturnAborted; return nil }
             if let hit = frames.first(where: { match($0.reportID, $0.data) }) { return (hit.reportID, hit.data) }
             if let reject, frames.contains(where: { reject($0.reportID, $0.data) }) {
@@ -164,7 +167,13 @@ public final class HIDChannel {
             IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, CFIndex(reportID), raw.bindMemory(to: UInt8.self).baseAddress!, CFIndex(packet.count))
         }
         guard lastError == kIOReturnSuccess else { return nil }
-        CFRunLoopRunInMode(.defaultMode, delay, false)
+        let settledAt = ReceiverClock.monotonicTime() + delay
+        while true {
+            guard isCancelled?() != true else { lastError = kIOReturnAborted; return nil }
+            let remaining = settledAt - ReceiverClock.monotonicTime()
+            guard remaining > 0 else { break }
+            CFRunLoopRunInMode(.defaultMode, min(0.02, remaining), false)
+        }
         return getFeatureReport(reportID: reportID, byteCount: packet.count, seedReportID: true)
     }
 
@@ -174,7 +183,8 @@ public final class HIDChannel {
     }
 
     private func getFeatureReport(reportID: UInt8, byteCount: Int, seedReportID: Bool) -> Data? {
-        guard opened, isCancelled?() != true, (1...1024).contains(byteCount) else { return nil }
+        guard opened, isCancelled?() != true else { lastError = kIOReturnAborted; return nil }
+        guard (1...1024).contains(byteCount) else { lastError = kIOReturnBadArgument; return nil }
         var reply = [UInt8](repeating: 0, count: byteCount)
         if seedReportID { reply[0] = reportID }
         var length = reply.count

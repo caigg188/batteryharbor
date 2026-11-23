@@ -27,9 +27,15 @@ struct ReceiverClock {
     let date: () -> Date
     let uptime: () -> TimeInterval
 
-    static var system: Self {
-        Self(date: { Date() }, uptime: { ProcessInfo.processInfo.systemUptime })
+    private static let reference = ContinuousClock().now
+
+    /// Unlike the host's awake uptime, this keeps advancing across system sleep.
+    static func monotonicTime() -> TimeInterval {
+        let elapsed = reference.duration(to: ContinuousClock().now).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) * 1e-18
     }
+
+    static var system: Self { Self(date: { Date() }, uptime: monotonicTime) }
 }
 
 typealias ReceiverFrame = (reportID: UInt32, data: Data)

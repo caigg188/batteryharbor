@@ -37,9 +37,9 @@ public struct WirelessRow: Identifiable, Equatable, Sendable {
 
 /// 2.4 GHz receiver engine: enumerate, schedule, query, cache, publish.
 ///
-/// One thread owns every HID channel (the listener protocols need a run loop that stays alive),
-/// but each receiver keeps its own due time and a pass has a time budget. A sleeping mouse can
-/// therefore cost its own slot and nothing else, instead of delaying every other receiver.
+/// One thread owns every HID channel so the listener protocols keep their run loop alive.
+/// Receivers have independent due times. Slow sweeps yield to other due jobs rather than
+/// completing their entire scan before the next receiver can run.
 public final class BatteryEngine: @unchecked Sendable {
     /// One receiver and when it is next due.
     private struct Job {
@@ -48,6 +48,30 @@ public final class BatteryEngine: @unchecked Sendable {
         var name: String
         var dueAt: TimeInterval
         var failures: Int
+        var requestedFullSweep = false
+        var activeTargets: Set<String> = []
+        var logitechSweep: LogitechSweep?
+    }
+
+    private struct LogitechSweep {
+        var remainingSlots: ArraySlice<UInt8>
+        let knownSlots: Set<UInt8>
+        var current = LogitechSlotQuery()
+        var foundReading = false
+        var probed = 0
+        var rejections = 0
+    }
+
+    private struct LogitechSlotQuery {
+        var feature: UInt16 = 0x1004
+        var index: UInt8?
+        var retriedIndex = false
+        var sawRejection = false
+    }
+
+    private enum QueryOutcome {
+        case complete(produced: Bool)
+        case deferred
     }
 
     private let lock = NSLock()
@@ -68,13 +92,15 @@ public final class BatteryEngine: @unchecked Sendable {
     private var enumerated: [ReceiverEndpoint] = []
     /// Receivers that look wireless but have no protocol; surfaced once so users can report them.
     private var unsupported: Set<String> = []
-    private var refreshTargets: Set<String> = []
+    private var refreshTargets: [String: Set<String>] = [:]
     private var deletionTargets: Set<String> = []
     private var linkAttempts: [String: TimeInterval] = [:]
+    private var sampleVersions: [String: UInt64] = [:]
     private var rows: [WirelessRow] = []
     private var stopping = false
     private var forcePoll = true
-    private var lastEnumerate: TimeInterval = 0
+    private var needsPublish = false
+    private var lastEnumerate: TimeInterval?
     private var lastAccess: IOHIDAccessType
     private var thread: Thread?
     private var running = false
@@ -87,7 +113,7 @@ public final class BatteryEngine: @unchecked Sendable {
     public static let enumerateInterval: TimeInterval = 10
     /// Loop wake-up. Kept short so a forced refresh is served in about a second.
     public static let tickInterval: TimeInterval = 1
-    /// Query work allowed per pass. Whatever is left over runs on the next tick.
+    /// App-level query budget per pass. IOKit calls already in the driver may overrun it.
     public static let passBudget: TimeInterval = 2
     public var diagnostic = false
     /// Completed passes over the HID device list, exposed so the scan cadence can be checked.
@@ -138,14 +164,15 @@ public final class BatteryEngine: @unchecked Sendable {
         lock.lock(); forcePoll = true; lock.unlock()
     }
     public func refresh(identity: String) {
-        lock.lock(); refreshTargets.insert(identity); lock.unlock()
+        guard let physical = Self.physicalID(of: identity) else { return }
+        lock.withLock { _ = refreshTargets[physical, default: []].insert(identity) }
     }
     public func forget(identity: String) {
         lock.lock(); deletionTargets.insert(identity); lock.unlock()
     }
-    /// Called when the mapping switch changes so reconciliation runs on the next tick.
+    /// A mapping change needs reconciliation, not another hardware query.
     public func settingsChanged() {
-        lock.lock(); forcePoll = true; lock.unlock()
+        lock.withLock { needsPublish = true }
     }
 
     private func run() {
@@ -179,87 +206,90 @@ public final class BatteryEngine: @unchecked Sendable {
     /// One scheduler step. Only call on the engine thread, or drive steps directly in a
     /// replay that has not started the thread.
     func pollOnce() {
-        let now = clock.date().timeIntervalSince1970
+        let now = clock.uptime()
         let forced = lock.withLock { () -> Bool in
             let value = forcePoll
             forcePoll = false
             return value
         }
-        if forced || now - lastEnumerate >= Self.enumerateInterval {
+        if forced || (lastEnumerate.map { now - $0 >= Self.enumerateInterval } ?? true) {
             enumerate(now: now, forced: forced)
         }
-        applyRefreshTargets(now: clock.date().timeIntervalSince1970)
-        drain(now: clock.date().timeIntervalSince1970)
+        let queryStart = clock.uptime()
+        makeRefreshTargetsDue(at: queryStart)
+        drain(now: queryStart)
+        if lock.withLock({ needsPublish }) { publishCurrentRows() }
     }
 
-    /// A refresh request has to reach the scheduler before the due-time scan picks a job.
-    private func applyRefreshTargets(now: TimeInterval) {
-        lock.lock()
-        let targets = refreshTargets
-        for identity in targets {
-            guard let physical = Self.physicalID(of: identity) else { continue }
-            if var job = jobs[physical], job.dueAt > now { job.dueAt = now; jobs[physical] = job }
+    private func makeRefreshTargetsDue(at now: TimeInterval) {
+        lock.withLock {
+            for physical in refreshTargets.keys {
+                if let job = jobs[physical], job.dueAt > now { jobs[physical]?.dueAt = now }
+            }
         }
-        lock.unlock()
+    }
+
+    private func takeJob(dueBy now: TimeInterval, visited: Set<String>) -> (String, Job)? {
+        lock.withLock {
+            let due = jobs.lazy.filter { !visited.contains($0.key) && $0.value.dueAt <= now }
+            guard let (physical, candidate) = due.min(by: { lhs, rhs in
+                lhs.value.dueAt == rhs.value.dueAt ? lhs.key < rhs.key : lhs.value.dueAt < rhs.value.dueAt
+            }) else { return nil }
+            var job = candidate
+            // Claim only the requests that are already present. A refresh arriving inside a
+            // query is left in this queue for the next pass instead of being cleared at finish.
+            if job.logitechSweep == nil, let requested = refreshTargets.removeValue(forKey: physical),
+               !job.requestedFullSweep {
+                job.activeTargets.formUnion(requested)
+            }
+            return (physical, job)
+        }
     }
 
     private func drain(now: TimeInterval) {
-        let deadline = clock.date().timeIntervalSince1970 + Self.passBudget
-        while !isStopping {
-            lock.lock()
-            var picked: (String, Job)?
-            for (physical, job) in jobs where job.dueAt <= now {
-                if let current = picked {
-                    if job.dueAt < current.1.dueAt { picked = (physical, job) }
-                } else {
-                    picked = (physical, job)
+        let deadline = now + Self.passBudget
+        var visited = Set<String>()
+        while !isStopping, clock.uptime() < deadline,
+              let (physical, candidate) = takeJob(dueBy: now, visited: visited) {
+            let firstAttempt = visited.isEmpty
+            visited.insert(physical)
+            var job = candidate
+            let previousError = errors[physical]
+            let before = sampleVersion(physical: physical)
+            let budget = ReceiverQueryBudget(deadline: deadline, uptime: clock.uptime)
+            switch run(&job, physical: physical, budget: budget) {
+            case .deferred:
+                // A job that could not even start a query keeps its place ahead of a job
+                // that already used this pass. Rotate the first attempt even if opening its
+                // channel consumed the entire window.
+                if sampleVersion(physical: physical) == before { errors[physical] = previousError }
+                if budget.overranOperationWindow {
+                    // Keep partial progress, but a repeatedly stalled driver must not cause
+                    // another blocking hardware call on every wake of the scan loop.
+                    job.dueAt = clock.uptime() + ReportPolicy.retryDelay
+                } else if firstAttempt || budget.startedQuery {
+                    job.dueAt = clock.uptime()
                 }
+            case .complete(let produced):
+                job.requestedFullSweep = false
+                job.activeTargets.removeAll()
+                job.logitechSweep = nil
+                job.failures = produced ? 0 : job.failures + 1
+                job.dueAt = ReportPolicy.nextDue(now: clock.uptime(), produced: produced,
+                                                failures: job.failures, interval: preferences.interval,
+                                                jitter: produced ? Double.random(in: 0...60) : 0)
             }
-            // Take it out of the due set first: a query that fails must not be retried in a loop.
-            if let physical = picked?.0 { jobs[physical]?.dueAt = .greatestFiniteMagnitude }
-            lock.unlock()
-            guard let (physical, job) = picked else { break }
-
-            let targets = targets(for: physical)
-            let produced = run(job, physical: physical, targets: targets)
-            consumeTargets(for: physical)
-            schedule(physical: physical, produced: produced)
-
-            let interval = preferences.interval
-            let present = presentSet()
-            reconcile(present: present, interval: interval)
-            buildRows(present: present, interval: interval)
-            if clock.date().timeIntervalSince1970 >= deadline { break }
+            lock.withLock { jobs[physical] = job }
+            publishCurrentRows()
         }
     }
 
-    private func targets(for physical: String) -> Set<String> {
-        lock.withLock { refreshTargets.filter { Self.physicalID(of: $0) == physical } }
-    }
-
-    private func consumeTargets(for physical: String) {
-        lock.lock()
-        refreshTargets = refreshTargets.filter { Self.physicalID(of: $0) != physical }
-        lock.unlock()
-    }
-
-    /// Per-receiver due time: a full interval after a reading, a short bounded backoff after an
-    /// empty pass so a sleeping device is picked up quickly without a tight retry loop.
-    private func schedule(physical: String, produced: Bool) {
-        let now = clock.date().timeIntervalSince1970
+    private func publishCurrentRows(present enumeratedPresent: Set<String>? = nil) {
+        lock.withLock { needsPublish = false }
+        let present = enumeratedPresent ?? presentSet()
         let interval = preferences.interval
-        lock.lock()
-        guard var job = jobs[physical] else { lock.unlock(); return }
-        if produced {
-            job.failures = 0
-            job.dueAt = ReportPolicy.nextDue(now: now, produced: true, failures: 0, interval: interval,
-                                             jitter: Double.random(in: 0...60))
-        } else {
-            job.failures += 1
-            job.dueAt = ReportPolicy.nextDue(now: now, produced: false, failures: job.failures, interval: interval)
-        }
-        jobs[physical] = job
-        lock.unlock()
+        reconcile(present: present, interval: interval)
+        buildRows(present: present, interval: interval)
     }
 
     private func presentSet() -> Set<String> {
@@ -276,14 +306,8 @@ public final class BatteryEngine: @unchecked Sendable {
         return physical.isEmpty ? nil : physical
     }
 
-    private func latestStamp(physical: String) -> TimeInterval {
-        lock.lock(); defer { lock.unlock() }
-        let prefix = "\(Preferences.identityPrefix)\(physical)."
-        var latest: TimeInterval = 0
-        for (identity, sample) in samples where identity.hasPrefix(prefix) {
-            latest = max(latest, sample.updated.timeIntervalSince1970)
-        }
-        return latest
+    private func sampleVersion(physical: String) -> UInt64 {
+        lock.withLock { sampleVersions[physical, default: 0] }
     }
 
     // MARK: enumeration
@@ -351,14 +375,22 @@ public final class BatteryEngine: @unchecked Sendable {
                     job.kind = kind
                     job.failures = 0
                     job.dueAt = now
+                    job.requestedFullSweep = true
+                    job.activeTargets.removeAll()
+                    job.logitechSweep = nil
                     linkAttempts.removeValue(forKey: physical)
                 }
                 job.name = name
-                if forceAll { job.dueAt = now }
+                if forceAll {
+                    job.dueAt = now
+                    job.requestedFullSweep = true
+                    job.activeTargets.removeAll()
+                    job.logitechSweep = nil
+                }
                 jobs[physical] = job
             } else {
                 // A receiver seen for the first time is queried on the next tick.
-                jobs[physical] = Job(device: device, kind: kind, name: name, dueAt: now, failures: 0)
+                jobs[physical] = Job(device: device, kind: kind, name: name, dueAt: now, failures: 0, requestedFullSweep: true)
             }
             lock.unlock()
         }
@@ -368,7 +400,9 @@ public final class BatteryEngine: @unchecked Sendable {
         for physical in gone {
             jobs.removeValue(forKey: physical)
             linkAttempts.removeValue(forKey: physical)
+            sampleVersions.removeValue(forKey: physical)
         }
+        refreshTargets = refreshTargets.filter { seen.contains($0.key) }
         unsupported = unrecognized
         lock.unlock()
 
@@ -379,9 +413,7 @@ public final class BatteryEngine: @unchecked Sendable {
             errors.removeValue(forKey: physical)
         }
 
-        let interval = preferences.interval
-        reconcile(present: present, interval: interval)
-        buildRows(present: present, interval: interval)
+        publishCurrentRows(present: present)
 
         if ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
             FileHandle.standardError.write("scan: \(devices.count) devices, present=\(present)\n".data(using: .utf8)!)
@@ -480,27 +512,30 @@ public final class BatteryEngine: @unchecked Sendable {
     }
 
     // MARK: one receiver
-    /// Runs one receiver's query. Returns whether a fresh sample was stored.
-    private func run(_ job: Job, physical: String, targets: Set<String>) -> Bool {
+    /// Run one bounded attempt; Logitech can resume its sweep after yielding.
+    private func run(_ job: inout Job, physical: String, budget: ReceiverQueryBudget) -> QueryOutcome {
         let kind = job.kind
-        let before = latestStamp(physical: physical)
+        // Leave room to close a PMO session after start and battery query.
+        guard budget.allow(minimum: kind == .pmo ? 1.3 : 0) else { return .deferred }
+        let before = sampleVersion(physical: physical)
         switch kind {
         case .keychronLink:
             handleKeychronLink(job.device, physical: physical, name: job.name,
-                               fullSweep: targets.isEmpty, targets: targets)
+                               targets: job.activeTargets, budget: budget)
         case .yjx:
             handleYJX(job.device, physical: physical, name: job.name,
-                      fullSweep: targets.isEmpty, targets: targets)
+                      targets: job.activeTargets, budget: budget)
         default:
-            let channel = makeChannel(job.device, reports: inputReports(for: kind))
+            let channel = BudgetedReceiverChannel(makeChannel(job.device, reports: inputReports(for: kind)), budget: budget)
             guard channel.open() else {
+                guard !budget.deferred else { return .deferred }
                 errors[physical] = "设备访问被拒绝 \(String(format: "0x%08x", channel.lastError))；请检查输入监控权限"
-                return false
+                return .complete(produced: false)
             }
             defer { channel.close() }
             switch kind {
             case .logitech:
-                queryLogitech(channel, physical: physical, fullSweep: targets.isEmpty, targets: targets)
+                return queryLogitech(channel, job: &job, physical: physical, budget: budget)
             case .qhw:
                 var reading: BatteryReading?
                 let sequence = UInt8.random(in: 0...255)
@@ -518,12 +553,13 @@ public final class BatteryEngine: @unchecked Sendable {
             default:
                 guard let profile = ReceiverTable.profile(for: job.device.info) else {
                     errors[physical] = "未识别该接收器的电量协议"
-                    return false
+                    return .complete(produced: false)
                 }
-                query(profile: profile, channel: channel, physical: physical, name: job.name)
+                query(profile: profile, channel: channel, physical: physical, name: job.name, budget: budget)
             }
         }
-        return latestStamp(physical: physical) > before
+        let produced = sampleVersion(physical: physical) != before
+        return budget.deferred && !produced ? .deferred : .complete(produced: produced)
     }
 
     private func makeChannel(_ device: ReceiverEndpoint, reports: Set<UInt32>) -> any ReceiverChannel {
@@ -534,19 +570,24 @@ public final class BatteryEngine: @unchecked Sendable {
     }
 
     // MARK: per-protocol queries
-    private func query(profile: ReceiverProfile, channel: any ReceiverChannel, physical: String, name: String) {
+    private func query(profile: ReceiverProfile, channel: BudgetedReceiverChannel, physical: String, name: String,
+                       budget: ReceiverQueryBudget) {
         var reading: BatteryReading?
         var displayName = name
         var message: String?
         switch profile.kind {
         case .pmo:
-            // PMO HUB wraps a start / battery / stop sequence in 32-byte reports.
+            // Reserve all three windows before sending start so a budget yield does not
+            // deliberately leave the device in a protocol session.
+            guard budget.allow(minimum: 1.3), !isStopping else { return }
+            defer {
+                if budget.startedQuery { channel.finishSession(reportID: 0, payload: PMO.query(0x11), maxReplyWait: 0.2) }
+            }
             _ = channel.exchange(reportID: 0, payload: PMO.query(0x10), timeout: 0.3) { _, _ in true }
             _ = channel.exchange(reportID: 0, payload: PMO.query(0x30), timeout: 0.8) { _, data in
                 reading = PMO.decode(data)
                 return reading != nil
             }
-            _ = channel.exchange(reportID: 0, payload: PMO.query(0x11), timeout: 0.2) { _, _ in true }
         case .standardHID:
             if let field = profile.standard { reading = StandardBattery.read(field, from: channel) }
             message = "标准 HID 电量字段暂无可读值；请唤醒设备后重试"
@@ -593,7 +634,7 @@ public final class BatteryEngine: @unchecked Sendable {
                     && $0.info.usage == 2
                     && HIDReportMatcher.matches($0.info.reportDescriptor, reportID: 2, mainTag: 9, payloadLength: 63)
             }) {
-                let keyboardChannel = makeChannel(keyboard, reports: [2])
+                let keyboardChannel = BudgetedReceiverChannel(makeChannel(keyboard, reports: [2]), budget: budget)
                 if keyboardChannel.open() {
                     _ = keyboardChannel.exchange(reportID: 2, payload: ASUS.query(keyboard: true)) { _, data in
                         reading = ASUS.decode(data, reportID: 2, keyboard: true); return reading != nil
@@ -764,93 +805,113 @@ public final class BatteryEngine: @unchecked Sendable {
         return .index(first)
     }
 
-    /// One slot's battery answer.
     private enum BatteryProbe {
         case reading(BatteryReading)
-        /// Slot is alive but no supported battery feature answered.
         case absent
-        /// Every feature query was answered with an error frame: nothing is paired to the slot.
         case rejected
+        case deferred
     }
 
-    /// Tries 0x1004 (unified battery) then 0x1000 (battery status) on one slot. Both are tried
-    /// regardless of the first one being absent — that is the difference between a G304, which
-    /// only has 0x1000, reading reliably and reading only when a lookup happens to time out.
-    private func readLogitechBattery(_ channel: any ReceiverChannel, slot: UInt8,
-                                     identity: String, timeout: TimeInterval) -> BatteryProbe {
-        var sawRejection = false
-        for feature: UInt16 in [0x1004, 0x1000] {
-            switch probeFeature(channel, slot: slot, feature: feature, identity: identity, timeout: timeout) {
-            case .rejected:
-                sawRejection = true
-                continue
-            case .absent:
-                continue
-            case .index(let index):
-                let function: UInt8 = feature == 0x1004 ? 1 : 0
-                if let payload = HIDPP.call(channel, slot: slot, feature: index, function: function, timeout: timeout),
-                   let decoded = Logitech.decodeBattery(payload, feature: feature) {
-                    return .reading(decoded)
-                }
-                // A cached index can go stale after re-pairing: drop it and resolve once more.
-                guard cachedFeature(identity, feature) != nil else { continue }
-                dropFeature(identity, feature)
-                if case .index(let retry) = probeFeature(channel, slot: slot, feature: feature,
-                                                         identity: identity, timeout: timeout),
-                   let payload = HIDPP.call(channel, slot: slot, feature: retry, function: function, timeout: timeout),
-                   let decoded = Logitech.decodeBattery(payload, feature: feature) {
-                    return .reading(decoded)
+    /// Leave enough time to finish a verified exchange, including its drain send.
+    private func hidppWindow(timeout: TimeInterval) -> TimeInterval { min(0.08, timeout) + 2 * timeout }
+
+    /// Resume at the next pending feature lookup or battery read, not at the first slot.
+    /// A device such as the G304 still falls back from 0x1004 to 0x1000 after a negative reply.
+    private func readLogitechBattery(_ channel: any ReceiverChannel, slot: UInt8, identity: String,
+                                     timeout: TimeInterval, query: inout LogitechSlotQuery,
+                                     budget: ReceiverQueryBudget) -> BatteryProbe {
+        let window = hidppWindow(timeout: timeout)
+        while !isStopping {
+            let feature = query.feature
+            if query.index == nil {
+                guard cachedFeature(identity, feature) != nil || budget.allow(minimum: window) else { return .deferred }
+                let probe = probeFeature(channel, slot: slot, feature: feature, identity: identity, timeout: timeout)
+                guard !budget.deferred else { return .deferred }
+                switch probe {
+                case .index(let index): query.index = index
+                case .absent: break
+                case .rejected: query.sawRejection = true
                 }
             }
+            if let index = query.index {
+                guard budget.allow(minimum: window) else { return .deferred }
+                let function: UInt8 = feature == 0x1004 ? 1 : 0
+                let reply = HIDPP.call(channel, slot: slot, feature: index, function: function, timeout: timeout)
+                if let decoded = Logitech.decodeBattery(reply, feature: feature) { return .reading(decoded) }
+                guard !budget.deferred else { return .deferred }
+                // A cached index can go stale after re-pairing. Resolve it once more, even
+                // if the new lookup has to wait for the next pass.
+                if !query.retriedIndex {
+                    dropFeature(identity, feature)
+                    query.index = nil
+                    query.retriedIndex = true
+                    continue
+                }
+            }
+            if feature == 0x1000 { return query.sawRejection ? .rejected : .absent }
+            query.feature = 0x1000
+            query.index = nil
+            query.retriedIndex = false
         }
-        return sawRejection ? .rejected : .absent
+        return .deferred
     }
 
-    private func queryLogitech(_ channel: any ReceiverChannel, physical: String, fullSweep: Bool, targets: Set<String>) {
-        // Visit slots this receiver already answered on first: five empty slots cost a round trip
-        // each, which is what makes the first reading after launch feel slow.
-        lock.lock()
-        let knownSlots = known.keys.filter { $0.hasPrefix("\(Preferences.identityPrefix)\(physical).") }
-            .compactMap { UInt8($0.split(separator: ".").last ?? "") }
-            .filter { $0 >= 1 && $0 <= 6 }
-            .sorted()
-        lock.unlock()
-        var order = knownSlots
-        if fullSweep { for slot in UInt8(1)...UInt8(6) where !order.contains(slot) { order.append(slot) } }
+    private func logitechSweep(physical: String, targets: Set<String>) -> LogitechSweep {
+        // Start with previously identified devices, then visit the remaining physical slots.
+        let knownSlots = lock.withLock {
+            known.keys.filter { Self.physicalID(of: $0) == physical }
+                .compactMap { UInt8($0.split(separator: ".").last ?? "") }
+                .filter { (1...6).contains($0) }
+                .sorted()
+        }
+        let order = knownSlots + (UInt8(1)...UInt8(6)).filter { !knownSlots.contains($0) }
+        let slots = targets.isEmpty ? order : order.filter { targets.contains(logicalID(physical, Int($0))) }
+        return LogitechSweep(remainingSlots: slots[...], knownSlots: Set(knownSlots))
+    }
 
-        var found = false
-        var rejected = 0
-        var probed = 0
-        for slot in order {
-            if isStopping { break }
+    private func queryLogitech(_ channel: any ReceiverChannel, job: inout Job, physical: String,
+                               budget: ReceiverQueryBudget) -> QueryOutcome {
+        var sweep = job.logitechSweep ?? logitechSweep(physical: physical, targets: job.activeTargets)
+        defer { job.logitechSweep = sweep }
+        while let slot = sweep.remainingSlots.first {
+            guard !isStopping else { return .deferred }
             let identity = logicalID(physical, Int(slot))
-            if !fullSweep && !targets.contains(identity) && lock.withLock({ samples[identity] != nil }) { continue }
-            probed += 1
-            // Slots with no history are probed with a short timeout: an awake device answers
-            // in milliseconds, so waiting the full window per empty slot only delays the UI.
-            let timeout: TimeInterval = knownSlots.contains(slot) ? 0.3 : 0.15
-            switch readLogitechBattery(channel, slot: slot, identity: identity, timeout: timeout) {
+            // Unseen slots get a shorter timeout. Keep known slots on their existing window.
+            let timeout: TimeInterval = sweep.knownSlots.contains(slot) ? 0.3 : 0.15
+            switch readLogitechBattery(channel, slot: slot, identity: identity, timeout: timeout,
+                                       query: &sweep.current, budget: budget) {
             case .reading(let reading):
-                let device = logitechDevice(channel, slot: slot, identity: identity, timeout: timeout)
-                    ?? (name: "Logitech 设备 \(slot)", category: "Accessory")
-                store(reading, physical: physical, slot: Int(slot), name: device.name, category: device.category)
-                found = true
-                if !fullSweep { return }
+                // Battery is useful even if the optional name/type lookup cannot finish in
+                // this pass. Preserve the previous name if it is already known.
+                let previous = lock.withLock { known[identity] }
+                let device = budget.remaining >= hidppWindow(timeout: timeout)
+                    ? logitechDevice(channel, slot: slot, identity: identity, timeout: timeout) : nil
+                store(reading, physical: physical, slot: Int(slot),
+                      name: device?.name ?? previous?.name ?? "Logitech 设备 \(slot)",
+                      category: device?.category ?? previous?.category ?? "Accessory")
+                sweep.foundReading = true
+                errors.removeValue(forKey: physical)
             case .rejected:
-                rejected += 1
+                sweep.rejections += 1
             case .absent:
                 break
+            case .deferred:
+                return .deferred
             }
+            sweep.remainingSlots.removeFirst()
+            sweep.current = LogitechSlotQuery()
+            sweep.probed += 1
+            if budget.deferred, !sweep.remainingSlots.isEmpty { return .deferred }
         }
-        if found {
+        if sweep.foundReading {
             errors.removeValue(forKey: physical)
-        } else if probed > 0, rejected == probed {
-            // Every slot answered "no such device": the receiver is fine, the device is off.
+        } else if sweep.probed > 0, sweep.rejections == sweep.probed {
             errors[physical] = "接收器已连接，但未检测到已配对设备；请开启设备或重新配对"
         } else {
-            let hasCached = lock.withLock { samples.contains { $0.key.hasPrefix("\(Preferences.identityPrefix)\(physical).") } }
+            let hasCached = lock.withLock { samples.keys.contains { Self.physicalID(of: $0) == physical } }
             if !hasCached { errors[physical] = "未找到支持的电量回复；可能休眠或协议尚未适配" }
         }
+        return .complete(produced: sweep.foundReading)
     }
 
     private func logitechDevice(_ channel: any ReceiverChannel, slot: UInt8, identity: String,
@@ -867,15 +928,16 @@ public final class BatteryEngine: @unchecked Sendable {
             name.append(contentsOf: part.prefix(Int(count) - name.count))
         }
         guard let text = String(bytes: name, encoding: .utf8), !text.isEmpty else { return nil }
-        let type = HIDPP.call(channel, slot: slot, feature: index, function: 2, timeout: timeout)?.first ?? 0xff
-        let device = (name: text, category: Logitech.category(forType: type))
-        lock.lock(); names[identity] = device; lock.unlock()
+        let type = HIDPP.call(channel, slot: slot, feature: index, function: 2, timeout: timeout)?.first
+        let device = (name: text, category: Logitech.category(forType: type ?? 0xff))
+        // A budget yield or a temporary timeout must not permanently cache a guessed category.
+        if type != nil { lock.withLock { names[identity] = device } }
         return device
     }
 
     // MARK: Keychron Link
     private func handleKeychronLink(_ device: ReceiverEndpoint, physical: String, name: String,
-                                    fullSweep: Bool, targets: Set<String>) {
+                                    targets: Set<String>, budget: ReceiverQueryBudget) {
         remember(identity: logicalID(physical, 0), physical: physical, name: name, category: "Keyboard")
         var listener = listeners[physical]
         if listener == nil {
@@ -887,18 +949,20 @@ public final class BatteryEngine: @unchecked Sendable {
             channel.setInputHandler { [weak self] _, data in
                 guard let self, let reading = KeychronLink.decode(data) else { return }
                 self.store(reading, physical: physical, slot: 0, name: name, category: "Keyboard")
-                self.lock.lock(); self.errors.removeValue(forKey: physical); self.forcePoll = true; self.lock.unlock()
+                self.lock.withLock { _ = self.errors.removeValue(forKey: physical) }
             }
             listeners[physical] = channel
             listener = channel
         }
         // A Link dongle answers only while the keyboard is awake, so poll at a bounded rate.
-        let now = clock.date().timeIntervalSince1970
-        let missing = lock.withLock { samples[logicalID(physical, 0)] == nil }
+        let now = clock.uptime()
         let identity = logicalID(physical, 0)
-        if missing, fullSweep || targets.contains(identity) || now - (linkAttempts[physical] ?? 0) >= 120 {
+        let missing = lock.withLock { samples[identity] == nil }
+        if missing, targets.isEmpty || targets.contains(identity) || now - (linkAttempts[physical] ?? now) >= 120,
+           let listener {
             linkAttempts[physical] = now
-            _ = listener?.exchange(reportID: 0, payload: KeychronLink.query()) { _, data in
+            let channel = BudgetedReceiverChannel(listener, budget: budget)
+            _ = channel.exchange(reportID: 0, payload: KeychronLink.query()) { _, data in
                 KeychronLink.decode(data) != nil
             }
         }
@@ -911,7 +975,7 @@ public final class BatteryEngine: @unchecked Sendable {
 
     // MARK: YJX
     private func handleYJX(_ device: ReceiverEndpoint, physical: String, name: String,
-                           fullSweep: Bool, targets: Set<String>) {
+                           targets: Set<String>, budget: ReceiverQueryBudget) {
         remember(identity: logicalID(physical, 0), physical: physical, name: name, category: "Mouse")
         var listener = listeners[physical]
         if listener == nil {
@@ -923,24 +987,25 @@ public final class BatteryEngine: @unchecked Sendable {
             channel.setInputHandler { [weak self] reportID, data in
                 guard let self, let reading = YJX.decode(data, reportID: UInt8(truncatingIfNeeded: reportID)) else { return }
                 self.store(reading, physical: physical, slot: 0, name: name, category: "Mouse")
-                self.lock.lock(); self.errors.removeValue(forKey: physical); self.forcePoll = true; self.lock.unlock()
+                self.lock.withLock { _ = self.errors.removeValue(forKey: physical) }
             }
             listeners[physical] = channel
             listener = channel
         }
         let identity = logicalID(physical, 0)
-        guard fullSweep || targets.contains(identity) else { return }
-        _ = listener?.exchange(reportID: 0xf0, payload: YJX.onlineQuery()) { _, data in
-            guard let payload = [UInt8](data).dropFirst().first else { return false }
-            return payload == 0xed
+        guard targets.isEmpty || targets.contains(identity), let listener else { return }
+        let channel = BudgetedReceiverChannel(listener, budget: budget)
+        let before = sampleVersion(physical: physical)
+        _ = channel.exchange(reportID: 0xf0, payload: YJX.onlineQuery()) { reportID, data in
+            let command = data.first == UInt8(truncatingIfNeeded: reportID) ? data.dropFirst().first : data.first
+            return command == 0xed
         }
-        var reading: BatteryReading?
-        for _ in 0..<2 where reading == nil {
-            _ = listener?.exchange(reportID: 0xf0, payload: YJX.batteryQuery()) { _, data in
-                reading = YJX.decode(data, reportID: 0xf0); return reading != nil
+        for _ in 0..<2 where sampleVersion(physical: physical) == before {
+            _ = channel.exchange(reportID: 0xf0, payload: YJX.batteryQuery()) { reportID, data in
+                YJX.decode(data, reportID: UInt8(truncatingIfNeeded: reportID)) != nil
             }
         }
-        if reading != nil {
+        if sampleVersion(physical: physical) != before {
             errors.removeValue(forKey: physical)
         } else {
             errors[physical] = "接口已打开，未收到有效 0x30 电量回复；请唤醒设备或关闭占用接收器的网页驱动"
@@ -968,7 +1033,12 @@ public final class BatteryEngine: @unchecked Sendable {
             return category == "Accessory" ? previous : category
         }
         remember(identity: identity, physical: physical, name: name, category: effective)
-        lock.lock(); samples[identity] = DeviceSample(reading: reading, at: clock.date()); lock.unlock()
+        let sample = DeviceSample(reading: reading, at: clock.date())
+        lock.withLock {
+            samples[identity] = sample
+            sampleVersions[physical, default: 0] &+= 1
+            needsPublish = true
+        }
     }
 
     private func applyDeletions(present: Set<String>) {
