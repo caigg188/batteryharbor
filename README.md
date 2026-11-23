@@ -96,7 +96,7 @@
 
 ### 从源码构建
 
-应用最低运行系统是 **macOS 14**；从源码构建需要 **Xcode 26+（macOS 26 SDK 或更新）** 及其支持的 macOS。包在旧系统上保留材质回退。当前真机验证以 Apple Silicon 为主；Intel 和各系统版本未做完整实机覆盖。
+应用声明的最低运行系统是 **macOS 14**；从源码构建需要 **Xcode 26+（macOS 26 SDK 或更新）** 及其支持的 macOS。包在旧系统上保留材质回退。CI 只在 Apple Silicon（`arm64`）上运行；部署目标检查不能证明应用在 macOS 14 等旧系统上能运行，也没有验证 Intel。
 
 ```sh
 git clone https://github.com/caigg188/batteryharbor.git
@@ -113,14 +113,17 @@ ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/Battery
 xattr -cr /Applications/BatteryHarbor.app
 ```
 
-### 自己打一个 DMG
+### 构建发布候选 DMG
+
+发布候选仅供验证，**不是上方已发布的预览版，也不是正式分发包**。
 
 ```sh
-RELEASE=1 ./package-swift.sh release
-# → release/BatteryHarbor-0.9.0-preview.dmg
+CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 ```
 
-脚本先签名再打包，挂载校验通过后才把 DMG 放进 `release/`。
+校验完成后，脚本才在 `release` 下原子新增候选目录，内含同名 DMG 和 `SHA256SUMS`，不会覆盖同名目录或既有预览 DMG。可用 `RELEASE_OUTPUT_DIR` 指定绝对输出路径。候选只使用临时签名，不读取钥匙串或 Apple 凭据，也不做公证、创建 tag 或 GitHub Release。
+
+[macOS Release Candidate](<.github/workflows/release-candidate.yml>) 工作流只在 `main` 手动运行，只保存带 commit SHA 的临时 Actions artifact。正式分发须单独审批，包括 Developer ID 签名（启用 Hardened Runtime）、公证、装订（staple）、按最终字节重算校验和及正式发布。操作与验证细节见[发布候选指南](<docs/RELEASE-CANDIDATE.md>)。
 
 ## 第一次启动
 
@@ -259,7 +262,7 @@ APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 swift test
 ```
 
-默认测试无需外设或系统授权。HID 回放测试通过模拟接收器和时钟运行实际引擎，覆盖识别、查询和快照；不访问宿主设备。macOS CI 会运行默认测试、生成经临时签名的 `.app` 并核对版本与资源。会操作系统电源源的集成测试默认跳过；运行方式见[贡献指南](CONTRIBUTING.md#开发环境)。
+默认测试无需外设或系统授权。HID 回放测试通过模拟接收器和时钟运行实际引擎，覆盖识别、查询和快照；不访问宿主设备。macOS CI 会运行默认测试和无需挂载磁盘镜像的发布候选测试；生成经临时签名的 `.app` 后，复用候选打包的验证器核对版本、资源、签名和各 Mach-O 切片的 macOS 14 部署目标。会操作系统电源源的集成测试默认跳过；运行方式见[贡献指南](CONTRIBUTING.md#开发环境)。
 
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）

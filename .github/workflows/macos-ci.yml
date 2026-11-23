@@ -32,22 +32,11 @@ jobs:
           swift --version
       - name: Test without hardware or permissions
         run: swift test
+      - name: Test release candidate checks without mounting disk images
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/release -v
       - name: Assemble an ad hoc signed app
         env:
           CODE_SIGN_IDENTITY: '-'
         run: ./build.sh
       - name: Verify the app bundle without launching its UI
-        run: |
-          bundle=build.noindex/BatteryHarbor.app
-          plist="$bundle/Contents/Info.plist"
-          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
-          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
-          test "$executable" = BatteryHarbor
-          binary="$bundle/Contents/MacOS/$executable"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 14.0
-          test "$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" { print $2 }')" = 14.0
-          codesign --verify --strict "$bundle"
-          test "$("$binary" --version)" = "$version"
-          for asset in Assets/AppIcon.icns Assets/MenuBarIcon.png Assets/DeviceIcons/*.png Assets/Wallpapers/*.heic; do
-            test -s "$bundle/Contents/Resources/${asset#Assets/}"
-          done
+        run: python3 scripts/release_candidate.py verify-app build.noindex/BatteryHarbor.app --require-ad-hoc

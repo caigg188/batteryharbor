@@ -1,13 +1,15 @@
 #!/bin/zsh
 # Builds the Swift package and assembles BatteryHarbor.app.
 #   ./package-swift.sh [output-dir]        -> build.noindex/BatteryHarbor.app
-#   RELEASE=1 ./package-swift.sh release   -> release/BatteryHarbor-<version>-preview.dmg
-#
-# With RELEASE=1 the signed app is staged in release.noindex/, packed into a UDZO
-# image, verified by mounting it again, and then discarded: release/ only ever
-# holds the final DMG.
+#   RELEASE=1 ./package-swift.sh release   -> verified ad hoc candidate directory
+# Only the candidate mode packs a DMG. It is not a notarized or public release.
 set -eu
 project_dir="${0:A:h}"
+
+if [[ "${RELEASE:-0}" == 1 && "${CODE_SIGN_IDENTITY:--}" != '-' ]]; then
+  print -u2 'RELEASE=1 only creates ad hoc candidates; no real signing identity is allowed.'
+  exit 1
+fi
 
 sdk_version=$(xcrun --sdk macosx --show-sdk-version) || {
   print -u2 'Cannot find the macOS SDK; select Xcode 26 or newer with xcode-select or DEVELOPER_DIR.'
@@ -19,67 +21,17 @@ if [[ "${sdk_major}" != <-> ]] || (( sdk_major < 26 )); then
   exit 1
 fi
 
-output_dir="${1:-${project_dir}/build.noindex}"
+if [[ "${RELEASE:-0}" == 1 ]]; then
+  output_dir="${1:-${project_dir}/release.noindex}"
+else
+  output_dir="${1:-${project_dir}/build.noindex}"
+fi
 case "${output_dir}/" in
   *.noindex/*) ;;
   *) output_dir="${output_dir}.noindex" ;;
 esac
 mkdir -p "${output_dir}"
-bundle="${output_dir}/BatteryHarbor.app"
-
-# Packs a signed bundle into release/BatteryHarbor-<version>-preview.dmg.
-# Staging lives in release.noindex/ and is removed once the image verifies.
-package_dmg() {
-  local bundle="${1}"
-  local version image image_tmp stage mount runtime_version
-  version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${bundle}/Contents/Info.plist")
-  image="${project_dir}/release/BatteryHarbor-${version}-preview.dmg"
-  # hdiutil normalizes the output extension to .dmg, so the temp image keeps the
-  # final file name and only differs by directory.
-  # hdiutil cannot create a UDZO image on this external APFS artifacts volume
-  # ("resource busy"), so the disposable image lives on the boot volume while the
-  # staged app stays under release.noindex/.
-  image_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/batteryharbor-dmg.XXXXXX")
-  image_tmp="${image_tmp_dir}/$(basename "${image}")"
-  mkdir -p "${project_dir}/release" "${project_dir}/release.noindex"
-  stage=$(mktemp -d "${project_dir}/release.noindex/dmg.XXXXXX")
-  trap "rm -rf '${stage}' '${image_tmp_dir}'" EXIT
-
-  print "→ stage BatteryHarbor ${version} for packaging"
-  ditto "${bundle}" "${stage}/BatteryHarbor.app"
-  codesign --verify --strict "${stage}/BatteryHarbor.app"
-  ln -s /Applications "${stage}/Applications"
-
-  # Build into a temp image first: -ov would otherwise delete the last good DMG
-  # before a failing hdiutil call (for example when packaging outside a fully
-  # privileged session, where hdiutil is denied).
-  print "→ hdiutil create (UDZO)"
-  rm -f "${image_tmp}"
-  if ! hdiutil create -quiet -volname "BatteryHarbor ${version}" -srcfolder "${stage}" \
-      -fs HFS+ -format UDZO "${image_tmp}"; then
-    print -u2 "hdiutil create failed; DMG packaging needs full disk access (the previous image is untouched)"
-    exit 1
-  fi
-  mv -f "${image_tmp}" "${image}"
-  hdiutil verify "${image}"
-
-  print "→ mount and re-verify the packaged app"
-  mount=$(hdiutil attach -nobrowse -readonly -noautoopen "${image}" | awk -F'\t' 'END { print $NF }')
-  if [[ -z "${mount}" || ! -d "${mount}/BatteryHarbor.app" ]]; then
-    print -u2 "failed to mount ${image}"
-    exit 1
-  fi
-  codesign --verify --strict "${mount}/BatteryHarbor.app"
-  cmp "${bundle}/Contents/MacOS/BatteryHarbor" "${mount}/BatteryHarbor.app/Contents/MacOS/BatteryHarbor"
-  runtime_version=$("${mount}/BatteryHarbor.app/Contents/MacOS/BatteryHarbor" --version)
-  [[ "${runtime_version}" == "${version}" ]] || { print -u2 "bundle ${version} != runtime ${runtime_version}"; exit 1; }
-  hdiutil detach "${mount}" -quiet || hdiutil detach "${mount}" -force -quiet
-
-  rm -rf "${stage}" "${image_tmp_dir}"
-  trap - EXIT
-  dmg_path="${image}"
-  print "Verified release: ${image}"
-}
+output_dir="${output_dir:A}"
 
 # Keep SwiftPM's default sandbox outside environments that cannot nest it.
 # Set this only when the enclosing environment already restricts the build.
@@ -92,7 +44,36 @@ print "→ swift build (unsigned release)"
 ( cd "${project_dir}" && swift build -c release --product BatteryHarbor "${swift_flags[@]}" )
 binary="$( cd "${project_dir}" && swift build -c release --show-bin-path "${swift_flags[@]}" )/BatteryHarbor"
 
-rm -rf "${bundle}"
+if [[ "${RELEASE:-0}" == 1 ]]; then
+  # Never delete the normal build or another invocation's app when staging a candidate.
+  candidate_app_dir=$(mktemp -d "${output_dir}/candidate-app.XXXXXX")
+  cleanup_candidate_app() {
+    if [[ "${candidate_app_dir}" == "${output_dir}"/candidate-app.* &&
+          "${candidate_app_dir:A}" == "${candidate_app_dir}" &&
+          -d "${candidate_app_dir}" && ! -L "${candidate_app_dir}" ]]; then
+      rm -rf -- "${candidate_app_dir}"
+    fi
+  }
+  candidate_helper_pid=''
+  cancel_candidate() {
+    if [[ -n "${candidate_helper_pid}" ]]; then
+      kill -TERM "${candidate_helper_pid}" 2>/dev/null || true
+      wait "${candidate_helper_pid}" || true
+    fi
+    exit "$1"
+  }
+  trap cleanup_candidate_app EXIT
+  trap 'cancel_candidate 130' INT
+  trap 'cancel_candidate 143' TERM
+  bundle="${candidate_app_dir}/BatteryHarbor.app"
+else
+  bundle="${output_dir}/BatteryHarbor.app"
+  if [[ -L "${bundle}" || ( -e "${bundle}" && ! -d "${bundle}" ) ]]; then
+    print -u2 "Refusing to replace a non-directory or symlink: ${bundle}"
+    exit 1
+  fi
+  rm -rf -- "${bundle}"
+fi
 mkdir -p "${bundle}/Contents/MacOS" "${bundle}/Contents/Resources"
 cp "${binary}" "${bundle}/Contents/MacOS/BatteryHarbor"
 
@@ -138,7 +119,9 @@ PY
 # TCC records Input Monitoring against the signature; a stable identity keeps the grant
 # across rebuilds, so prefer the Apple Development certificate over ad-hoc.
 signing_identity="${CODE_SIGN_IDENTITY:-}"
-if [[ -z "${signing_identity}" ]]; then
+if [[ "${RELEASE:-0}" == 1 ]]; then
+  signing_identity='-'
+elif [[ -z "${signing_identity}" ]]; then
   signing_identity=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)
 fi
 [[ -n "${signing_identity}" ]] || signing_identity="-"
@@ -146,11 +129,18 @@ print "Signing with: ${signing_identity}"
 codesign --force --sign "${signing_identity}" --identifier io.github.caigg188.batteryharbor "${bundle}"
 codesign --verify --strict --verbose=2 "${bundle}"
 
-if [[ "${RELEASE:-0}" == "1" ]]; then
-  package_dmg "${bundle}"
-  # release/ only carries the DMG; the staged app is a build intermediate.
-  rm -rf "${bundle}"
-  print "Install with: open '${dmg_path}'"
+if [[ "${RELEASE:-0}" == 1 ]]; then
+  candidate_args=(package "${bundle}"
+    "--output-dir=${RELEASE_OUTPUT_DIR:-${project_dir}/release}"
+    "--staging-dir=${output_dir}")
+  # Some hdiutil hosts require a specific scratch volume. Respect an explicit path
+  # (or TMPDIR) and do not silently fall back to a different disk.
+  image_scratch="${RELEASE_IMAGE_TMPDIR:-${TMPDIR:-}}"
+  if [[ -n "${image_scratch}" ]]; then candidate_args+=("--image-temp-dir=${image_scratch}"); fi
+  python3 "${project_dir}/scripts/release_candidate.py" "${candidate_args[@]}" &
+  candidate_helper_pid=$!
+  wait "${candidate_helper_pid}"
+  candidate_helper_pid=''
 else
   print "Built: ${bundle}"
   print "Install with: ditto --noextattr --norsrc '${bundle}' /Applications/BatteryHarbor.app && xattr -cr /Applications/BatteryHarbor.app"
