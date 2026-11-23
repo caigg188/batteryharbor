@@ -49,27 +49,16 @@ public enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: loginItemInitializedKey) }
     }
     public static var themePreset: String {
-        get { UserDefaults.standard.string(forKey: themePresetKey) ?? "harbor" }
-        set { UserDefaults.standard.set(newValue, forKey: themePresetKey) }
+        get { StoredAppearance.system.themePreset }
+        set { StoredAppearance.system.themePreset = newValue }
     }
     public static var themeCustomHex: UInt32? {
-        get {
-            guard let number = UserDefaults.standard.object(forKey: themeCustomHexKey) as? NSNumber else {
-                return nil
-            }
-            return number.uint32Value
-        }
-        set {
-            if let newValue {
-                UserDefaults.standard.set(Int(newValue), forKey: themeCustomHexKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: themeCustomHexKey)
-            }
-        }
+        get { StoredAppearance.system.themeCustomHex }
+        set { StoredAppearance.system.themeCustomHex = newValue }
     }
     public static var deviceLayout: String {
-        get { UserDefaults.standard.string(forKey: deviceLayoutKey) ?? "list" }
-        set { UserDefaults.standard.set(newValue, forKey: deviceLayoutKey) }
+        get { StoredAppearance.system.deviceLayout }
+        set { StoredAppearance.system.deviceLayout = newValue }
     }
     public static var deviceGrouping: String {
         get { UserDefaults.standard.string(forKey: deviceGroupingKey) ?? "connection" }
@@ -91,43 +80,23 @@ public enum Preferences {
     /// `true`  = deleted while connected: an explicit rescan may restore it.
     /// `false` = deleted while offline: it stays hidden until the device really connects again.
     public static var deletedDevices: [String: Bool] {
-        get {
-            guard let raw = UserDefaults.standard.dictionary(forKey: deletedDevicesKey) else { return [:] }
-            return raw.compactMapValues { value in
-                if let number = value as? NSNumber { return number.boolValue }
-                return value as? Bool
-            }
-        }
-        set { UserDefaults.standard.set(newValue, forKey: deletedDevicesKey) }
+        get { ReceiverPreferences.system.deletedDevices }
+        set { ReceiverPreferences.system.deletedDevices = newValue }
     }
 
-    /// Older builds stored a flat hidden-ID array whose only escape hatch was clearing it on
-    /// every rescan. Move those entries to the new state model once. Without knowing whether
-    /// the device was online at delete time, treat it as "keep hidden until it reconnects";
-    /// a currently connected legacy deletion will surface again on the next reload.
+    /// Move older hidden IDs to "keep hidden until it reconnects" without changing existing choices.
     public static func migrateHiddenDevicesIfNeeded() {
-        guard let legacy = UserDefaults.standard.stringArray(forKey: hiddenDevicesKey), !legacy.isEmpty else {
-            return
-        }
-        var deleted = deletedDevices
-        for identity in legacy where deleted[identity] == nil {
-            deleted[identity] = false
-        }
-        deletedDevices = deleted
-        UserDefaults.standard.removeObject(forKey: hiddenDevicesKey)
+        ReceiverPreferences.system.migrateHiddenDevicesIfNeeded()
     }
 
     /// Keep a deletion attached to its device when a receiver moves to another USB port.
     public static func moveDeletion(from old: String, to new: String) {
-        var deleted = deletedDevices
-        guard let wasOnline = deleted.removeValue(forKey: old) else { return }
-        deleted[new] = wasOnline
-        deletedDevices = deleted
+        ReceiverPreferences.system.moveDeletion(from: old, to: new)
     }
     /// Display-name overrides keyed by stable device ID.
     public static var deviceNames: [String: String] {
-        get { UserDefaults.standard.dictionary(forKey: deviceNamesKey) as? [String: String] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: deviceNamesKey) }
+        get { ReceiverPreferences.system.deviceNames }
+        set { ReceiverPreferences.system.deviceNames = newValue }
     }
     public static var backgroundImagePath: String? {
         get { UserDefaults.standard.string(forKey: backgroundImagePathKey) }
@@ -172,12 +141,37 @@ public enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: appearancePageStyleKey) }
     }
     public static func mapped(_ identity: String) -> Bool {
-        (UserDefaults.standard.dictionary(forKey: mappedKey)?[identity] as? NSNumber)?.boolValue ?? false
+        ReceiverPreferences.system.mapped(identity)
     }
     public static func setMapped(_ identity: String, _ enabled: Bool) {
-        var choices = UserDefaults.standard.dictionary(forKey: mappedKey) ?? [:]
-        choices[identity] = enabled
-        UserDefaults.standard.set(choices, forKey: mappedKey)
+        ReceiverPreferences.system.setMapped(identity, enabled)
+    }
+}
+
+/// Appearance keys use the same defaults adapter in the app and in an isolated test.
+struct StoredAppearance {
+    let defaults: any PreferenceValues
+    static var system: Self { Self(defaults: UserDefaults.standard) }
+
+    private func string(_ key: String) -> String? {
+        let value = defaults.object(forKey: key)
+        return (value as? String) ?? (value as? NSNumber)?.stringValue
+    }
+
+    var themePreset: String {
+        get { string(Preferences.themePresetKey) ?? "harbor" }
+        nonmutating set { defaults.set(newValue, forKey: Preferences.themePresetKey) }
+    }
+    var themeCustomHex: UInt32? {
+        get { (defaults.object(forKey: Preferences.themeCustomHexKey) as? NSNumber)?.uint32Value }
+        nonmutating set {
+            if let newValue { defaults.set(Int(newValue), forKey: Preferences.themeCustomHexKey) }
+            else { defaults.set(nil, forKey: Preferences.themeCustomHexKey) }
+        }
+    }
+    var deviceLayout: String {
+        get { string(Preferences.deviceLayoutKey) ?? "list" }
+        nonmutating set { defaults.set(newValue, forKey: Preferences.deviceLayoutKey) }
     }
 }
 

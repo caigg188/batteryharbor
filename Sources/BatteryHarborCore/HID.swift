@@ -152,13 +152,7 @@ public final class HIDChannel {
     public func exchangeVerified(reportID: UInt8, payload: Data, timeout: TimeInterval = 0.3,
                                  match: (UInt32, Data) -> Bool,
                                  reject: ((UInt32, Data) -> Bool)? = nil) -> (reportID: UInt32, data: Data)? {
-        _ = exchange(reportID: reportID, payload: payload, timeout: min(0.08, timeout), match: match, reject: reject)
-        if rejected { return nil }
-        if let reply = exchange(reportID: reportID, payload: payload, timeout: timeout, match: match, reject: reject) {
-            return reply
-        }
-        if rejected { return nil }
-        return exchange(reportID: reportID, payload: payload, timeout: timeout, match: match, reject: reject)
+        verifiedExchange(reportID: reportID, payload: payload, timeout: timeout, match: match, reject: reject)
     }
 
     public func featureQuery(_ query: Data, reportID: UInt8 = 0, delay: TimeInterval = 0.05) -> Data? {
@@ -171,10 +165,21 @@ public final class HIDChannel {
         }
         guard lastError == kIOReturnSuccess else { return nil }
         CFRunLoopRunInMode(.defaultMode, delay, false)
-        var reply = [UInt8](repeating: 0, count: 512)
-        reply[0] = reportID
-        var length = packet.count
+        return getFeatureReport(reportID: reportID, byteCount: packet.count, seedReportID: true)
+    }
+
+    /// Read a Feature report directly, without sending any SetReport to the device.
+    func readFeatureReport(reportID: UInt8, byteCount: Int) -> Data? {
+        getFeatureReport(reportID: reportID, byteCount: byteCount, seedReportID: false)
+    }
+
+    private func getFeatureReport(reportID: UInt8, byteCount: Int, seedReportID: Bool) -> Data? {
+        guard opened, isCancelled?() != true, (1...1024).contains(byteCount) else { return nil }
+        var reply = [UInt8](repeating: 0, count: byteCount)
+        if seedReportID { reply[0] = reportID }
+        var length = reply.count
         lastError = IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, CFIndex(reportID), &reply, &length)
-        return lastError == kIOReturnSuccess ? Data(reply.prefix(length)) : nil
+        guard lastError == kIOReturnSuccess, length > 0, length <= reply.count else { return nil }
+        return Data(reply.prefix(length))
     }
 }

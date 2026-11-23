@@ -202,7 +202,7 @@
 | VAXEE / ZYGEN | feature `0x0E`，电量@5，5% 步长 |
 | Nordic `0x1915` | feature 5，32 字节，电量@9 |
 | YJX / XUNSHE | 描述符签名匹配，report `0xAB` / `0xF0` |
-| 标准 HID 电量 | 描述符声明 `0x0006/0x0020`（Battery Strength）等，按 Logical Max 缩放 |
+| 标准 HID 电量 | 对声明 `0x0006/0x0020`（Battery Strength）等、独占单字节 Feature 报文的字段直接 GetReport，不发送 SetReport；按 Logical Max 缩放。复合字段、短帧、错误 ID 和越界值不采信。仅回放验证 |
 
 ### 3.8 Keychron K3 Max 的 BLE GATT（实机）
 

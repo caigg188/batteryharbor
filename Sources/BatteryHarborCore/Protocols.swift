@@ -407,17 +407,17 @@ public enum SteelSeries {
 // MARK: - Standard HID battery field (usage page 0x0006 / usage 0x0020 and friends)
 
 /// Many receivers expose the battery through a *standard* HID usage instead of a vendor
-/// protocol: the report descriptor declares one of these usages and a simple feature (or
-/// input) report carries an integer scaled by its logical maximum. Reading that covers
+/// protocol: the report descriptor declares one of these usages and a simple Feature report
+/// carries an integer scaled by its logical maximum. Reading that covers
 /// keyboards and mice whose vendor frame nobody has reverse-engineered yet, without any
 /// per-product table.
 public enum StandardBattery {
     /// Usage page, usage, and a human label, in the order worth trying.
     public static let usages: [(page: UInt16, usage: UInt16, label: String)] = [
         (0x0006, 0x0020, "Battery Strength"),
-        (0x0085, 0x0065, "Battery Level"),
-        (0x0085, 0x0066, "Relative State of Charge"),
-        (0x0085, 0x0001, "Absolute State of Charge"),
+        // Remaining Capacity (0x66) is a quantity, and Absolute State of Charge (0x65)
+        // is relative to design capacity. Neither is the normal runtime battery percentage.
+        (0x0085, 0x0064, "Relative State of Charge"),
     ]
 
     public struct Field: Equatable, Sendable {
@@ -439,27 +439,40 @@ public enum StandardBattery {
         usages.first { $0.page == page && $0.usage == usage }?.label
     }
 
-    /// Logical maximums above 100 only make sense as 0-255; anything else is not a percent.
     public static func percent(raw: Int, logicalMax: Int) -> Int? {
-        guard raw >= 0 else { return nil }
-        let top = logicalMax > 100 ? 255 : max(1, logicalMax)
-        guard raw <= top else { return nil }
-        let value = Int((Double(raw) / Double(top) * 100).rounded())
-        return min(100, max(0, value))
+        guard (1...255).contains(logicalMax), (0...logicalMax).contains(raw) else { return nil }
+        return Int((Double(raw) / Double(logicalMax) * 100).rounded())
     }
 
-    /// Walks a report descriptor and returns the first declared battery field, honouring
-    /// report IDs, report size/count and the logical maximum. Only a one-byte field is accepted:
-    /// a multi-bit bitmap is not a level.
+    /// A numbered report includes its ID before the one-byte Feature payload. Do not
+    /// treat a truncated response containing only the ID as a battery reading.
+    static func read(_ field: Field, from channel: any ReceiverChannel) -> BatteryReading? {
+        guard field.isFeature else { return nil }
+        let byteCount = field.reportID == 0 ? 1 : 2
+        guard let report = channel.readFeatureReport(reportID: field.reportID, byteCount: byteCount),
+              report.count == byteCount, field.reportID == 0 || report.first == field.reportID,
+              let raw = report.last, let percent = percent(raw: Int(raw), logicalMax: field.logicalMax) else { return nil }
+        return BatteryReading(percent: percent)
+    }
+
+    /// Only accept one unambiguous battery byte occupying its entire Feature payload.
+    /// A matching usage alone is insufficient if sibling fields share that report.
     public static func field(in descriptor: Data?) -> Field? {
         guard let descriptor, !descriptor.isEmpty else { return nil }
+        struct Globals {
+            var page = 0, minimum = 0, maximum = 0, size = 0, count = 0
+            var reportID: UInt8 = 0
+        }
         let bytes = [UInt8](descriptor)
         var index = 0
-        var usagePage = 0, usage = 0, logicalMax = 0
-        var reportSize = 0, reportCount = 0, reportID = 0
-        var stack: [(logicalMax: Int, reportSize: Int, reportCount: Int)] = []
-
-        func resetLocal() { usage = 0 }
+        var globals = Globals()
+        var stack: [Globals] = []
+        var localUsage: (page: UInt16, id: UInt16)?
+        var ambiguousUsage = false
+        var collectionDepth = 0
+        var declaresReportID = false
+        var hasUnnumberedReport = false
+        var battery: Field?
 
         while index < bytes.count {
             let prefix = bytes[index]; index += 1
@@ -475,37 +488,62 @@ public enum StandardBattery {
 
             if type == 1 {  // Global item
                 switch tag {
-                case 0: usagePage = value
-                case 7: reportSize = value
-                case 8: reportID = value
-                case 9: reportCount = value
-                case 2: logicalMax = value & 0x7fff_ffff   // Logical Maximum
+                case 0: globals.page = value
+                case 1: globals.minimum = value   // we support only zero, even for signed fields
+                case 2: globals.maximum = value
+                case 7: globals.size = value
+                case 8:
+                    guard length == 1, (1...255).contains(value) else { return nil }
+                    globals.reportID = UInt8(value)
+                    declaresReportID = true
+                case 9: globals.count = value
                 case 10:
                     guard stack.count < 16 else { return nil }
-                    stack.append((logicalMax, reportSize, reportCount))
+                    stack.append(globals)
                 case 11:
                     guard let restored = stack.popLast() else { return nil }
-                    logicalMax = restored.logicalMax
-                    reportSize = restored.reportSize
-                    reportCount = restored.reportCount
+                    globals = restored
                 default: break
                 }
             } else if type == 2 {  // Local item
-                if tag == 0 { usage = value }
-            } else if type == 0 {  // Main item
-                if tag == 11, reportSize == 8, reportCount >= 1,
-                   logicalMax > 0, logicalMax <= 255,
-                   let label = label(page: UInt16(truncatingIfNeeded: usagePage),
-                                     usage: UInt16(truncatingIfNeeded: usage)) {
-                    return Field(usagePage: UInt16(truncatingIfNeeded: usagePage),
-                                 usage: UInt16(truncatingIfNeeded: usage), label: label,
-                                 reportID: UInt8(truncatingIfNeeded: reportID),
-                                 logicalMax: logicalMax, isFeature: true)
+                switch tag {
+                case 0:
+                    let page = length == 4 ? value >> 16 : globals.page
+                    if localUsage != nil || !(0...65535).contains(page) { ambiguousUsage = true }
+                    localUsage = (UInt16(truncatingIfNeeded: page), UInt16(truncatingIfNeeded: value))
+                case 1, 2, 10: ambiguousUsage = true  // ranges and branches are not a single usage
+                default: break
                 }
-                resetLocal()
+            } else if type == 0 {  // Main item
+                switch tag {
+                case 8, 9, 11:  // Input, Output, Feature
+                    guard collectionDepth > 0 else { return nil }
+                    if globals.reportID == 0 { hasUnnumberedReport = true }
+                case 10:  // Collection
+                    guard length == 1, collectionDepth < 16 else { return nil }
+                    collectionDepth += 1
+                case 12:  // End Collection
+                    guard length == 0, collectionDepth > 0 else { return nil }
+                    collectionDepth -= 1
+                default: break
+                }
+                // Feature; Data, Variable, Absolute, not Buffered Bytes.
+                if tag == 11, value & 0x107 == 0x002, !ambiguousUsage,
+                   globals.size == 8, globals.count == 1, globals.minimum == 0,
+                   (1...255).contains(globals.maximum), let usage = localUsage,
+                   let label = label(page: usage.page, usage: usage.id) {
+                    guard battery == nil else { return nil }
+                    battery = Field(usagePage: usage.page, usage: usage.id, label: label,
+                                    reportID: globals.reportID, logicalMax: globals.maximum, isFeature: true)
+                }
+                localUsage = nil
+                ambiguousUsage = false
             }
         }
-        return nil
+        guard stack.isEmpty, collectionDepth == 0, !(declaresReportID && hasUnnumberedReport),
+              let battery, HIDReportMatcher.matches(descriptor, reportID: battery.reportID,
+                                                     mainTag: 11, payloadLength: 1) else { return nil }
+        return battery
     }
 }
 

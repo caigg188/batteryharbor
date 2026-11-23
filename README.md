@@ -193,7 +193,7 @@ open -a /Applications/BatteryHarbor.app --args --request-permissions
 | Endgame Gear | XM2w / OP1W 无线接收器 |
 | VAXEE / ZYGEN | 无线系列（含 4K 接收器） |
 | Nordic | VID `0x1915` 通用 2.4G 接收器 |
-| 标准 HID 电量 | 报告描述符声明 Battery Strength 的接收器 |
+| 标准 HID 电量 | 报告描述符明确声明单字节 Feature 电量字段的接收器；已回放验证，尚无真机覆盖 |
 
 匹配依据与逐型号细节见 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md)。
 
@@ -237,7 +237,7 @@ $APP --diagnose-permissions     # 权限状态
 swift test
 ```
 
-默认测试无需外设或系统授权。macOS CI 会运行测试、生成经临时签名的 `.app` 并核对版本与资源。会扫描真实 HID 或写入临时系统电源源的集成测试默认跳过；运行方式见[贡献指南](CONTRIBUTING.md#开发环境)。
+默认测试无需外设或系统授权。HID 回放测试通过模拟接收器和时钟运行实际引擎，覆盖识别、查询和快照；不访问宿主设备。macOS CI 会运行默认测试、生成经临时签名的 `.app` 并核对版本与资源。会操作系统电源源的集成测试默认跳过；运行方式见[贡献指南](CONTRIBUTING.md#开发环境)。
 
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）

@@ -27,7 +27,7 @@ $APP --dump 12                  # 无界面运行 12 秒，输出设备快照 JS
 
 1. 先在 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md) 看该协议族是否已有记录，再决定是补参数还是新增解码器。
 2. 解码器在 `Sources/BatteryHarborCore/Protocols.swift`，接收器识别在 `Sources/BatteryHarborCore/ReceiverTable.swift`。
-3. **必须补测试**：`tests/BatteryHarborTests/` 用公开报文或构造帧，不碰真实硬件。
+3. **必须补测试**：`tests/BatteryHarborTests/` 用公开报文或构造帧，不碰真实硬件。涉及查询、重试或缓存行为时，用 `ReceiverReplayFixtures.swift` 的模拟接收器和时钟跑实际引擎，不只测解码器。
 4. 在 README 的协议表里登记；**没有实机验证的要注明**，别把「代码支持」写成「已验证」。
 
 ## 开发环境
