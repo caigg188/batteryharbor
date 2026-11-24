@@ -12,7 +12,6 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       BATTERYHARBOR_RUN_MACOS_INTEGRATION_TESTS: '0'
     defaults:
       run:
@@ -22,6 +21,8 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Select Xcode 26 (never hardcode an app path)
+        run: ./scripts/select-xcode.sh 26
       - name: Record toolchain
         run: |
           test "$(uname -m)" = arm64
