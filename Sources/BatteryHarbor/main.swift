@@ -410,6 +410,32 @@ if arguments.contains("--version") {
     print(appVersion)
     exit(0)
 }
+if arguments.contains("--contrast-audit") {
+    // Diagnostic: white text on every theme fill must meet the WCAG target in both
+    // appearances and both contrast modes, including the primary button's lightest
+    // gradient pixel (0.92 tint over the page). Exits non-zero on failure.
+    var failed = false
+    print("theme scheme target fill flat top")
+    for preset in ThemePreset.allCases {
+        for target in [4.55, 7.0] {
+            let lightFill = ThemePalette.legibleFill(preset.lightHex, target: target)
+            let lightTop = ThemePalette.mix(lightFill, with: 0xFFFFFF, amount: 0.08)
+            let darkFill = ThemePalette.legibleFill(preset.deepHex, backdrop: 0x202024, target: target)
+            let darkTop = ThemePalette.mix(darkFill, with: 0x202024, amount: 0.08)
+            for (scheme, fill, top) in [("light", lightFill, lightTop),
+                                        ("dark", darkFill, darkTop)] {
+                let flat = ThemePalette.contrast(0xFFFFFF, fill)
+                let topRatio = ThemePalette.contrast(0xFFFFFF, top)
+                let ok = flat >= target && topRatio >= target
+                failed = failed || !ok
+                print(String(format: "%@ %@ %.2f #%06X flat=%.2f top=%.2f %@",
+                             preset.rawValue, scheme, target, fill,
+                             flat, topRatio, ok ? "PASS" : "FAIL"))
+            }
+        }
+    }
+    exit(failed ? 1 : 0)
+}
 if arguments.contains("--image-tone") {
     // Diagnostic: which ink would a given wallpaper get?
     let path = argument(after: "--image-tone", fallback: "")

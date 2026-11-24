@@ -72,6 +72,8 @@ jobs:
             echo "::error title=弱链接缺失::NSGlassEffectView 不是 weak external，macOS 26 以下启动将崩溃（检查 #available 与 SDK 构建方式）"
             exit 1
           fi
+      - name: Contrast audit (white text on theme fills)
+        run: build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --contrast-audit
       - name: Render synthetic UI in the optimized app without a window or hardware
         run: |
           app=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor

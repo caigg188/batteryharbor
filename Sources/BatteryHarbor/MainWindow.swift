@@ -254,7 +254,9 @@ struct HarborSidebar: View {
                 if let count, count > 0 {
                     Text("\(count)")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(selected ? .white.opacity(0.78) : sidebarTertiary)
+                        // Solid white: the 90% tint missed 4.5:1 on some fills; the
+                        // badge keeps hierarchy through its 10pt size instead of opacity.
+                        .foregroundStyle(selected ? Color.white : sidebarTertiary)
                 }
             }
             .foregroundStyle(selected ? Color.white : sidebarSecondary)
@@ -817,6 +819,7 @@ struct HarborDeviceGroupPage: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
     @ObservedObject var router: AppRouter
+    @Environment(\.colorScheme) private var scheme
 
     private var groups: [DeviceGroup] { store.groups(for: appearance.grouping) }
 
@@ -865,7 +868,7 @@ struct HarborDeviceGroupPage: View {
                             router.group = nil
                         }
                     }
-                        .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.accent, height: 28))
+                        .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 28))
                 }
             }
             .padding(.horizontal, 26)

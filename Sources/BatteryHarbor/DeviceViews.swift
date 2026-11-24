@@ -897,6 +897,7 @@ struct RenameDeviceSheet: View {
     let device: UIDevice
     let palette: ThemePalette
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var name: String
     @FocusState private var focused: Bool
 
@@ -932,7 +933,7 @@ struct RenameDeviceSheet: View {
                     store.renameDevice(device, to: name)
                     dismiss()
                 }
-                .buttonStyle(HarborPrimaryButtonStyle(tint: palette.accent, height: 27))
+                .buttonStyle(HarborPrimaryButtonStyle(tint: palette.selectionFill(for: scheme), height: 27))
                 .keyboardShortcut(.defaultAction)
             }
         }

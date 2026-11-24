@@ -97,10 +97,15 @@ struct ThemePalette: Identifiable, Equatable {
     let name: String
     let caption: String
     let accent: Color
+    /// Light-mode accent as raw hex. White-text fills derive their darkened selection
+    /// color from it at call time, so presets and custom colors share one correction
+    /// path and the accent itself keeps its identity for icons, dots and gradients.
+    let lightHex: UInt32
+    /// Dark-mode fill hex (also light-mode text color source); corrected the same way.
+    let deepHex: UInt32
     let deep: Color
     let light: Color
     let soft: Color
-    var customSelection: Color? = nil
 
     static func == (lhs: ThemePalette, rhs: ThemePalette) -> Bool { lhs.id == rhs.id }
 
@@ -113,8 +118,20 @@ struct ThemePalette: Identifiable, Equatable {
     }
 
     /// Solid fill for controls that carry white text (sidebar selection, primary button).
+    /// Both appearances darken their base hex until white text meets the contrast target
+    /// even on the fill's lightest composite pixel; hue is preserved so the theme keeps
+    /// its identity while the raw accent stays untouched for icons, dots and gradients.
     func selectionFill(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? deep : (customSelection ?? accent)
+        let target = Self.whiteTextTarget
+        return scheme == .dark
+            ? Color(hex: Self.legibleFill(deepHex, backdrop: 0x202024, target: target))
+            : Color(hex: Self.legibleFill(lightHex, target: target))
+    }
+
+    /// WCAG target for white text on a fill: 7:1 while 系统设置 → 辅助功能 → 增强对比度
+    /// is on, otherwise 4.5:1 with a small margin for the gradient-top composite.
+    static var whiteTextTarget: Double {
+        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 7.0 : 4.55
     }
 
     func gradient(for scheme: ColorScheme) -> LinearGradient {
@@ -129,29 +146,51 @@ struct ThemePalette: Identifiable, Equatable {
                      caption: String(format: "#%06X", hex),
                      accent: Color.adaptive(light: hex,
                                            dark: mix(hex, with: 0xFFFFFF, amount: 0.36)),
-                     deep: Color(hex: legibleOnWhite(mix(hex, with: 0x000000, amount: 0.24))),
+                     lightHex: hex,
+                     deepHex: mix(hex, with: 0x000000, amount: 0.24),
+                     deep: Color(hex: legibleFill(mix(hex, with: 0x000000, amount: 0.24),
+                                                  lighten: 0, target: 4.5)),
                      light: Color(hex: mix(hex, with: 0xFFFFFF, amount: 0.36)),
-                     soft: Color(hex: mix(hex, with: 0xFFFFFF, amount: 0.91)),
-                     customSelection: Color(hex: legibleOnWhite(hex)))
+                     soft: Color(hex: mix(hex, with: 0xFFFFFF, amount: 0.91)))
     }
 
-    private static func legibleOnWhite(_ hex: UInt32) -> UInt32 {
-        func luminance(_ color: UInt32) -> Double {
-            func channel(_ shift: UInt32) -> Double {
-                let c = Double((color >> shift) & 0xFF) / 255
-                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    /// Darkens `hex` toward black until white text meets `target:1` both on the flat
+    /// fill and on its lightest composite pixel: a fill drawn as `color.opacity(1 -
+    /// lighten)` over `backdrop` (the primary button's gradient top is 0.92 tint over
+    /// the page; over a light page the composite is lighter than the fill, over a dark
+    /// page the flat fill binds). Hue is preserved; only lightness drops. Binary search
+    /// instead of fixed steps so the result is the minimal darkening that passes.
+    static func legibleFill(_ hex: UInt32, text: UInt32 = 0xFFFFFF, backdrop: UInt32 = 0xFFFFFF,
+                            lighten: Double = 0.08, target: Double = 4.55) -> UInt32 {
+        func passes(_ color: UInt32) -> Bool {
+            contrast(text, color) >= target
+                && contrast(text, mix(color, with: backdrop, amount: lighten)) >= target
         }
-        var result = hex
-        // Retain the accent hue but meet 4.5:1 against the white text of a selected control.
-        while luminance(result) > 1.05 / 4.5 - 0.05 {
-            result = mix(result, with: 0, amount: 0.08)
+        guard !passes(hex) else { return hex }
+        var lo = 0.0, hi = 1.0
+        for _ in 0..<24 {
+            let mid = (lo + hi) / 2
+            if passes(mix(hex, with: 0, amount: mid)) { hi = mid } else { lo = mid }
         }
-        return result
+        return mix(hex, with: 0, amount: hi)
     }
 
-    private static func mix(_ a: UInt32, with b: UInt32, amount: Double) -> UInt32 {
+    /// WCAG contrast ratio between two sRGB colors.
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        let la = luminance(a), lb = luminance(b)
+        let (hi, lo) = la > lb ? (la, lb) : (lb, la)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    static func luminance(_ color: UInt32) -> Double {
+        func channel(_ shift: UInt32) -> Double {
+            let c = Double((color >> shift) & 0xFF) / 255
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    static func mix(_ a: UInt32, with b: UInt32, amount: Double) -> UInt32 {
         func channel(_ shift: UInt32) -> UInt32 {
             let av = Double((a >> shift) & 0xFF)
             let bv = Double((b >> shift) & 0xFF)
@@ -189,28 +228,66 @@ enum ThemePreset: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Light-mode accent hex; the palette derives its white-text selection fill from it.
+    var lightHex: UInt32 {
+        switch self {
+        case .harbor: return 0x437EF7
+        case .lagoon: return 0x1BB4CE
+        case .coral: return 0xE34798
+        case .iris: return 0x8554F6
+        }
+    }
+
+    /// Dark-mode selection fill (also light-mode text), already legible on white.
+    var deepHex: UInt32 {
+        switch self {
+        case .harbor: return 0x004DE9
+        case .lagoon: return 0x007E95
+        case .coral: return 0xC20064
+        case .iris: return 0x3E00CD
+        }
+    }
+
+    /// Dark-mode accent hex.
+    var darkAccentHex: UInt32 {
+        switch self {
+        case .harbor: return 0x8DB2FF
+        case .lagoon: return 0x72D9E7
+        case .coral: return 0xF59CC5
+        case .iris: return 0xB7A5FF
+        }
+    }
+
     var palette: ThemePalette {
         switch self {
         case .harbor:
             return ThemePalette(id: rawValue, name: name, caption: caption,
-                                accent: Color.adaptive(light: 0x437EF7, dark: 0x8DB2FF),
-                                deep: Color(hex: 0x004DE9),
-                                light: Color(hex: 0x8DB2FF), soft: Color(hex: 0xE9F0FF))
+                                accent: Color.adaptive(light: lightHex, dark: darkAccentHex),
+                                lightHex: lightHex,
+                                deepHex: deepHex,
+                                deep: Color(hex: deepHex),
+                                light: Color(hex: darkAccentHex), soft: Color(hex: 0xE9F0FF))
         case .lagoon:
             return ThemePalette(id: rawValue, name: name, caption: caption,
-                                accent: Color.adaptive(light: 0x1BB4CE, dark: 0x72D9E7),
-                                deep: Color(hex: 0x007E95),
-                                light: Color(hex: 0x72D9E7), soft: Color(hex: 0xE4F8FB))
+                                accent: Color.adaptive(light: lightHex, dark: darkAccentHex),
+                                lightHex: lightHex,
+                                deepHex: deepHex,
+                                deep: Color(hex: deepHex),
+                                light: Color(hex: darkAccentHex), soft: Color(hex: 0xE4F8FB))
         case .coral:
             return ThemePalette(id: rawValue, name: name, caption: caption,
-                                accent: Color.adaptive(light: 0xE34798, dark: 0xF59CC5),
-                                deep: Color(hex: 0xC20064),
-                                light: Color(hex: 0xF59CC5), soft: Color(hex: 0xFCE9F3))
+                                accent: Color.adaptive(light: lightHex, dark: darkAccentHex),
+                                lightHex: lightHex,
+                                deepHex: deepHex,
+                                deep: Color(hex: deepHex),
+                                light: Color(hex: darkAccentHex), soft: Color(hex: 0xFCE9F3))
         case .iris:
             return ThemePalette(id: rawValue, name: name, caption: caption,
-                                accent: Color.adaptive(light: 0x8554F6, dark: 0xB7A5FF),
-                                deep: Color(hex: 0x3E00CD),
-                                light: Color(hex: 0xB7A5FF), soft: Color(hex: 0xF0EBFF))
+                                accent: Color.adaptive(light: lightHex, dark: darkAccentHex),
+                                lightHex: lightHex,
+                                deepHex: deepHex,
+                                deep: Color(hex: deepHex),
+                                light: Color(hex: darkAccentHex), soft: Color(hex: 0xF0EBFF))
         }
     }
 }
