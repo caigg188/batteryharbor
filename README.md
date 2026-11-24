@@ -12,6 +12,8 @@
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/version-0.9.0--preview-yellow" alt="0.9.0 preview">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
+  <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
 > **0.9.0 preview** · 菜单栏应用，不常驻 Dock。协议与界面仍在调整，欢迎带着实测数据提 issue。
@@ -25,6 +27,13 @@
 </p>
 
 左侧工作台，右侧一页看完所有设备：接入台数与平均电量、按分组列出的设备电量、显示器亮度与音量。
+
+## 目录
+
+[能做什么](#能做什么) · [菜单栏面板](#菜单栏面板) · [主题与外观](#主题与外观) · [安装](#安装) · [权限](#权限) · [真机测试](#真机测试) · [兼容的接收器协议](#兼容的接收器协议) · [命令行](#命令行) · [已知限制](#已知限制) · [开发](#开发) · [参与贡献](#参与贡献)
+
+不看代码只想知道「我的设备行不行」→ [真机测试](#真机测试) 与 [兼容的接收器协议](#兼容的接收器协议)；
+只想知道「装完能不能跑」→ [安装](#安装) 与 [已知限制](#已知限制)。
 
 ## 能做什么
 
@@ -40,6 +49,8 @@
 **显示器**
 
 - **DDC/CI 控制**：`IOAVService` 读写 VCP `0x10` 亮度与 `0x62` 音量，写入后回读确认。
+- **读不到时会说清原因**：显示器控制不可用时区分「仅 Apple Silicon」「系统未提供 DDC 通道」「没有匹配到唯一端口」，而不是笼统显示不可用。
+- **对不标准的回包宽容**：显示器回包常见填充、截断、换校验和基准；这些按分级接受并标记，数值不猜、越界不夹取（校验和坏了要连读两次一致才采信）。
 - **媒体键转发**：每台显示器独立映射亮度 / 音量 / 静音键，支持内建屏幕亮度同步。
 
 **界面**
@@ -51,6 +62,8 @@
 - **应用内壁纸**：四款内置成片（晨雾 · 珍珠丝缎 / 深海 · 青玻璃 / 沙丘 · 雾中沙脊 / 极夜 · 极光雪原，统一调色与胶片颗粒），或自己的 JPG / PNG / HEIC，可调模糊与暗度；侧栏、页头文字与卡片覆盖度会按壁纸实际明暗自动适配。
 - **登录时启动**：默认开启，可在「通用设置 → 刷新与启动」关闭；系统要求批准时行内直接跳转登录项设置。
 - **两种页面风格**：外观页可在「预览优先」（顶部一扇实时预览窗）与「精简」（一行一项）之间切换，选择会记住。
+- **原生菜单与快捷键**：完整的主菜单（关于 / 设置 ⌘, / 服务 / 隐藏 / 退出 ⌘Q）、编辑菜单让重命名输入框的 ⌘X / ⌘C / ⌘V / ⌘A 照常工作、窗口菜单（⌘W / ⌘M）；状态栏图标左键开面板、右键出菜单。
+- **无障碍**：跟随系统「减少动态效果」「减少透明度」「增强对比度」；开启增强对比度时白字与主题色的对比自动提到 7:1。
 - **本地优先**：无账号、无遥测、无后台服务，设备状态不出这台 Mac。
 
 ## 菜单栏面板
@@ -176,7 +189,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 | PMO80 | ✅ | ✅ | ✅ | 2.4G：PMO HUB `0x30`；蓝牙：BLE `0x180F / 0x2A19` |
 | 小米蓝牙语音遥控器 | — | ✅ | ✅ | 归类为「遥控器」 |
 
-显示器单独测试：VX2457-2K-PRO（HDMI / DisplayPort，DDC），亮度与音量可读写。
+显示器单独测试：Dell S2725QS（HDMI / DisplayPort，DDC），亮度与音量可读写。
 
 **没列出的型号都欢迎实测补充**，提交方式见[参与贡献](#参与贡献)。
 
@@ -257,6 +270,8 @@ APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 - **外设会自动休眠**：没有应答不等于已断开。引擎保留最后一次读数；明确收到设备离线回复或拔掉接收器时会撤下系统电量映射，不会在读到新电量前重新发布缓存。
 - **DDC 不一定透传**：部分 Mac HDMI 端口、扩展坞、KVM、DisplayLink 不传 DDC，HDR 也可能锁亮度；失败时控件自动停用。
 - **多显示器按身份匹配**：用 UUID、EDID 型号 / 序列号和 IORegistry 位置定位，无法唯一对应时禁用。
+- **DDC 只用 Apple Silicon 的显示栈**：走 `IOAVService` 私有 SPI 与 Apple Silicon 的 `DCPAVServiceProxy` 路由，Intel Mac 上电量和蓝牙照常工作，显示器控制不可用并给出原因。私有 SPI 也可能随 macOS 版本消失，届时同样会说明原因而不是静默失效。
+- **macOS 14 未做真机实测**：发布候选的 Mach-O 两个切片最低系统都是 14.0，CI 在 macOS 15 与 26 上验证启动、材质回退与快照，但 14.0 只做过部署目标与弱链接静态检查。
 - **蓝牙只读**：不参与系统电量映射，也不伪造充电状态。
 - **Keychron K3 Max 只能通过 BLE 读电量**：2.4G 接收器能确认在线，但原厂固件没有电量上报。
 - **测 2.4G 前先断开蓝牙**：同一台设备保持蓝牙链路时，2.4G 厂商通道可能只回错误帧。
@@ -267,7 +282,17 @@ APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 swift test
 ```
 
-默认测试无需外设或系统授权。HID 回放测试通过模拟接收器和时钟运行实际引擎，覆盖识别、查询和快照；不访问宿主设备。macOS CI 会运行默认测试和无需挂载磁盘镜像的发布候选测试；生成经临时签名的 `.app` 后，复用候选打包的验证器核对版本、资源、签名和各 Mach-O 切片的 macOS 14 部署目标。会操作系统电源源的集成测试默认跳过；运行方式见[贡献指南](CONTRIBUTING.md#开发环境)。
+默认测试无需外设或系统授权。HID 回放测试通过模拟接收器和时钟运行实际引擎，覆盖识别、查询和快照；不访问宿主设备。会操作系统电源源的集成测试默认跳过；运行方式见[贡献指南](CONTRIBUTING.md#开发环境)。
+
+macOS CI 在三个 runner 上跑同一套步骤——`macos-26`（arm64 主构建）、`macos-15`（最老的托管系统，顺带覆盖材质回退的快照）、`macos-26-intel`（x86_64）——并额外做两道静态门禁：架构切片必须与预期一致，macOS 26 的符号必须仍是**弱链接**（硬链接会让旧系统启动即崩）。
+
+改主题色或界面后，两个离屏诊断值得跑一遍：
+
+```sh
+APP=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
+"$APP" --contrast-audit          # 四套主题 × 明暗 × 4.5:1 / 7:1，不达标退出码非零
+"$APP" --snapshot-demo out.png --scene first-use --theme lagoon
+```
 
 ```text
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
