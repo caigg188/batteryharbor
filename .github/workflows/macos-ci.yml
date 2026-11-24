@@ -50,6 +50,13 @@ jobs:
           xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
           swift --version
+      - name: Check the device table is generated and valid
+        run: |
+          # The table is data: records in Devices/*.devices compiled into Swift by the
+          # generator. Editing one without regenerating is a stale-binary bug, so CI
+          # regenerates and fails on drift. No hardware needed.
+          ./scripts/device_registry.py --check
+          git diff --exit-code Sources/BatteryHarborCore/Registry/DeviceRegistry.generated.swift
       - name: Test without hardware or permissions
         run: swift test
       - name: Test release candidate checks without mounting disk images

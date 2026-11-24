@@ -17,24 +17,52 @@
 ## 补兼容协议
 
 1. 先在 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md) 看该协议族是否已有记录，再决定是补参数还是新增解码器。
-2. 解码器在 [Protocols.swift](<Sources/BatteryHarborCore/Protocols.swift>)，接收器识别在 [ReceiverTable.swift](<Sources/BatteryHarborCore/ReceiverTable.swift>)。
+2. **设备识别是数据**：`Devices/*.devices` 里一条记录就是一条匹配规则，改完跑 `./scripts/device_registry.py` 重新生成。解码器仍在 [Protocols.swift](<Sources/BatteryHarborCore/Protocols.swift>)。
 3. **必须补测试**：根据报告里的协议、报告 ID／长度和类型化现象，在 [ReceiverReplayFixtures.swift](<tests/BatteryHarborTests/ReceiverReplayFixtures.swift>) 构造定向合成帧或模拟响应。例如把无应答模拟为超时，把长度异常模拟为指定报告 ID 的短帧。涉及查询、重试或缓存时，用模拟接收器和时钟跑实际引擎，不访问宿主设备。导出的 JSON 只用于分析，不会发到硬件，也不能自动回放。
 4. 在 [兼容的接收器协议](<README.md#兼容的接收器协议>)表里登记；**没有实机验证的要注明**，别把「代码支持」写成「已验证」。
 
-### 加一款设备现在要改哪几处
+### 加一款设备
 
-「设备协议注册表化」还没有做，所以新增支持仍然要同步改这几处，漏改不会报错、只会静默查不到电量：
+**已经支持的协议，加一个型号 = 在 `Devices/` 里加一条记录**（通常 4–8 行），然后：
 
-| 位置 | 改什么 |
-|---|---|
-| [ReceiverTable.swift](<Sources/BatteryHarborCore/ReceiverTable.swift>) `ReceiverKind` | 新枚举 case |
-| 同文件 `profile` / `modernProfile` | VID/PID、usagePage、接口号、描述符形状的匹配分支 |
-| [BatteryEngine.swift](<Sources/BatteryHarborCore/BatteryEngine.swift>) `inputReports(for:)` | 该协议会回的报告 ID |
-| 同文件 `run()` / `query(profile:)` | 查询帧的构造与响应解码分发 |
-| [Protocols.swift](<Sources/BatteryHarborCore/Protocols.swift>) | 新增或复用的编解码 |
-| `BatteryEngine` 的名字覆盖 / PID→型号表 | 设备显示名 |
+```sh
+./scripts/device_registry.py    # 重新生成，校验 schema、键名、歧义、Verified
+swift test
+```
 
-`inputReports(for:)` 和 `query(profile:)` 都带 `default` 兜底，所以第 3、4 步漏改**只会静默失败**——务必跑一遍真机或回放测试确认读数真的出来了。想省掉这套摩擦的话，注册表化的调研与迁移路径已经定稿在 [docs/DEVICE-REGISTRY.md](docs/DEVICE-REGISTRY.md)，欢迎从 M0 脚手架开工。
+记录长这样（`Devices/compx.devices` 里的真实一条）：
+
+```ini
+[compx.pulsar]
+MatchUsb               = 3554:f508, 3554:f509
+MatchUsagePage         = 0xff02
+MatchUsage             = 2
+ReportShape            = 8:9:16
+ReportShape            = 8:8:16
+Protocol               = compx
+Name                   = Pulsar X2 V2 / X2H / X2A / Xlite V3 Receiver
+Category               = Mouse
+InputReports           = 8
+Verified               = code:ReceiverTable.modernProfile compx branch
+```
+
+几条硬规则（生成器会拦）：
+
+- **必须同时有 ID 和描述符证据**。只按 VID/PID 会误配到同 ID 的其它型号；`ReportShape` 是「这台设备确实是这个协议」的硬证据。
+- `Name` 里写 `{product|兜底}` 表示用设备产品串、为空则用兜底；写死则永远用你写的。
+- 同一个 VID/PID 的多个变体拆成多条记录，靠 `MatchProduct` 或 `ReportShape` 区分。
+- `Verified` 必填：写清在什么硬件上验过、或引用了哪个回放夹具。**没有真机验证要注明**。
+- 两条记录能同时命中却又给了不同 `Protocol`，生成器直接报错——这种歧义只能靠特异度撞运气，不接受。
+
+**全新协议**才需要写代码：`Protocols.swift` 加编解码、`ReceiverKind` 加 case（编译器会强制你在两处 dispatch 里补分支），再补一条记录和黄金帧测试。
+
+排查「为什么我的设备没被识别」用只读诊断，不打开设备、不发任何帧：
+
+```sh
+BatteryHarbor --probe decide          # 逐台接口：命中了哪条、没命中的第一条缺失条件
+BatteryHarbor --probe list            # 编译进二进制的完整设备表
+BatteryHarbor --probe explain --record <id>
+```
 
 ## 开发环境
 

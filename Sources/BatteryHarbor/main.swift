@@ -410,6 +410,12 @@ if arguments.contains("--receiver-support") {
     exit(ReceiverSupportCommand.run(operands.first == "--receiver-support" ? Array(operands.dropFirst()) : [],
                                     appVersion: appVersion))
 }
+if arguments.contains("--probe") {
+    // Device-table diagnostics. Read-only: enumerates HID, opens nothing, sends no frames.
+    let index = arguments.firstIndex(of: "--probe").map { $0 + 1 }
+    let rest = index.map { Array(arguments[$0...]) } ?? []
+    exit(DeviceProbeCommand.run(rest, appVersion: appVersion))
+}
 if arguments.contains("--version") {
     print(appVersion)
     exit(0)

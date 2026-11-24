@@ -62,6 +62,9 @@ public final class BatteryEngine: @unchecked Sendable {
     private struct Job {
         var device: ReceiverEndpoint
         var kind: ReceiverKind
+        /// Input reports the device table says this receiver answers on. Empty means "accept
+        /// any", which is what the table leaves out for protocols that never filter.
+        var inputReports: Set<UInt32> = []
         var name: String
         var dueAt: TimeInterval
         var failures: Int
@@ -486,6 +489,9 @@ public final class BatteryEngine: @unchecked Sendable {
             let info = device.info
             guard info.isUSB else { continue }
             let kind = profile?.kind ?? .none
+            // The table says which input reports this receiver answers on; empty means "any",
+            // which is what protocols that never filter their replies leave out.
+            let reports = Set(DeviceRegistry.decide(for: info).record?.inputReports ?? [])
             if kind == .none {
                 // Only flag a dongle that has no matched interface at all: a receiver's second
                 // vendor collection must not shadow the interface that carries the protocol.
@@ -501,11 +507,8 @@ public final class BatteryEngine: @unchecked Sendable {
             }
             let physical = info.physicalID
             guard seen.insert(physical).inserted else { continue }
-            var name = profile?.name ?? info.product ?? "USB Receiver"
-            if kind == .qhw { name = "MCHOSE K87 V3" }
-            if kind == .aulaF75 { name = "AULA F75" }
-            if kind == .aulaSC580 { name = "AULA SC580" }
-            if kind == .yjx { name = "USB Receiver (YJX)" }
+            // The device table owns display names now; this is only the fallback.
+            let name = profile?.name ?? info.product ?? "USB Receiver"
 
             // Logitech devices live in numbered slots: remember them only after a slot
             // answers, otherwise a placeholder slot-0 row duplicates the real device.
@@ -520,6 +523,7 @@ public final class BatteryEngine: @unchecked Sendable {
                 if job.kind != kind || previousGeneration != device.generation {
                     replacedInterfaces.insert(physical)
                     job.kind = kind
+                    job.inputReports = reports
                     job.failures = 0
                     job.dueAt = now
                     job.requestedFullSweep = true
@@ -537,7 +541,8 @@ public final class BatteryEngine: @unchecked Sendable {
                 jobs[physical] = job
             } else {
                 // A receiver seen for the first time is queried on the next tick.
-                jobs[physical] = Job(device: device, kind: kind, name: name, dueAt: now, failures: 0, requestedFullSweep: true)
+                jobs[physical] = Job(device: device, kind: kind, inputReports: reports,
+                                     name: name, dueAt: now, failures: 0, requestedFullSweep: true)
             }
             lock.unlock()
         }
@@ -644,25 +649,6 @@ public final class BatteryEngine: @unchecked Sendable {
         for identity in withdrawn { publisher.withdraw(identity: identity) }
     }
 
-    private func inputReports(for kind: ReceiverKind) -> Set<UInt32> {
-        switch kind {
-        case .logitech: return [0x10, 0x11]
-        case .qhw: return [0x4d]
-        case .keychronLink: return [0]
-        case .pmo: return [0]
-        case .yjx: return [0xab, 0xf0]
-        case .aulaF75: return [0x13]
-        case .keychron: return [0xb4]
-        case .steelSeries: return [0]
-        case .compx: return [8]
-        case .atkKeyboard: return [4]
-        case .asusMouse: return [3]
-        case .asusOmni: return [1]
-        case .endgameGear, .vaxee, .nordicDongle, .standardHID: return []
-        default: return []
-        }
-    }
-
     // MARK: one receiver
     /// Run one bounded attempt; Logitech can resume its sweep after yielding.
     private func run(_ job: inout Job, physical: String, budget: ReceiverQueryBudget) -> QueryOutcome {
@@ -677,8 +663,14 @@ public final class BatteryEngine: @unchecked Sendable {
         case .yjx:
             handleYJX(job.device, physical: physical, name: job.name,
                       targets: job.activeTargets, budget: budget)
-        default:
-            let channel = BudgetedReceiverChannel(makeChannel(job.device, reports: inputReports(for: kind)), budget: budget)
+        case .none:
+            // Enumerate() never creates a job without a protocol; keep the case explicit so a
+            // new kind has to be routed here deliberately.
+            return .complete(produced: false)
+        case .logitech, .qhw, .aulaF75, .aulaSC580, .razer, .keychron, .glorious, .steelSeries,
+             .compx, .mchose, .atkKeyboard, .asusMouse, .asusOmni, .endgameGear, .vaxee,
+             .nordicDongle, .pmo, .standardHID:
+            let channel = BudgetedReceiverChannel(makeChannel(job.device, reports: job.inputReports), budget: budget)
             guard channel.open() else {
                 guard !budget.deferred else { return .deferred }
                 recordOpenFailure(channel.lastError, physical: physical)
@@ -702,7 +694,11 @@ public final class BatteryEngine: @unchecked Sendable {
                 }
             case .aulaF75, .aulaSC580:
                 queryAula(channel, kind: kind, physical: physical, name: job.name, budget: budget)
-            default:
+            case .none, .logitech, .keychronLink, .yjx:
+                // Routed above; unreachable, listed so the switch stays exhaustive.
+                break
+            case .razer, .keychron, .glorious, .steelSeries, .compx, .mchose, .atkKeyboard,
+                 .asusMouse, .asusOmni, .endgameGear, .vaxee, .nordicDongle, .pmo, .standardHID:
                 guard let profile = ReceiverTable.profile(for: job.device.info) else {
                     setReceiverProblem(.init(.unsupportedProtocol, "未识别该接收器的电量协议"), physical: physical)
                     return .complete(produced: false)
@@ -853,8 +849,14 @@ public final class BatteryEngine: @unchecked Sendable {
                 }
                 if reading != nil { break }
             }
-        default:
+        case .none:
+            // No protocol was recognised, so there is nothing to ask. Kept explicit so that a
+            // new ReceiverKind case fails to compile here instead of silently doing nothing.
             break
+        case .logitech, .qhw, .aulaF75, .aulaSC580, .keychronLink, .yjx:
+            // Handled by their own paths in run(); reaching them here means the dispatch above
+            // is wrong, and querying with the generic frame would be a guess.
+            return
         }
         if let reading {
             store(reading, physical: physical, slot: 0, name: displayName, category: profile.category)
