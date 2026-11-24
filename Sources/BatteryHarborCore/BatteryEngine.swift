@@ -42,6 +42,18 @@ public struct WirelessRow: Identifiable, Equatable, Sendable {
 
 /// 2.4 GHz receiver engine: enumerate, schedule, query, cache, publish.
 ///
+/// Concurrency contract (this type is `@unchecked Sendable`, so the rules are explicit):
+/// - Lifecycle state (`phase`, `generation`, `scanThread`, `engineRunLoop`) lives behind
+///   `gate`, an `NSCondition`. It is separate from `lock` because `stop()` must hand off to
+///   `start()` while the scan thread is still unwinding, and the thread broadcasts its own
+///   retirement.
+/// - Published/observed state (`rows`, `known`, `samples`, `observations`, `published`,
+///   `listeners`, …) lives behind `lock`. Critical sections never call out: driver calls,
+///   `publisher` calls and `channel.close()` all happen after the lock is released.
+/// - Everything else (`jobs`, `features`, `names`, `enumerated`, `linkAttempts`,
+///   `lastEnumerate`, `scans`, `access`) is confined to the scan thread, or to the owning
+///   thread when no scan thread has been started (`pollOnce()` replays in tests).
+///
 /// One thread owns every HID channel so the listener protocols keep their run loop alive.
 /// Receivers have independent due times. Slow sweeps yield to other due jobs rather than
 /// completing their entire scan before the next receiver can run.
@@ -110,15 +122,26 @@ public final class BatteryEngine: @unchecked Sendable {
     private var linkAttempts: [String: TimeInterval] = [:]
     private var sampleVersions: [String: UInt64] = [:]
     private var rows: [WirelessRow] = []
-    private var stopping = false
     private var forcePoll = true
     private var needsPublish = false
     private var lastEnumerate: TimeInterval?
     private var lastAccess: IOHIDAccessType
-    private var thread: Thread?
-    private var running = false
+    /// Lifecycle bookkeeping lives behind `gate`, never behind `lock`: `stop()` must be
+    /// able to hand off to `start()` while the scan thread is unwinding, and the thread
+    /// itself needs a condition to broadcast on when it is gone.
+    private let gate = NSCondition()
+    private var phase: Phase = .stopped
+    private var generation: UInt64 = 0
+    private var scanThread: Thread?
+    private var engineRunLoop: CFRunLoop?
     private var scans = 0
     private var access: IOHIDAccessType
+
+    /// The scan loop's own lifecycle. A `stop()` only requests the transition; the
+    /// thread confirms it by moving back to `.stopped` and broadcasting.
+    private enum Phase {
+        case stopped, running, stopping
+    }
 
     /// Errors surface only after this grace period without a fresh sample.
     public static let errorGrace: TimeInterval = 1800
@@ -165,25 +188,54 @@ public final class BatteryEngine: @unchecked Sendable {
         loadPersisted()
     }
 
+    /// How long `start()` waits for a stopping scan thread to retire. Comfortably longer
+    /// than one pass plus the tick interval, so this only trips when IOKit blocks.
+    private static let retireTimeout: TimeInterval = 5
+
+    private var stopping: Bool { gate.withLock { phase == .stopping } }
+
     // MARK: lifecycle
+    /// Starts the scan thread. A second call while running is a no-op; a call while a
+    /// previous thread is still retiring waits (bounded) for it and then starts again —
+    /// the old code dropped the restart on the floor and left the engine permanently idle.
     public func start() {
+        gate.lock()
+        if phase == .stopping {
+            let deadline = Date().addingTimeInterval(Self.retireTimeout)
+            while phase == .stopping, gate.wait(until: deadline) {}
+        }
+        guard phase == .stopped else { gate.unlock(); return }
+        generation &+= 1
+        let gen = generation
+        phase = .running
+        gate.unlock()
+
         lock.lock()
-        guard !running else { lock.unlock(); return }   // a second call must not spawn a second scan loop
-        running = true
-        stopping = false                                // a restart after stop() has to clear the old flag
         forcePoll = true                                // a fresh start enumerates on its first tick
         lock.unlock()
-        let thread = Thread { [weak self] in self?.run() }
+
+        let thread = Thread { [weak self] in self?.run(generation: gen) }
         thread.name = "BatteryHarbor HID"
-        self.thread = thread
+        gate.lock()
+        scanThread = thread
+        engineRunLoop = nil                             // published by the new thread once it boots
+        gate.unlock()
         thread.start()
     }
+
     /// Asynchronous: the loop leaves after the pass in flight. `isRunning` reports when it is gone.
     public func stop() {
-        lock.lock(); stopping = true; lock.unlock()
+        gate.lock()
+        guard phase == .running else { gate.unlock(); return }
+        phase = .stopping
+        let runLoop = engineRunLoop
+        gate.unlock()
+        // Do not wait out the 1 s tick when the caller wants the thread gone.
+        if let runLoop { CFRunLoopWakeUp(runLoop) }
     }
+
     /// Whether the scan thread is still alive; `start()` after `stop()` needs this to go false.
-    public var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
+    public var isRunning: Bool { gate.withLock { phase != .stopped } }
     public func kick() {
         lock.lock(); forcePoll = true; lock.unlock()
     }
@@ -199,39 +251,79 @@ public final class BatteryEngine: @unchecked Sendable {
         lock.withLock { needsPublish = true }
     }
 
-    private func run() {
+    private func run(generation gen: UInt64) {
+        // Publish this thread's run loop so `stop()` can wake it instead of waiting a
+        // full tick, and so the exit path can unschedule from the loop that scheduled.
+        let runLoop = CFRunLoopGetCurrent()
+        gate.lock()
+        if generation == gen { engineRunLoop = runLoop }
+        gate.unlock()
+
         // This run loop is also how the listener channels (Keychron Link, YJX) receive their
         // reports, but a mode with no sources or timers makes `CFRunLoopRunInMode` return at
         // once — so the wait below never waited and the scan ran back to back, thousands of
         // times a second. The parking timer keeps the mode alive so the wait actually waits.
         if let parking = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 1e10, 0, 0, 0, { _ in }) {
-            CFRunLoopAddTimer(CFRunLoopGetCurrent(), parking, .defaultMode)
+            CFRunLoopAddTimer(runLoop, parking, .defaultMode)
         }
         while true {
-            lock.lock(); let done = stopping; lock.unlock()
-            if done { break }
+            if stopping { break }
             // A background Thread starts without an autorelease pool, so the Foundation
             // temporaries a pass creates would otherwise live until the process exits.
             autoreleasepool { pollOnce() }
-            lock.lock(); let finished = stopping; lock.unlock()
-            if finished { break }
+            if stopping { break }
             CFRunLoopRunInMode(.defaultMode, Self.tickInterval, false)
         }
         // Listener channels stay open across passes; close them on the scan thread (the thread
         // that scheduled them) before dropping the references.
         closeListeners()
-        for key in published.keys { publisher.withdraw(identity: key) }
-        published.removeAll()
+        // Withdraw under the lock: the loop-owned state is guarded, and `stop()` promises
+        // the withdrawal has happened by the time `isRunning` goes false.
+        let withdrawn = lock.withLock { () -> [String] in
+            let keys = Array(published.keys)
+            published.removeAll()
+            return keys
+        }
+        for key in withdrawn { publisher.withdraw(identity: key) }
         lock.withLock {
             observations.removeAll()
             receiverProblems.removeAll()
-            running = false
         }
+        // Only retire the phase this thread owns: a `start()` that timed out waiting may
+        // already have spawned a successor, whose state must survive this exit path.
+        gate.lock()
+        if generation == gen {
+            engineRunLoop = nil
+            scanThread = nil
+            phase = .stopped
+            gate.broadcast()
+        }
+        gate.unlock()
     }
 
     private func closeListeners() {
-        for channel in listeners.values { channel.close() }
-        listeners.removeAll()
+        let all = lock.withLock { () -> [any ReceiverChannel] in
+            let channels = Array(listeners.values)
+            listeners.removeAll()
+            return channels
+        }
+        for channel in all { channel.close() }
+    }
+
+    /// Listener channels are shared between the scan thread (which opens them) and the
+    /// support-session/teardown paths, so they live behind the lock; `close()` itself runs
+    /// outside it because a driver call must never happen inside a critical section.
+    private func listener(for physical: String) -> (any ReceiverChannel)? {
+        lock.withLock { listeners[physical] }
+    }
+
+    private func setListener(_ channel: (any ReceiverChannel)?, for physical: String) {
+        let replaced = lock.withLock { () -> (any ReceiverChannel)? in
+            let previous = listeners[physical]
+            listeners[physical] = channel
+            return previous === channel ? nil : previous
+        }
+        replaced?.close()
     }
 
     /// Run a single step and keep the result solely as a shareable typed summary.
@@ -538,7 +630,7 @@ public final class BatteryEngine: @unchecked Sendable {
     }
 
     private func resetReceiverSession(_ physical: String) {
-        listeners.removeValue(forKey: physical)?.close()
+        setListener(nil, for: physical)
         let withdrawn = lock.withLock { () -> [String] in
             let prefix = "\(Preferences.identityPrefix)\(physical)."
             features = features.filter { !$0.key.hasPrefix(prefix) }
@@ -1038,7 +1130,7 @@ public final class BatteryEngine: @unchecked Sendable {
     private func handleKeychronLink(_ device: ReceiverEndpoint, physical: String, name: String,
                                     targets: Set<String>, budget: ReceiverQueryBudget) {
         remember(identity: logicalID(physical, 0), physical: physical, name: name, category: "Keyboard")
-        var listener = listeners[physical]
+        var listener = self.listener(for: physical)
         if listener == nil {
             let channel = makeChannel(device, reports: [0])
             guard BudgetedReceiverChannel(channel, budget: budget).open() else {
@@ -1050,7 +1142,7 @@ public final class BatteryEngine: @unchecked Sendable {
                 guard let self, let reading = KeychronLink.decode(data) else { return }
                 self.store(reading, physical: physical, slot: 0, name: name, category: "Keyboard")
             }
-            listeners[physical] = channel
+            setListener(channel, for: physical)
             listener = channel
         }
         // A Link dongle answers only while the keyboard is awake, so poll at a bounded rate.
@@ -1079,7 +1171,7 @@ public final class BatteryEngine: @unchecked Sendable {
     private func handleYJX(_ device: ReceiverEndpoint, physical: String, name: String,
                            targets: Set<String>, budget: ReceiverQueryBudget) {
         remember(identity: logicalID(physical, 0), physical: physical, name: name, category: "Mouse")
-        var listener = listeners[physical]
+        var listener = self.listener(for: physical)
         if listener == nil {
             let channel = makeChannel(device, reports: [0xab, 0xf0])
             guard BudgetedReceiverChannel(channel, budget: budget).open() else {
@@ -1091,7 +1183,7 @@ public final class BatteryEngine: @unchecked Sendable {
                 guard let self, let reading = YJX.decode(data, reportID: UInt8(truncatingIfNeeded: reportID)) else { return }
                 self.store(reading, physical: physical, slot: 0, name: name, category: "Mouse")
             }
-            listeners[physical] = channel
+            setListener(channel, for: physical)
             listener = channel
         }
         let identity = logicalID(physical, 0)

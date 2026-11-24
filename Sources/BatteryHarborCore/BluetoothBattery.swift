@@ -58,6 +58,16 @@ public struct BluetoothRow: Identifiable, Equatable, Sendable {
 /// The link state and the reading are tracked separately: a keyboard that is connected but has
 /// not pushed a new level yet must still show as online, and a keyboard that slept must be
 /// re-read as soon as it comes back instead of keeping a stale value until the app restarts.
+///
+/// Concurrency contract (`@unchecked Sendable`):
+/// - CoreBluetooth state (`central`, `peripherals`, `batteryCharacteristic`, `lastRead`,
+///   `sampledThisConnection`, `categoryCache`, `timer`) is confined to the main queue: the
+///   manager is created with `queue: .main`, so every delegate callback arrives there, and
+///   `start()`/`stop()`/`refresh()` are main-queue entry points from the UI and the lifecycle.
+/// - The cache and the published rows are shared: `cache` and `rows` are read and written
+///   under `lock`, and rows are immutable values so a reader never sees a half-built row.
+///   `publish()` reads the CoreBluetooth side only from the main queue, which is why it can
+///   take a consistent snapshot without also holding a lock across the callback.
 public final class BluetoothBattery: NSObject, @unchecked Sendable {
     public static let errorGrace: TimeInterval = 1800
     /// How often a connected peripheral is asked for its level again. Notifications cover the
@@ -125,7 +135,17 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
         return manager
     }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        // The timer lives on the main run loop; invalidating it from another thread is not
+        // defined, and `deinit` can run anywhere. Hop when that is the case.
+        if let timer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                DispatchQueue.main.async { timer.invalidate() }
+            }
+        }
+    }
 
     public var snapshot: [BluetoothRow] { lock.lock(); defer { lock.unlock() }; return rows }
 

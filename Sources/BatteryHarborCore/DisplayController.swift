@@ -56,6 +56,17 @@ public final class DisplayController: @unchecked Sendable {
     private var nativeLevel: Float = -1
     private var running = false
     private var lastTapAttempt: CFTimeInterval = 0
+    /// Registration bookkeeping so `stop()` can undo exactly what `start()` did.
+    /// `CGDisplayRemoveReconfigurationCallback` only matches when both the function
+    /// pointer and the user info are identical to the registered entry.
+    private var displayCallbackContext: UnsafeMutableRawPointer?
+    private var wakeObserver: NSObjectProtocol?
+
+    /// How many display-reconfiguration registrations are currently outstanding. A missed
+    /// `CGDisplayRemoveReconfigurationCallback` accumulates entries across stop/start cycles
+    /// and leaves a dangling user-info pointer after the controller is released, so the
+    /// count is exposed for the symmetry test.
+    var displayCallbackRegistrations: Int { lock.withLock { displayCallbackContext == nil ? 0 : 1 } }
 
     public var snapshot: [DisplayRow] { lock.lock(); defer { lock.unlock() }; return rows }
     public var mappingChoices: [String: Bool] {
@@ -81,35 +92,90 @@ public final class DisplayController: @unchecked Sendable {
     }
 
     // MARK: lifecycle
+    /// The reconfiguration callback's user info. It holds the controller weakly, so a
+    /// callback that outlives the controller (a missed removal, or one arriving while
+    /// the last reference drops) reads nil instead of dereferencing freed memory.
+    private final class CallbackTarget {
+        weak var owner: DisplayController?
+        init(owner: DisplayController) { self.owner = owner }
+    }
+
+    private static let displayReconfigured: CGDisplayReconfigurationCallBack = { _, _, context in
+        guard let context else { return }
+        let target = Unmanaged<CallbackTarget>.fromOpaque(context).takeUnretainedValue()
+        guard let controller = target.owner else { return }
+        DispatchQueue.main.async { controller.rescan() }
+    }
+
     public func start() {
         lock.lock()
         guard !running else { lock.unlock(); return }
         running = true
         lock.unlock()
-        CGDisplayRegisterReconfigurationCallback({ _, _, context in
-            guard let context else { return }
-            let controller = Unmanaged<DisplayController>.fromOpaque(context).takeUnretainedValue()
-            DispatchQueue.main.async { controller.rescan() }
-        }, Unmanaged.passUnretained(self).toOpaque())
-        NotificationCenter.default.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.rescan()
-        }
-        discoveryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.rescan() }
-        RunLoop.main.add(discoveryTimer!, forMode: .common)
-        systemTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshSystemControls() }
-        RunLoop.main.add(systemTimer!, forMode: .common)
+
+        installDisplayRegistrations()
+        let discovery = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.rescan() }
+        RunLoop.main.add(discovery, forMode: .common)
+        let system = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshSystemControls() }
+        RunLoop.main.add(system, forMode: .common)
+        lock.lock(); discoveryTimer = discovery; systemTimer = system; lock.unlock()
+
         rescan()
     }
 
     public func stop() {
         lock.lock()
+        guard running else { lock.unlock(); return }
         running = false
         generation += 1
-        lock.unlock()
-        discoveryTimer?.invalidate(); systemTimer?.invalidate()
-        removeMediaKeyTap()
+        let discovery = discoveryTimer, system = systemTimer
+        discoveryTimer = nil; systemTimer = nil
         nativeSource = 0
         nativeLevel = -1
+        lock.unlock()
+
+        discovery?.invalidate()
+        system?.invalidate()
+        removeDisplayRegistrations()
+        removeMediaKeyTap()
+    }
+
+    /// Registers the display-reconfiguration callback and the wake observer exactly once.
+    /// Split out from `start()` so the register/remove pair can be tested without timers,
+    /// IORegistry traversal or a live display.
+    func installDisplayRegistrations() {
+        lock.lock()
+        guard displayCallbackContext == nil else { lock.unlock(); return }
+        let box = Unmanaged.passRetained(CallbackTarget(owner: self)).toOpaque()
+        displayCallbackContext = box
+        lock.unlock()
+        CGDisplayRegisterReconfigurationCallback(Self.displayReconfigured, box)
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.rescan()
+        }
+        lock.withLock { wakeObserver = observer }
+    }
+
+    /// Undoes `installDisplayRegistrations()`. Idempotent, so `stop()` and `deinit` can both
+    /// call it; the box is released only after the system-side registration is gone.
+    func removeDisplayRegistrations() {
+        lock.lock()
+        let box = displayCallbackContext
+        let observer = wakeObserver
+        displayCallbackContext = nil
+        wakeObserver = nil
+        lock.unlock()
+        if let box {
+            CGDisplayRemoveReconfigurationCallback(Self.displayReconfigured, box)
+            Unmanaged<CallbackTarget>.fromOpaque(box).release()
+        }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    deinit {
+        stop()
     }
 
     public var mediaKeysAuthorized: Bool { AXIsProcessTrusted() }
@@ -353,35 +419,47 @@ public final class DisplayController: @unchecked Sendable {
     }
 
     // MARK: media keys
+    /// Idempotent and callable from any thread: the tap fields are guarded, and the
+    /// CoreFoundation teardown happens after the lock is released.
     private func removeMediaKeyTap() {
-        if let eventTap {
-            CGEvent.tapEnable(tap: eventTap, enable: false)
-            if let eventSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), eventSource, .commonModes) }
-            CFMachPortInvalidate(eventTap)
-        }
+        lock.lock()
+        let tap = eventTap
+        let source = eventSource
         eventTap = nil
         eventSource = nil
         consumedKeys.removeAll()
         lastTapAttempt = 0
+        lock.unlock()
+        guard tap != nil || source != nil else { return }
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+            CFMachPortInvalidate(tap)
+        }
     }
 
     private func refreshSystemControls() {
-        lock.lock(); let active = running; lock.unlock()
+        lock.lock()
+        let active = running
+        let existingTap = eventTap
+        let previousSource = nativeSource
+        let previousLevel = nativeLevel
+        lock.unlock()
         guard active else { return }
         let mapped = snapshot.filter { $0.mappingEnabled && $0.connected && $0.hasDDCRoute }
         guard !mapped.isEmpty else {
-            if eventTap != nil { removeMediaKeyTap() }
-            nativeSource = 0
-            nativeLevel = -1
+            if existingTap != nil { removeMediaKeyTap() }
+            lock.withLock { nativeSource = 0; nativeLevel = -1 }
             return
         }
         // AX is needed only for the event tap, not for direct DDC or following the
         // built-in display slider. Never try to install it for an unconfigured control.
         let canForward = mapped.contains { $0.controls.brightnessEnabled || $0.controls.volumeEnabled } && mediaKeysAuthorized
-        if !canForward, eventTap != nil { removeMediaKeyTap() }
+        if !canForward, existingTap != nil { removeMediaKeyTap() }
         let now = CFAbsoluteTimeGetCurrent()
-        if canForward, eventTap == nil, now - lastTapAttempt >= 2 {
-            lastTapAttempt = now
+        let lastAttempt = lock.withLock { lastTapAttempt }
+        if canForward, existingTap == nil, now - lastAttempt >= 2 {
+            lock.withLock { lastTapAttempt = now }
             let systemDefined = CGEventType(rawValue: 14)!  // NX_SYSDEFINED
             let mask = CGEventMask(1 << systemDefined.rawValue)
             let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -391,12 +469,18 @@ public final class DisplayController: @unchecked Sendable {
                 return controller.handle(type: type, event: event)
             }, userInfo: Unmanaged.passUnretained(self).toOpaque())
             if let tap {
-                eventTap = tap
-                eventSource = CFMachPortCreateRunLoopSource(nil, tap, 0)
-                if let eventSource {
-                    CFRunLoopAddSource(CFRunLoopGetMain(), eventSource, .commonModes)
+                let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+                lock.lock()
+                if let source, running {
+                    eventTap = tap
+                    eventSource = source
+                    lock.unlock()
+                    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
                     CGEvent.tapEnable(tap: tap, enable: true)
-                } else { eventTap = nil }
+                } else {
+                    lock.unlock()
+                    CFMachPortInvalidate(tap)
+                }
             }
         }
         // Follow changes made with an existing native built-in slider.
@@ -413,20 +497,20 @@ public final class DisplayController: @unchecked Sendable {
                 }
             }
         }
-        if source != 0, source == nativeSource, nativeLevel >= 0, abs(level - nativeLevel) > 0.002 {
+        if source != 0, source == previousSource, previousLevel >= 0, abs(level - previousLevel) > 0.002 {
             for row in mapped where row.controls.brightnessEnabled {
                 setPercent(Double(level) * 100, code: 0x10, identity: row.id)
             }
         }
-        nativeSource = source
-        nativeLevel = level
+        lock.withLock { nativeSource = source; nativeLevel = level }
     }
 
     private var systemDefinedEvent: CGEventType { CGEventType(rawValue: 14)! }
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let eventTap, mediaKeysAuthorized { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            let tap = lock.withLock { eventTap }
+            if let tap, mediaKeysAuthorized { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
         guard type == systemDefinedEvent else { return Unmanaged.passUnretained(event) }
@@ -435,11 +519,11 @@ public final class DisplayController: @unchecked Sendable {
         let key = Int((data >> 16) & 0xffff)
         let state = Int((data >> 8) & 0xff)
         if state == 0x0b {
-            if consumedKeys.contains(key) { consumedKeys.remove(key); return nil }
-            return Unmanaged.passUnretained(event)
+            let wasConsumed = lock.withLock { consumedKeys.remove(key) != nil }
+            return wasConsumed ? nil : Unmanaged.passUnretained(event)
         }
         guard state == 0x0a, let target = target(forKey: key) else { return Unmanaged.passUnretained(event) }
-        consumedKeys.insert(key)
+        lock.withLock { _ = consumedKeys.insert(key) }
         adjust(key: key, row: target)
         return nil
     }
@@ -452,7 +536,7 @@ public final class DisplayController: @unchecked Sendable {
             let candidates = mapped.filter { $0.controls.volumeEnabled && DDC.nameKey($0.name) == DDC.nameKey(audioName) }
             return candidates.count == 1 ? candidates[0] : (mapped.count == 1 && mapped[0].controls.volumeEnabled ? mapped[0] : nil)
         case 2, 3:
-            guard nativeSource == 0 else { return nil }
+            guard lock.withLock({ nativeSource }) == 0 else { return nil }
             let mouse = NSEvent.mouseLocation
             var selected = CGMainDisplayID()
             for screen in NSScreen.screens where screen.frame.contains(mouse) {

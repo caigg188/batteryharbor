@@ -53,7 +53,14 @@ public enum HIDEnumerator {
 public final class HIDChannel {
     private let device: IOHIDDevice
     private var frames: [(reportID: UInt32, data: Data)] = []
+    /// `opened` and `scheduledRunLoop` are guarded: `close()` also runs from `deinit`, which
+    /// can happen on any thread, while the device must be unscheduled from the loop that
+    /// scheduled it. `frames` stays confined to the scheduling loop (the engine thread).
+    private let stateLock = NSLock()
     private var opened = false
+    private var scheduledRunLoop: CFRunLoop?
+
+    private var isOpen: Bool { stateLock.withLock { opened } }
     private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 1024)
     private var inputHandler: ((UInt32, Data) -> Void)?
 
@@ -104,19 +111,33 @@ public final class HIDChannel {
     public func setInputHandler(_ handler: ((UInt32, Data) -> Void)?) { inputHandler = handler }
 
     public func open() -> Bool {
-        guard !opened else { return true }
+        guard !isOpen else { return true }
         lastError = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
         guard lastError == kIOReturnSuccess else { return false }
-        opened = true
-        IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+        // Capture the loop that schedules the device: IOHIDDevice requires the same
+        // CFRunLoopRef to unschedule, and `close()` may run on another thread (deinit).
+        let loop: CFRunLoop = CFRunLoopGetCurrent()
+        stateLock.withLock {
+            scheduledRunLoop = loop
+            opened = true
+        }
+        IOHIDDeviceScheduleWithRunLoop(device, loop, CFRunLoopMode.defaultMode.rawValue)
         return true
     }
 
     public func close() {
-        guard opened else { return }
-        IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+        let loop: CFRunLoop? = stateLock.withLock { () -> CFRunLoop? in
+            guard opened else { return nil }
+            opened = false
+            let loop = scheduledRunLoop
+            scheduledRunLoop = nil
+            return loop
+        }
+        guard let loop else { return }
+        IOHIDDeviceUnscheduleFromRunLoop(device, loop, CFRunLoopMode.defaultMode.rawValue)
+        // Wake the engine thread so it stops waiting for reports that can no longer arrive.
+        CFRunLoopWakeUp(loop)
         IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
-        opened = false
     }
 
     /// Writes `payload` as an output report and waits for a matching input report.
@@ -128,7 +149,7 @@ public final class HIDChannel {
                          match: (UInt32, Data) -> Bool,
                          reject: ((UInt32, Data) -> Bool)? = nil) -> (reportID: UInt32, data: Data)? {
         rejected = false
-        guard opened, timeout > 0, isCancelled?() != true else { lastError = kIOReturnAborted; return nil }
+        guard isOpen, timeout > 0, isCancelled?() != true else { lastError = kIOReturnAborted; return nil }
         let deadline = ReceiverClock.monotonicTime() + timeout
         frames.removeAll()
         var packet = Data()
@@ -167,7 +188,7 @@ public final class HIDChannel {
     }
 
     public func featureQuery(_ query: Data, reportID: UInt8 = 0, delay: TimeInterval = 0.05) -> Data? {
-        guard opened, isCancelled?() != true, !query.isEmpty, query.count + 1 <= 1024 else { return nil }
+        guard isOpen, isCancelled?() != true, !query.isEmpty, query.count + 1 <= 1024 else { return nil }
         var packet = Data()
         if reportID != 0 { packet.append(reportID) }
         packet.append(query)
@@ -191,7 +212,7 @@ public final class HIDChannel {
     }
 
     private func getFeatureReport(reportID: UInt8, byteCount: Int, seedReportID: Bool) -> Data? {
-        guard opened, isCancelled?() != true else { lastError = kIOReturnAborted; return nil }
+        guard isOpen, isCancelled?() != true else { lastError = kIOReturnAborted; return nil }
         guard (1...1024).contains(byteCount) else { lastError = kIOReturnBadArgument; return nil }
         var reply = [UInt8](repeating: 0, count: byteCount)
         if seedReportID { reply[0] = reportID }
