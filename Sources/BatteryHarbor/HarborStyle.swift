@@ -724,14 +724,44 @@ struct HarborChargeBolt: View {
 
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.harborAnimationsEnabled) private var animationsEnabled
+
+    private var animating: Bool { breathing && !reduceMotion && animationsEnabled }
 
     var body: some View {
-        BoltShape(progress: breathing && !reduceMotion ? (pulse ? 1 : 0) : 0, size: size)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true),
-                       value: pulse)
-            .onAppear { if breathing && !reduceMotion { pulse = true } }
-            .onChange(of: breathing) { _, on in pulse = on && !reduceMotion }
-            .help(charge == .charging ? "正在充电" : "已充满")
+        // The live path keeps the glow radius fixed and breathes opacity and scale, so the
+        // shadow is rasterised once instead of every frame. `BoltShape(progress:)` remains the
+        // exact-phase reference the snapshots and the README renders use.
+        Group {
+            if animating || !breathing {
+                HarborBoltGlow(size: size, progress: animating ? (pulse ? 1 : 0) : 0)
+            } else {
+                BoltShape(progress: 0, size: size)
+            }
+        }
+        .animation(animating ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true) : nil,
+                   value: pulse)
+        .onAppear { pulse = animating }
+        .onChange(of: animating) { _, on in pulse = on }
+        .help(charge == .charging ? "正在充电" : "已充满")
+    }
+}
+
+/// The breathing bolt with a fixed-radius glow. Opacity and scale are composite-only; animating
+/// `shadowRadius` instead forces an offscreen pass per device per frame, which is what a panel
+/// full of charging gear was doing.
+struct HarborBoltGlow: View {
+    var size: CGFloat = 12
+    /// 0 = trough, 1 = peak; same curve as `BoltShape` minus the radius swell.
+    var progress: Double = 0
+
+    var body: some View {
+        Image(systemName: "bolt.fill")
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(Color.harborGreen)
+            .shadow(color: Color.harborGreen.opacity(0.85), radius: size * 0.55)
+            .opacity(0.55 + 0.45 * progress)
+            .scaleEffect(0.94 + 0.18 * progress)
     }
 }
 

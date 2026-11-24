@@ -106,7 +106,7 @@ menu_icon_source="${project_dir}/Assets/MenuBarIcon.png"
 [[ -f "${menu_icon_source}" ]] && cp "${menu_icon_source}" "${bundle}/Contents/Resources/MenuBarIcon.png"
 
 # Built-in wallpapers: four graded 2560×1707 HEICs plus their 640×400 gallery crops.
-wallpapers="${project_dir}/Assets/Wallpapers"
+wallpapers="${project_dir}/Sources/BatteryHarbor/Resources/Wallpapers"
 [[ -d "${wallpapers}" ]] && cp -R "${wallpapers}" "${bundle}/Contents/Resources/Wallpapers"
 
 # Device category glyphs (Harbor Blue), one PNG per category.

@@ -204,6 +204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let bluetooth = BluetoothBattery()
     private let appearance = AppearanceStore(readingDefaults: true)
     private let router = AppRouter()
+    /// Drives `.harborAnimationsEnabled`; ambient animations stop when nothing is on screen.
+    private let windowActivity = HarborWindowActivity()
     private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth)
     private var statusItem: NSStatusItem!
     private var window: NSWindow?
@@ -227,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         panelController = StatusPanelController(
+            windowActivity: windowActivity,
             store: store,
             appearance: appearance,
             router: router,
@@ -317,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.setFrameAutosaveName("BatteryHarborMainWindow")
             let root = RootView(store: store, appearance: appearance, router: router)
                 .environmentObject(appearance)
+                .environment(\.harborAnimationsEnabled, windowActivity.animationsEnabled)
             let hosting = NSHostingView(rootView: root)
             hosting.wantsLayer = true
             hosting.layer?.cornerRadius = Self.mainWindowCornerRadius
@@ -443,10 +447,14 @@ if arguments.contains("--image-tone") {
         print("cannot read \(path)")
         exit(1)
     }
-    let luminance = image.harborLuminance()
+    guard let prepared = WallpaperPipeline.prepareImmediately(url: URL(fileURLWithPath: path)) else {
+        print("cannot prepare \(path)")
+        exit(1)
+    }
+    let luminance = prepared.luminance
     let dim = Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30
     let effective = luminance * (1 - dim)
-    print("luminance=\(String(format: "%.3f", luminance)) dim=\(dim) effective=\(String(format: "%.3f", effective)) tone=\(effective > 0.50 ? "light" : "dark")")
+    print("luminance=\(String(format: "%.3f", luminance)) dim=\(dim) effective=\(String(format: "%.3f", effective)) tone=\(effective > AppearanceStore.darkInkThreshold ? "light" : "dark")")
     exit(0)
 }
 if arguments.contains("--login-status") {    // Diagnostics for the login item: the system's answer plus the stored intent.
@@ -513,7 +521,8 @@ if arguments.contains("--snapshot-wallpaper-demo") {
     let size = snapshotSize()
     let store = DeviceStore(demo: .full)
     let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
-                                     previewBackground: NSImage(contentsOfFile: wallpaperPath))
+                                     previewBackground: WallpaperPipeline.prepareImmediately(
+                                         url: URL(fileURLWithPath: wallpaperPath)))
     appearance.setBackgroundBlur(Double(argument(after: "--blur", fallback: "0")) ?? 0)
     appearance.setBackgroundDim(Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30)
     print("wallpaper tone=\(appearance.backdropTone) luminance=\(String(format: "%.3f", appearance.backgroundLuminance))")

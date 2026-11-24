@@ -35,7 +35,8 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
 
     var isShown: Bool { sessionIsOpen && panelWindow.isVisible }
 
-    init(store: DeviceStore, appearance: AppearanceStore, router _: AppRouter,
+    init(windowActivity: HarborWindowActivity,
+         store: DeviceStore, appearance: AppearanceStore, router _: AppRouter,
          openWindow: @escaping () -> Void, openSettings: @escaping () -> Void,
          quit: @escaping () -> Void) {
         self.store = store
@@ -43,6 +44,7 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
         let content = StatusPanel(store: store, appearance: appearance,
                                   openWindow: openWindow, openSettings: openSettings, quit: quit)
             .environmentObject(appearance)
+            .environment(\.harborAnimationsEnabled, windowActivity.animationsEnabled)
         let hosting = NSHostingView(rootView: content)
         // The surrounding window owns the viewport; the scroll view takes the remaining
         // height after the fixed chrome, without imposing its document's intrinsic size.

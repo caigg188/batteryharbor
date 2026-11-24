@@ -131,7 +131,7 @@ BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自�
 确定性胶片颗粒（soft-light 1.6–2.1%）→ 微对比（unsharp 2.2 / 0.42）。**黑位与高光滚降是四张能
 成为一套的关键**：真实胶片不会到纯黑纯白，抬黑之后四张的「空气感」才一致。
 
-**资产**：`Assets/Wallpapers/wallpaper-<wash>.heic`（2560×1707，q0.85）与
+**资产**：`Sources/BatteryHarbor/Resources/Wallpapers/wallpaper-<wash>.heic`（2560×1707，q0.85）与
 `wallpaper-<wash>-thumb.heic`（640×400，1.4× 中心裁切，给 100×62 的画廊格用）。八张合计 1.3 MB。
 `HarborWashAssets` 懒加载并缓存：只有当前选中的壁纸会读全尺寸图，画廊只读缩略图。
 

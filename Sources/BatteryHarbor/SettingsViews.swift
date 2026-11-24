@@ -86,7 +86,7 @@ struct HarborAppearancePage: View {
     private var previewHero: some View {
         HStack(alignment: .center, spacing: 18) {
             HarborMiniWindow(palette: appearance.palette, scheme: scheme, layout: appearance.layout,
-                             devices: store.all, wash: appearance.wash, image: appearance.backgroundImage,
+                             devices: store.all, wash: appearance.wash, image: appearance.backgroundThumbImage,
                              dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
                              tone: appearance.backdropTone, width: 430, height: 272)
             VStack(alignment: .leading, spacing: 10) {
@@ -166,7 +166,7 @@ struct HarborAppearancePage: View {
                 .frame(width: 250, alignment: .leading)
 
                 HarborMiniWindow(palette: appearance.palette, scheme: scheme, layout: appearance.layout,
-                                 devices: store.all, wash: appearance.wash, image: appearance.backgroundImage,
+                                 devices: store.all, wash: appearance.wash, image: appearance.backgroundThumbImage,
                                  dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
                                  tone: appearance.backdropTone, width: 392, height: 248)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -528,7 +528,7 @@ struct HarborAppearancePage: View {
 
     private var wallpaperThumb: some View {
         ZStack {
-            if let image = appearance.backgroundImage {
+            if let image = appearance.backgroundThumbImage {
                 Image(nsImage: image).resizable().scaledToFill()
                     .frame(width: 64, height: 36).clipped()
                     .overlay(Color.black.opacity(appearance.backgroundDim))

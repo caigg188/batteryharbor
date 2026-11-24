@@ -34,6 +34,13 @@ private struct HarborOnBackdropKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// Whether ambient (repeat-forever) animations should run. False when the hosting window is
+/// occluded or minimised, so a panel left open behind another app stops animating instead of
+/// compositing forever. `onDisappear` cannot express this: an occluded window keeps its views.
+private struct HarborAnimationsEnabledKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 /// The three ink levels a surface needs, resolved once per page. Over a wallpaper the page
 /// chrome sits directly on a photo, where the adaptive `HarborColor` greys lose their contrast:
 /// a light photo needs near-black secondary text, a dark one needs 70 % white.
@@ -79,6 +86,12 @@ extension EnvironmentValues {
     var harborOnBackdrop: Bool {
         get { self[HarborOnBackdropKey.self] }
         set { self[HarborOnBackdropKey.self] = newValue }
+    }
+
+    /// Ambient animations (breathing bolt, watch bars) run only while their window is visible.
+    var harborAnimationsEnabled: Bool {
+        get { self[HarborAnimationsEnabledKey.self] }
+        set { self[HarborAnimationsEnabledKey.self] = newValue }
     }
 
     /// Ink for anything drawn directly on the page background rather than inside a card.
@@ -616,10 +629,20 @@ final class AppearanceStore: ObservableObject {
         didSet { persistGrouping() }
     }
     @Published private(set) var revision = 0
-    @Published private(set) var backgroundImage: NSImage?
+    /// The chosen photo, stored as two downsampled bitmaps. A full-resolution `NSImage` here
+    /// meant a 24 MP photo stayed decoded (~96 MB) for the whole session; the proxy is capped
+    /// at 2560 px and the thumbnail at 800 px.
+    @Published private(set) var background: WallpaperImage?
     @Published private(set) var backgroundPath: String?
+
+    /// The image behind the window. A view of `background.proxy`, so a cheap accessor rather
+    /// than a stored full-size image.
+    var backgroundImage: NSImage? { background?.proxyImage }
+    /// Small copy for gallery tiles and the mini-window preview; `backgroundImage` there
+    /// decoded a 2560 px bitmap to fill a 392 pt box.
+    var backgroundThumbImage: NSImage? { background?.thumbImage }
     /// Average luminance of the chosen photo; decides which ink the window uses.
-    @Published private(set) var backgroundLuminance: Double = 0.5
+    var backgroundLuminance: Double { background?.luminance ?? 0.5 }
     @Published private(set) var wash: BackgroundWash?
     @Published private(set) var mode: AppearanceMode
     @Published var pageStyle: AppearancePageStyle {
@@ -645,7 +668,7 @@ final class AppearanceStore: ObservableObject {
 
     init(preset: ThemePreset = .harbor, layout: DeviceLayout = .list,
          grouping: DeviceGrouping = .connection, customHex: UInt32? = nil,
-         persist: Bool = true, previewBackground: NSImage? = nil,
+         persist: Bool = true, previewBackground: WallpaperImage? = nil,
          mode: AppearanceMode = .system, wash: BackgroundWash? = nil,
          pageStyle: AppearancePageStyle = .preview) {
         self.persists = persist
@@ -655,19 +678,20 @@ final class AppearanceStore: ObservableObject {
         self.customHex = customHex
         self.mode = mode
         self.wash = wash
+        HarborWashAssets.select(wash)
         self.pageStyle = pageStyle
-        self.backgroundImage = nil
+        self.background = nil
         self.backgroundPath = nil
         self.backgroundBlur = persist ? Preferences.backgroundBlur : 0
         self.backgroundDim = persist ? Preferences.backgroundDim : Preferences.backgroundDimDefault
         if let previewBackground {
-            self.backgroundImage = previewBackground
-            self.backgroundLuminance = previewBackground.harborLuminance()
+            self.background = previewBackground
         } else if persist, let path = Preferences.backgroundImagePath,
-                  let image = NSImage(contentsOfFile: path) {
-            self.backgroundImage = image
+                  let prepared = WallpaperPipeline.prepareImmediately(url: URL(fileURLWithPath: path)) {
+            // Launched with a wallpaper: downsample synchronously once so the first frame has
+            // its backdrop, but never decode the original.
+            self.background = prepared
             self.backgroundPath = path
-            self.backgroundLuminance = image.harborLuminance()
         }
     }
 
@@ -682,15 +706,21 @@ final class AppearanceStore: ObservableObject {
     }
 
     /// A photo wins over a built-in wash; the wash is the fallback that ships with the app.
-    var hasBackground: Bool { backgroundImage != nil || wash != nil }
+    var hasBackground: Bool { background != nil || wash != nil }
 
     /// The tone of whatever is behind the window. For a photo it comes from the measured
     /// luminance; for a built-in wash from the artwork's known luminance. Both are dimmed by
     /// the same amount the view applies, so the ink follows the actual backdrop instead of
     /// assuming every image is dark.
+    /// Above this effective luminance the window uses dark ink. 0.40, not 0.50: with the
+    /// header scrim in place the dark-ink path is safe from here up, while white ink on a
+    /// mid-grey backdrop is the case that actually fails. Shared with `--image-tone` so the
+    /// diagnostic cannot drift from the runtime decision again.
+    static let darkInkThreshold: Double = 0.40
+
     var backdropTone: BackdropTone {
         let luminance: Double
-        if backgroundImage != nil {
+        if background != nil {
             luminance = backgroundLuminance
         } else if let wash {
             luminance = wash.nominalLuminance
@@ -698,9 +728,7 @@ final class AppearanceStore: ObservableObject {
             return .light
         }
         let effective = luminance * (1 - backgroundDim)
-        // 0.40, not 0.50: with the header scrim in place the dark-ink path is safe from here
-        // up, while white ink on a mid-grey backdrop is the case that actually fails.
-        return effective > 0.40 ? .light : .dark
+        return effective > Self.darkInkThreshold ? .light : .dark
     }
 
     /// True when the background is dark enough that page chrome has to switch to white ink.
@@ -719,6 +747,8 @@ final class AppearanceStore: ObservableObject {
             // A wash and a photo are mutually exclusive: only one can be behind the window.
             clearBackground(animated: false)
         }
+        // Only the selected wash keeps its full-size bitmap; the gallery only needs thumbs.
+        HarborWashAssets.select(wash)
         withAnimation(HarborMotion.value) {
             self.wash = wash
         }
@@ -736,6 +766,7 @@ final class AppearanceStore: ObservableObject {
     private func clearWash() {
         guard wash != nil else { return }
         wash = nil
+        HarborWashAssets.select(nil)
         persistWash()
     }
 
@@ -781,17 +812,22 @@ final class AppearanceStore: ObservableObject {
         } catch {
             return
         }
-        guard let image = NSImage(contentsOf: destination) else {
-            try? manager.removeItem(at: destination)
-            return
-        }
+        // Decode off the main thread: a 24 MP photo took long enough to hitch the gallery,
+        // and the synchronous path also kept the full-resolution bitmap alive.
+        let path = destination.path
         clearWash()
-        withAnimation(HarborMotion.value) {
-            backgroundPath = destination.path
-            backgroundImage = image
-            backgroundLuminance = image.harborLuminance()
+        Task { [weak self] in
+            guard let prepared = await WallpaperPipeline.prepare(url: destination) else {
+                try? FileManager.default.removeItem(at: destination)
+                return
+            }
+            guard let self else { return }
+            withAnimation(HarborMotion.value) {
+                self.backgroundPath = path
+                self.background = prepared
+            }
+            Preferences.backgroundImagePath = path
         }
-        Preferences.backgroundImagePath = destination.path
     }
 
     func clearBackground(animated: Bool = true) {
@@ -801,11 +837,11 @@ final class AppearanceStore: ObservableObject {
         if animated {
             withAnimation(HarborMotion.value) {
                 backgroundPath = nil
-                backgroundImage = nil
+                background = nil
             }
         } else {
             backgroundPath = nil
-            backgroundImage = nil
+            background = nil
         }
         if persists { Preferences.backgroundImagePath = nil }
     }

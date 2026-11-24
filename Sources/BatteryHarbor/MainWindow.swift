@@ -428,11 +428,16 @@ private struct HarborBackdropSidebar: View {
     }
 }
 
-/// Four tiny live bars in the watch card; animation is disabled when Reduce Motion is on.
+/// Four tiny live bars in the watch card; they stand still when Reduce Motion is on or when
+/// the window is not visible (an occluded window keeps its views alive, so `onDisappear` is
+/// not enough to stop the work).
 private struct HarborWatchBars: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.harborAnimationsEnabled) private var animationsEnabled
     @State private var active = false
     private let heights: [CGFloat] = [5, 9, 6, 11]
+
+    private var animating: Bool { !reduceMotion && animationsEnabled }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 2) {
@@ -440,15 +445,16 @@ private struct HarborWatchBars: View {
                 Capsule()
                     .fill(Color.harborGreen.opacity(0.55 + Double(index) * 0.10))
                     .frame(width: 2, height: heights[index])
-                    .scaleEffect(y: active ? 1 : 0.55, anchor: .bottom)
-                    .animation(reduceMotion ? nil :
+                    .scaleEffect(y: animating && active ? 1 : 0.55, anchor: .bottom)
+                    .animation(animating ?
                                 .easeInOut(duration: 0.9).repeatForever(autoreverses: true)
-                                .delay(Double(index) * 0.10), value: active)
+                                .delay(Double(index) * 0.10) : nil, value: active)
             }
         }
         .frame(height: 11, alignment: .bottom)
         .accessibilityHidden(true)
         .onAppear { active = true }
+        .onChange(of: animating) { _, on in active = on }
     }
 }
 
