@@ -21,6 +21,21 @@
 3. **必须补测试**：根据报告里的协议、报告 ID／长度和类型化现象，在 [ReceiverReplayFixtures.swift](<tests/BatteryHarborTests/ReceiverReplayFixtures.swift>) 构造定向合成帧或模拟响应。例如把无应答模拟为超时，把长度异常模拟为指定报告 ID 的短帧。涉及查询、重试或缓存时，用模拟接收器和时钟跑实际引擎，不访问宿主设备。导出的 JSON 只用于分析，不会发到硬件，也不能自动回放。
 4. 在 [兼容的接收器协议](<README.md#兼容的接收器协议>)表里登记；**没有实机验证的要注明**，别把「代码支持」写成「已验证」。
 
+### 加一款设备现在要改哪几处
+
+「设备协议注册表化」还没有做，所以新增支持仍然要同步改这几处，漏改不会报错、只会静默查不到电量：
+
+| 位置 | 改什么 |
+|---|---|
+| [ReceiverTable.swift](<Sources/BatteryHarborCore/ReceiverTable.swift>) `ReceiverKind` | 新枚举 case |
+| 同文件 `profile` / `modernProfile` | VID/PID、usagePage、接口号、描述符形状的匹配分支 |
+| [BatteryEngine.swift](<Sources/BatteryHarborCore/BatteryEngine.swift>) `inputReports(for:)` | 该协议会回的报告 ID |
+| 同文件 `run()` / `query(profile:)` | 查询帧的构造与响应解码分发 |
+| [Protocols.swift](<Sources/BatteryHarborCore/Protocols.swift>) | 新增或复用的编解码 |
+| `BatteryEngine` 的名字覆盖 / PID→型号表 | 设备显示名 |
+
+`inputReports(for:)` 和 `query(profile:)` 都带 `default` 兜底，所以第 3、4 步漏改**只会静默失败**——务必跑一遍真机或回放测试确认读数真的出来了。想省掉这套摩擦的话，注册表化的调研与迁移路径已经定稿在 [docs/DEVICE-REGISTRY.md](docs/DEVICE-REGISTRY.md)，欢迎从 M0 脚手架开工。
+
 ## 开发环境
 
 需要 **Xcode 26+（macOS 26 SDK 或更新）**及其支持的 macOS。应用部署目标仍是 macOS 14。
@@ -33,7 +48,9 @@ swift test                      # 默认不操作真实外设或系统电源源
 open build.noindex/BatteryHarbor.app
 ```
 
-macOS CI 在干净检出中固定 Xcode 26.0.1，运行默认测试，用 `CODE_SIGN_IDENTITY=- ./build.sh` 构建临时签名的应用，再检查包内版本、最低系统版本和资源。
+macOS CI 在三个 runner 上跑同一套步骤：`macos-26`（arm64）、`macos-15`（最老的托管系统，顺带覆盖材质回退的快照）和 `macos-26-intel`（x86_64）。Xcode 由 [scripts/select-xcode.sh](scripts/select-xcode.sh) 按大版本挑选，**不要在 workflow 里写死 `.app` 路径**——镜像换补丁版就会失效。每个 runner 都跑默认测试、用 `CODE_SIGN_IDENTITY=- ./build.sh` 构建临时签名应用、校验包内版本与资源，并通过静态门禁确认架构切片和 macOS 26 符号仍是弱链接（硬链接会让旧系统启动即崩）。
+
+发布候选（`RELEASE=1 ./package-swift.sh`）构建 **universal**（`arm64` + `x86_64`）并在打包前校验切片的 lipo 结果；日常 `./build.sh` 仍只出本机架构，构建更快。用 `ARCHS="arm64 x86_64"` 可以强制任一模式。
 
 只在了解影响、允许访问外设和系统电池菜单的测试机上，显式运行宿主集成测试：
 
@@ -52,6 +69,12 @@ APP=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 "$APP" --snapshot-panel-demo offline.png --scene offline-panel
 "$APP" --snapshot-panel-demo records.png --scene offline-panel --show-offline-records
 "$APP" --snapshot-panel-demo ddc.png --scene ddc-panel
+```
+
+改主题色后跑一次对比度审计（白字压在选中填充上必须 ≥4.5:1，开启「增强对比度」时按 7:1 出数）：
+
+```sh
+"$APP" --contrast-audit
 ```
 
 可加 `--dark` 复核深色；`no-devices` 用于真正空态，`partial` 用于部分读数（缓存不会被当作当前值）。没有图形会话时加 `--offscreen`：复用同一 SwiftUI 页面，静态绘制玻璃和滑块，不验证原生窗口、键盘或真机。实机复核时，分别检查按需权限、Tab / Esc 和 DDC 写入回读。

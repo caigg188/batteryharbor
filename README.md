@@ -96,7 +96,18 @@
 
 ### 从源码构建
 
-应用声明的最低运行系统是 **macOS 14**；从源码构建需要 **Xcode 26+（macOS 26 SDK 或更新）** 及其支持的 macOS。包在旧系统上保留材质回退。CI 只在 Apple Silicon（`arm64`）上运行；部署目标检查不能证明应用在 macOS 14 等旧系统上能运行，也没有验证 Intel。
+应用声明的最低运行系统是 **macOS 14**；从源码构建需要 **Xcode 26+（macOS 26 SDK 或更新）** 及其支持的 macOS。液态玻璃材质在 macOS 26 以下回退为 `NSVisualEffectView` / `ultraThinMaterial`，两处 `#available` 分支之外没有其他版本依赖。
+
+发布候选是 **universal 二进制**（`arm64` + `x86_64`，两个切片的最低系统都是 14.0）：
+
+| | Apple Silicon | Intel (`x86_64`) |
+|---|---|---|
+| 2.4G / 蓝牙电量、菜单栏、主题壁纸 | ✅ | ✅ |
+| 显示器 DDC 控制 | ✅ | ❌ 仅 Apple Silicon |
+
+DDC 走高版本才有的 `IOAVService` 私有 SPI 和 Apple Silicon 的显示栈；Intel 上应用照常运行，显示器页会明确说明「仅支持 Apple Silicon」，而不是笼统地显示不可用。
+
+CI 在三个 runner 上跑：`macos-26`（arm64 主构建）、`macos-15`（最老的托管系统，跑启动与快照，覆盖材质回退）、`macos-26-intel`（x86_64 真机测试）。macOS 14 没有托管 runner，只能靠部署目标检查、弱链接静态门禁和真机清单验证——这不等于已在 macOS 14 上实测。
 
 ```sh
 git clone https://github.com/caigg188/batteryharbor.git
@@ -264,6 +275,7 @@ Sources/BatteryHarborCore/        无 UI，可单独测试：引擎、协议、H
 Sources/BatteryHarbor/            进程外壳与 SwiftUI：菜单栏、主窗口、面板、主题、截图工具
 tests/BatteryHarborTests/         默认测试与显式开启的宿主集成测试
 Assets/                           应用图标、菜单栏图标、设备字形
+Sources/BatteryHarbor/Resources/  内置壁纸（SwiftPM 资源，打包时拷入 Contents/Resources）
 docs/                             品牌规范、协议参考、截图
 ```
 

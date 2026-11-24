@@ -16,6 +16,7 @@ class VerifyCandidateTests(unittest.TestCase):
         work = Path(temp.name)
         self.app = work / rc.APP_NAME
         self.assets = work / "Assets"
+        self.wallpapers = work / "Sources" / "BatteryHarbor" / "Resources"
         self.info = {
             "CFBundleIdentifier": "io.github.caigg188.batteryharbor",
             "CFBundleExecutable": "BatteryHarbor",
@@ -34,13 +35,22 @@ class VerifyCandidateTests(unittest.TestCase):
         binary = self.app / rc.EXECUTABLE
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b"synthetic binary; never executed")
-        for name in ("AppIcon.icns", "MenuBarIcon.png", "DeviceIcons/mouse.png", "Wallpapers/wallpaper-dawn.heic"):
+        # Wallpapers moved into the executable target's SwiftPM resources, so the verifier
+        # reads them from there while the bundle keeps the flat Contents/Resources layout.
+        for name in ("AppIcon.icns", "MenuBarIcon.png", "DeviceIcons/mouse.png"):
             for resource in (self.assets / name, self.app / "Contents/Resources" / name):
+                resource.parent.mkdir(parents=True, exist_ok=True)
+                resource.write_bytes(name.encode())
+        for name in ("Wallpapers/wallpaper-dawn.heic", "Wallpapers/wallpaper-dawn-thumb.heic"):
+            for root in (self.wallpapers, self.app / "Contents/Resources"):
+                resource = root / name
                 resource.parent.mkdir(parents=True, exist_ok=True)
                 resource.write_bytes(name.encode())
         with (self.app / "Contents/Info.plist").open("wb") as stream:
             plistlib.dump(self.info, stream)
-        for stub in (patch.object(rc, "ASSETS", self.assets), patch.object(rc, "command", side_effect=self.command)):
+        for stub in (patch.object(rc, "ASSETS", self.assets),
+                     patch.object(rc, "WALLPAPERS", self.wallpapers),
+                     patch.object(rc, "command", side_effect=self.command)):
             stub.start()
             self.addCleanup(stub.stop)
 

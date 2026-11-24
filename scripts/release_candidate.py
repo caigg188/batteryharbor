@@ -24,7 +24,11 @@ import time
 from xml.parsers.expat import ExpatError
 
 
-ASSETS = Path(__file__).resolve().parents[1] / "Assets"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ASSETS = REPO_ROOT / "Assets"
+# Wallpapers are a SwiftPM resource of the executable target, so a bare `swift build` has
+# them too; the packaging script copies them into Contents/Resources/Wallpapers unchanged.
+WALLPAPERS = REPO_ROOT / "Sources" / "BatteryHarbor" / "Resources"
 APP_NAME = "BatteryHarbor.app"
 EXECUTABLE = Path("Contents/MacOS/BatteryHarbor")
 MINIMUM = "14.0"
@@ -101,14 +105,14 @@ def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False) -> BundleInfo:
                 re.findall(r"(?m)^\s*minos\s+(\S+)\s*$", build_info) != [MINIMUM]:
             raise ReleaseError(f"Slice {arch} must target macOS {MINIMUM}")
 
-    assets = [ASSETS / name for name in ("AppIcon.icns", "MenuBarIcon.png")]
-    for pattern in ("DeviceIcons/*.png", "Wallpapers/*.heic"):
-        matches = sorted(ASSETS.glob(pattern))
+    assets = [(ASSETS, ASSETS / name) for name in ("AppIcon.icns", "MenuBarIcon.png")]
+    for root, pattern in ((ASSETS, "DeviceIcons/*.png"), (WALLPAPERS, "Wallpapers/*.heic")):
+        matches = sorted(root.glob(pattern))
         if not matches:
             raise ReleaseError(f"Missing source assets: {pattern}")
-        assets.extend(matches)
-    for asset in assets:
-        relative = asset.relative_to(ASSETS)
+        assets.extend((root, match) for match in matches)
+    for root, asset in assets:
+        relative = asset.relative_to(root)
         resource = bundle / "Contents/Resources" / relative
         if not resource.is_file() or resource.stat().st_size == 0 or sha256(resource) != sha256(asset):
             raise ReleaseError(f"Missing or different bundled resource: {relative}")
