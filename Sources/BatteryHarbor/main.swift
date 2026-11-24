@@ -212,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        AppMenus.install(target: self)
         engine.start()
         displays.start()
         LoginItem.applyStoredPreference()
@@ -290,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: window
     @objc func showWindow() { showWindow(section: .overview) }
+    @objc func showSettings() { showWindow(section: .general) }
 
     func showWindow(section: MainSection) {
         router.section = section
@@ -352,7 +354,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func togglePanel() {
         guard let button = statusItem.button else { return }
+        let event = NSApp.currentEvent
+        // Platform habit: left click opens the panel, right (or ctrl-click) shows a
+        // small context menu. NSStatusItem.menu is not usable here because setting it
+        // swallows left clicks too.
+        if event?.type == .rightMouseUp
+            || (event?.type == .leftMouseUp && event?.modifierFlags.contains(.control) == true) {
+            statusItemMenu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
         panelController.toggle(relativeTo: button)
+    }
+
+    /// Context menu for the status item. Every entry mirrors a control in the panel or
+    /// main window, so nothing here is reachable only by right click.
+    private func statusItemMenu() -> NSMenu {
+        let menu = NSMenu()
+        let open = NSMenuItem(title: "打开 BatteryHarbor", action: #selector(showWindow as () -> Void), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+        let settings = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: "")
+        settings.target = self
+        menu.addItem(settings)
+        menu.addItem(.separator())
+        let refresh = NSMenuItem(title: "刷新全部设备", action: #selector(refreshAll), keyEquivalent: "")
+        refresh.target = self
+        menu.addItem(refresh)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "退出 BatteryHarbor", action: #selector(quit), keyEquivalent: "")
+        quit.target = self
+        menu.addItem(quit)
+        return menu
     }
 }
 
