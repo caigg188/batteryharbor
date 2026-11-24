@@ -218,6 +218,8 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 匹配依据与逐型号细节见 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md)。
 
+设备识别是**数据**：`Devices/*.devices` 里一条记录就是一条匹配规则（VID/PID、接口号、Usage Page、报告描述符形状断言），由 `scripts/device_registry.py` 校验并编译进二进制。加一个已有协议的型号通常 4–8 行，见 [CONTRIBUTING](CONTRIBUTING.md#加一款设备) 与 [docs/DEVICE-REGISTRY.md](docs/DEVICE-REGISTRY.md)。
+
 **同品牌不等于全系兼容**：ATK V75X 的 31 字节帧、VGN Dragonfly / VXE R1 等目前只有代码 + 测试，没有实机。
 
 **还没覆盖**：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream、HyperX，以及各厂 2.4G 手柄与飞行摇杆。
@@ -244,6 +246,18 @@ APP=/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 - `preview` 只输出到 stdout，不写文件。`export` 收集同样的信息，并显示将要写入的精确 JSON；只有在终端明确键入 `yes` 才创建新文件。确认只控制写文件，不控制此前的采集。`export` 不会覆盖已有文件，也不会自动上传。省略最后的槽号可只导出元数据。
 
 报告只包含版本信息、输入监控状态、VID/PID、接口号与 Usage Page / Usage、协议、标准 HID 电量字段的逻辑最大值、按方向列出的报告 ID 与有效载荷位数（不计 ID 前缀），以及选定槽位的读数或类型化失败。不包含用户设置的设备名、序列号或 UUID、IORegistry ID 或 USB 地址、路径、时间戳、原始报告描述符、其他外设数据或原始帧。核对后，只在需要时手动分享这份报告。
+
+### 设备识别诊断
+
+只读：枚举 HID 接口，不打开设备、不发帧。
+
+```sh
+BatteryHarbor --probe decide          # 每台接口命中了哪条记录、没命中的首条缺失条件
+BatteryHarbor --probe list            # 编译进二进制的完整设备表
+BatteryHarbor --probe explain --record compx.pulsar
+```
+
+设备没被识别时，`--probe decide` 的输出可以直接贴进 issue。
 
 ### 本地调试（输出不可直接分享）
 
