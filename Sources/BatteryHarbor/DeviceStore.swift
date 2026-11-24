@@ -274,12 +274,18 @@ final class DeviceStore: ObservableObject {
     private func displayDevices() -> [UIDevice] {
         (displayController?.snapshot ?? []).map { row in
             let controls = row.controls
+            // Why the transport cannot work at all (Intel Mac, moved private symbols) is a
+            // different message from "this display has no unique route", and the user can
+            // only act on the second one.
+            let transport = displayController?.ddcAvailability ?? .available
             let commonHint: String?
             switch controls.state {
             case .disconnected: commonHint = "连接显示器后刷新"
             case .scanning: commonHint = "正在检查 DDC 能力"
-            case .noRoute: commonHint = "未找到唯一 DDC 通道 · 可尝试直连后刷新"
-            default: commonHint = nil
+            case .noRoute: commonHint = transport.explanation ?? "未找到唯一 DDC 通道 · 可尝试直连后刷新"
+            case .unavailable:
+                commonHint = transport == .noRoute ? nil : transport.explanation
+            default: commonHint = transport.explanation
             }
             return UIDevice(id: row.id, kind: .display, name: row.name, category: "Display", status: row.status,
                             percent: nil, charging: nil, full: nil, fresh: row.connected && !row.scanning,

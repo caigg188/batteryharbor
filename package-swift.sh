@@ -40,9 +40,29 @@ if [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]]; then
   swift_flags+=(--disable-sandbox)
 fi
 
-print "→ swift build (unsigned release)"
-( cd "${project_dir}" && swift build -c release --product BatteryHarbor "${swift_flags[@]}" )
-binary="$( cd "${project_dir}" && swift build -c release --show-bin-path "${swift_flags[@]}" )/BatteryHarbor"
+# Architectures. Developer builds stay native (fast); release candidates are universal so
+# Intel Macs keep working for battery, Bluetooth and the menu bar (DDC display control is
+# Apple Silicon only and says so in the UI). ARCHS overrides either mode, e.g.
+#   ARCHS=arm64 ./package-swift.sh
+arch_flags=()
+for arch in ${=ARCHS:-$([[ "${RELEASE:-0}" == 1 ]] && print "arm64 x86_64" || uname -m)}; do
+  arch_flags+=(--arch "${arch}")
+done
+
+print "→ swift build (unsigned release, ${arch_flags[*]:-native})"
+( cd "${project_dir}" && swift build -c release --product BatteryHarbor "${arch_flags[@]}" "${swift_flags[@]}" )
+# The bin path must be queried with the same flags: multi-arch output lives elsewhere and
+# the location differs between SwiftPM versions.
+binary="$( cd "${project_dir}" && swift build -c release "${arch_flags[@]}" --show-bin-path "${swift_flags[@]}" )/BatteryHarbor"
+
+if [[ "${RELEASE:-0}" == 1 ]]; then
+  # A single-arch candidate must never be published as a universal one.
+  built_archs="$(lipo -archs "${binary}")"
+  if [[ "${built_archs}" != "arm64 x86_64" ]]; then
+    print -u2 "Expected a universal (arm64 x86_64) binary, got: ${built_archs}"
+    exit 1
+  fi
+fi
 
 if [[ "${RELEASE:-0}" == 1 ]]; then
   # Never delete the normal build or another invocation's app when staging a candidate.

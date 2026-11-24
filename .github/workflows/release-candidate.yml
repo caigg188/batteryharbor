@@ -49,9 +49,9 @@ jobs:
         run: |
           output_dir="$RUNNER_TEMP/batteryharbor-candidates"
           shopt -s nullglob
-          candidates=("$output_dir"/BatteryHarbor-*-build*-macos-arm64-candidate)
+          candidates=("$output_dir"/BatteryHarbor-*-build*-macos-arm64_x86_64-candidate)
           if (( ${#candidates[@]} != 1 )); then
-            printf 'Expected exactly one arm64 candidate in %s\n' "$output_dir" >&2
+            printf 'Expected exactly one universal candidate in %s\n' "$output_dir" >&2
             exit 1
           fi
           candidate_dir=${candidates[0]}
@@ -83,7 +83,7 @@ jobs:
       - name: Upload verified candidate files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: BatteryHarbor-macos-arm64-candidate-${{ github.sha }}-attempt${{ github.run_attempt }}
+          name: BatteryHarbor-macos-universal-candidate-${{ github.sha }}-attempt${{ github.run_attempt }}
           path: |
             ${{ steps.candidate.outputs.dmg }}
             ${{ steps.candidate.outputs.sums }}

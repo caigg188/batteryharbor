@@ -6,6 +6,44 @@ import IOKit
 import IOKit.graphics
 import ApplicationServices
 
+/// Why DDC is or is not usable on this Mac. Without this the app degrades silently: an
+/// Intel Mac, a Mac where the private IOAVService symbols moved, and a display with no
+/// DDC/CI enabled all looked identical — "unavailable" with no way to tell them apart.
+public enum DDCAvailability: Equatable, Sendable {
+    /// The private transport resolved and at least one display answered.
+    case available
+    /// x86_64: the DDC transport is built on the Apple Silicon display stack only.
+    case unsupportedArchitecture
+    /// The IOAVService symbols are gone, so the OS changed under us.
+    case transportMissing
+    /// No external display is attached.
+    case noExternalDisplay
+    /// A display is attached but no DCPAVServiceProxy route matched it.
+    case noRoute
+
+    /// A sentence the UI can show as-is; nil when there is nothing to explain.
+    public var explanation: String? {
+        switch self {
+        case .available: return nil
+        case .unsupportedArchitecture:
+            return "显示器 DDC 控制仅支持 Apple Silicon；电量与蓝牙功能不受影响。"
+        case .transportMissing:
+            return "当前系统未提供 DDC 通道（IOAVService）；可能是 macOS 版本变更，欢迎提交支持报告。"
+        case .noExternalDisplay: return nil
+        case .noRoute:
+            return "未找到可唯一匹配的 DDC 通道 · 可尝试直连后刷新"
+        }
+    }
+
+    /// Whether the user could fix this (turning DDC/CI on, using a direct cable).
+    public var isUserActionable: Bool {
+        switch self {
+        case .noRoute, .noExternalDisplay: return true
+        case .available, .unsupportedArchitecture, .transportMissing: return false
+        }
+    }
+}
+
 public struct DisplayRow: Identifiable, Equatable, Sendable {
     public var id: String
     public var name: String
@@ -61,6 +99,8 @@ public final class DisplayController: @unchecked Sendable {
     /// pointer and the user info are identical to the registered entry.
     private var displayCallbackContext: UnsafeMutableRawPointer?
     private var wakeObserver: NSObjectProtocol?
+    /// Last transport classification, published with the rows.
+    private var availability: DDCAvailability = .noExternalDisplay
 
     /// How many display-reconfiguration registrations are currently outstanding. A missed
     /// `CGDisplayRemoveReconfigurationCallback` accumulates entries across stop/start cycles
@@ -195,6 +235,31 @@ public final class DisplayController: @unchecked Sendable {
         rescan()
     }
 
+    /// Why DDC works or not right now, so the UI can say more than "unavailable".
+    public var ddcAvailability: DDCAvailability { lock.withLock { availability } }
+
+    /// Classifies the transport before any display is looked at. Split out because it is
+    /// the only part that does not need a matched route.
+    private func baseAvailability(screenCount: Int) -> DDCAvailability {
+        #if arch(x86_64)
+        return .unsupportedArchitecture
+        #else
+        guard avCreate != nil, avRead != nil, avWrite != nil else { return .transportMissing }
+        return screenCount == 0 ? .noExternalDisplay : .available
+        #endif
+    }
+
+    private func publishAvailability(_ rows: [DisplayRow], screenCount: Int) {
+        let base = baseAvailability(screenCount: screenCount)
+        let resolved: DDCAvailability
+        if base == .available, screenCount > 0, !rows.contains(where: { $0.hasDDCRoute }) {
+            resolved = .noRoute
+        } else {
+            resolved = base
+        }
+        lock.withLock { availability = resolved }
+    }
+
     // MARK: discovery
     public func rescan() {
         lock.lock()
@@ -256,7 +321,8 @@ public final class DisplayController: @unchecked Sendable {
                         : "DDC 无响应 · 请开启显示器 DDC/CI，检查线缆或转接器"
                     if let errors = self.controlErrors[identity], let first = errors.values.first { row.status = first }
                 } else {
-                    row.status = "未找到可唯一匹配的 DDC 通道 · 可尝试直连后刷新"
+                    row.status = self.baseAvailability(screenCount: screens.count).explanation
+                        ?? "未找到可唯一匹配的 DDC 通道 · 可尝试直连后刷新"
                 }
                 result.append(row)
             }
@@ -267,6 +333,7 @@ public final class DisplayController: @unchecked Sendable {
             self.channels = newChannels
             self.rows = result
             self.lock.unlock()
+            self.publishAvailability(result, screenCount: screens.count)
             self.persistAndNotify(result)
         }
     }
@@ -692,8 +759,8 @@ final class DDCChannel {
         self.writeFn = write
     }
 
-    private func gap() {
-        let remaining = 0.05 - (CFAbsoluteTimeGetCurrent() - lastOperation)
+    private func gap(_ minimum: Double = 0.05) {
+        let remaining = minimum - (CFAbsoluteTimeGetCurrent() - lastOperation)
         if remaining > 0 { usleep(useconds_t(remaining * 1_000_000)) }
     }
 
@@ -704,27 +771,51 @@ final class DDCChannel {
         let wrote = writeFn(service, 0x37, 0x51, &payload, UInt32(payload.count)) == KERN_SUCCESS
         var ok = wrote
         if wrote, let reply, length > 0 {
-            usleep(50_000)
+            usleep(50_000)   // MCCS asks for 40-200 ms before reading the reply.
             ok = readFn(service, 0x37, 0, reply, UInt32(length)) == KERN_SUCCESS
         }
         lastOperation = CFAbsoluteTimeGetCurrent()
         return ok
     }
 
+    /// Slow panels drop the first OUT report, so each attempt writes twice before reading,
+    /// and attempts back off instead of hammering a fixed 50 ms.
+    /// See MonitorControl's `numOfWriteCycles` and ddcutil's dynamic sleep multiplier.
+    private static let attemptBackoff: [useconds_t] = [20_000, 50_000, 100_000, 200_000]
+
     func read(_ code: UInt8) -> DDC.Reply? {
-        for _ in 0..<3 {
+        readGraded(code)?.reply
+    }
+
+    /// Reads with the graded parser. A `checksumWaived` reading is only trusted when an
+    /// immediate repeat returns the same value: without a working checksum, two agreeing
+    /// reads are the only evidence the value is not noise.
+    func readGraded(_ code: UInt8) -> DDC.ParsedReply? {
+        var waived: DDC.ParsedReply?
+        for attempt in 0..<5 {
+            if attempt > 0 {
+                usleep(Self.attemptBackoff[min(attempt - 1, Self.attemptBackoff.count - 1)])
+            }
             var reply = [UInt8](repeating: 0, count: 11)
             let length = reply.count
+            let packet = DDC.request(code: code, value: nil)
+            // Two write cycles per attempt: the first OUT is frequently swallowed.
+            _ = exchange(packet, reply: nil, length: 0)
             let ok = reply.withUnsafeMutableBytes { raw in
-                exchange(DDC.request(code: code, value: nil), reply: raw.baseAddress, length: length)
+                exchange(packet, reply: raw.baseAddress, length: length)
             }
-            if ok, let parsed = DDC.parseReply(Data(reply), code: code) { return parsed }
+            guard ok, let parsed = DDC.parse(Data(reply), code: code) else { continue }
+            guard parsed.strictness == .checksumWaived else { return parsed }
+            if let previous = waived, previous.reply == parsed.reply { return parsed }
+            waived = parsed
         }
         return nil
     }
 
     func write(_ code: UInt8, value: UInt16) -> Bool {
-        exchange(DDC.request(code: code, value: value), reply: nil, length: 0)
+        // Match the read path: a single OUT is unreliable on slow panels.
+        let packet = DDC.request(code: code, value: value)
+        return exchange(packet, reply: nil, length: 0) || exchange(packet, reply: nil, length: 0)
     }
 }
 
