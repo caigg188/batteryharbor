@@ -9,6 +9,7 @@ final class AppleBatteryScanner: ObservableObject {
     @Published private(set) var devices: [UIDevice] = []
     private var timer: Timer?
     private var inFlight = false
+    private var generation = 0
 
     func start() {
         guard timer == nil else { return }
@@ -22,14 +23,27 @@ final class AppleBatteryScanner: ObservableObject {
         self.timer = timer
     }
 
+    func stop() {
+        guard let timer else { return }
+        timer.invalidate()
+        self.timer = nil
+        generation += 1
+        if !devices.isEmpty { devices = [] }
+    }
+
     func refresh() {
         guard !inFlight else { return }
         inFlight = true
+        let attempt = generation
         Task.detached(priority: .utility) {
             let data = Self.profilerData()
             await MainActor.run {
-                self.devices = Self.parse(data)
                 self.inFlight = false
+                guard self.generation == attempt else {
+                    if self.timer != nil { self.refresh() }
+                    return
+                }
+                self.devices = Self.parse(data)
             }
         }
     }
@@ -40,15 +54,15 @@ final class AppleBatteryScanner: ObservableObject {
         process.arguments = ["SPBluetoothDataType", "-json"]
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
+            return process.terminationStatus == 0 ? data : nil
         } catch {
             return nil
         }
-        guard process.terminationStatus == 0 else { return nil }
-        return pipe.fileHandleForReading.readDataToEndOfFile()
     }
 
     private static func percent(_ raw: Any?) -> Int? {

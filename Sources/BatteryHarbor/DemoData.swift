@@ -1,20 +1,32 @@
+import BatteryHarborCore
 import Foundation
+import IOKit.hid
 
 /// Fixed, plausible sample data for README screenshots and UI previews.
 /// It never touches HID, DDC, Bluetooth or user defaults.
 @MainActor
 enum DemoData {
+    enum Scene: String {
+        case full, firstUse = "first-use", noDevices = "no-devices", permissions
+        case offlinePanel = "offline-panel", ddcPanel = "ddc-panel", partial
+    }
+
     private static let updated = Date()
 
     private static func battery(
         id: String, kind: UIDevice.Kind, name: String, category: String, status: String,
         percent: Int?, charging: Bool? = nil, full: Bool? = nil, mapped: Bool, selectable: Bool = true,
-        connected: Bool = true, fresh: Bool = true, updated: Date? = nil
+        connected: Bool = true, fresh: Bool = true, updated: Date? = nil,
+        link: WirelessPeripheralLink? = nil, readIssue: WirelessReadIssue? = nil
     ) -> UIDevice {
         UIDevice(id: id, kind: kind, name: name, category: category, status: status,
                  percent: percent, charging: charging, full: full, fresh: fresh, connected: connected,
-                 mapped: mapped, selectable: selectable, updated: updated ?? self.updated,
-                 brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
+                 mapped: mapped, selectable: selectable, updated: percent == nil ? nil : updated ?? self.updated,
+                 brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false,
+                 peripheralLink: kind == .wireless ? link ?? (fresh && connected ? .online : .unconfirmed) : nil,
+                 wirelessReadingAvailability: kind == .wireless
+                    ? (percent == nil ? .unavailable : (fresh && connected ? .current : .cached)) : nil,
+                 wirelessReadIssue: readIssue, systemPublished: kind == .wireless && mapped && fresh && connected)
     }
 
     private static var displays: [UIDevice] {
@@ -43,7 +55,7 @@ enum DemoData {
             // Offline: receiver present, device asleep; stale sample two hours old.
             battery(id: "demo:046d:c548:2", kind: .wireless, name: "MX Master 3S",
                     category: "Mouse", status: "上次读取", percent: 42, charging: false,
-                    mapped: false, connected: true, fresh: false, updated: minutesAgo(122)),
+                    mapped: false, connected: true, fresh: false, updated: minutesAgo(122), link: .offline),
         ]
     }
 
@@ -66,18 +78,76 @@ enum DemoData {
         ]
     }
 
-    static func apply(to store: DeviceStore) {
-        store.displays = displays
-        store.wireless = wireless
-        store.bluetooth = bluetooth
+    private static func fixtureDisplay(_ name: String, state: DisplayControlAvailability.State,
+                                       brightness: Double? = nil, volume: Double? = nil) -> UIDevice {
+        let hasLevel = brightness != nil || volume != nil
+        let hint = state == .noRoute ? "未找到唯一 DDC 通道 · 可尝试直连后刷新" : "未取得有效读数 · 检查 DDC/CI 后刷新"
+        return UIDevice(id: "display:fixture:\(name)", kind: .display, name: name, category: "Display", status: "",
+                        percent: nil, charging: nil, full: nil, fresh: true, connected: true, mapped: false,
+                        selectable: true, updated: hasLevel ? updated : nil, brightness: brightness, volume: volume,
+                        brightnessEnabled: brightness != nil, volumeEnabled: volume != nil, scanning: false,
+                        ddcState: state,
+                        brightnessHint: brightness == nil ? hint : nil,
+                        volumeHint: volume == nil ? hint : nil)
+    }
+
+    static func apply(to store: DeviceStore, scene: Scene = .full) {
         store.needsReadAuthorization = false
         store.needsShortcutAuthorization = false
-        store.inputAccess = 0
+        store.bluetoothScanState = .ready
+        store.inputAccess = Int(kIOHIDAccessTypeGranted.rawValue)
         store.mediaKeysAuthorized = true
         store.reportInterval = 3600
-        // Launch at login is on by default, so the demo shows it on.
         store.autoStart = true
         store.autoStartNeedsApproval = false
         store.autoStartUnavailable = false
+        store.panelScope = .all
+        switch scene {
+        case .full:
+            store.displays = displays
+            store.wireless = wireless
+            store.bluetooth = bluetooth
+            store.mediaKeysConfigured = true
+        case .firstUse, .permissions:
+            store.wireless = [battery(id: "demo:unknown", kind: .wireless, name: "2.4G 接收器", category: "Accessory",
+                                      status: "未识别该接收器的电量协议", percent: nil, mapped: false, selectable: false,
+                                      fresh: false, readIssue: .unsupportedProtocol)]
+            store.displays = [fixtureDisplay("示例显示器", state: .both, brightness: 65, volume: 40)]
+            store.bluetoothScanState = .denied
+            store.mediaKeysAuthorized = false
+            store.panelScope = scene == .permissions ? .online : .all
+        case .noDevices:
+            store.inputAccess = Int(kIOHIDAccessTypeUnknown.rawValue)
+            store.bluetoothScanState = .notDetermined
+            store.mediaKeysAuthorized = false
+            store.autoStart = false
+        case .offlinePanel:
+            store.panelScope = .online
+            store.wireless = [
+                battery(id: "demo:offline-mouse", kind: .wireless, name: "示例无线鼠标", category: "Mouse",
+                        status: "接收器不在位", percent: 76, mapped: false, connected: false, fresh: false, updated: minutesAgo(100)),
+                battery(id: "demo:sleeping-keyboard", kind: .wireless, name: "示例无线键盘", category: "Keyboard",
+                        status: "明确离线", percent: 55, mapped: false, fresh: false, updated: minutesAgo(122), link: .offline),
+            ]
+            store.bluetooth = [battery(id: "demo:headphones", kind: .bluetooth, name: "示例蓝牙耳机", category: "Headset",
+                                       status: "蓝牙未连接", percent: 24, mapped: false, selectable: false,
+                                       connected: false, fresh: false, updated: minutesAgo(180))]
+        case .ddcPanel:
+            store.panelScope = .online
+            store.displays = [fixtureDisplay("示例显示器 A", state: .noRoute),
+                              fixtureDisplay("示例显示器 B", state: .brightnessOnly, brightness: 65)]
+            store.wireless = [battery(id: "demo:online-mouse", kind: .wireless, name: "示例无线鼠标", category: "Mouse",
+                                      status: "已读取，未选择映射", percent: 76, mapped: false)]
+        case .partial:
+            store.panelScope = .online
+            store.displays = [fixtureDisplay("示例显示器", state: .volumeOnly, volume: 34)]
+            store.wireless = [
+                battery(id: "demo:online-mouse", kind: .wireless, name: "示例无线鼠标", category: "Mouse",
+                        status: "已读取", percent: 81, mapped: false),
+                battery(id: "demo:silent-keyboard", kind: .wireless, name: "示例无线键盘", category: "Keyboard",
+                        status: "未收到新读数", percent: 12, mapped: false, fresh: false,
+                        updated: minutesAgo(32), readIssue: .noResponse),
+            ]
+        }
     }
 }

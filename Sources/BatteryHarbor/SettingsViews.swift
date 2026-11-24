@@ -16,7 +16,7 @@ struct HarborAppearancePage: View {
     @Environment(\.harborInk) private var ink
 
     var body: some View {
-        ScrollView {
+        HarborScrollSurface {
             VStack(alignment: .leading, spacing: HarborType.sectionGap) {
                 header
                 if appearance.pageStyle == .preview {
@@ -664,18 +664,16 @@ struct HarborGeneralPage: View {
     ]
 
     var body: some View {
-        ScrollView {
+        HarborScrollSurface {
             VStack(alignment: .leading, spacing: HarborType.sectionGap) {
                 HarborPageHeader("通用设置", "后台刷新、启动与权限") {
                     HarborRefreshButton(store: store)
                 }
-                HarborPermissionBanner(store: store, palette: appearance.palette)
-
                 groupingSection
 
                 HarborSettingsSectionLabel(title: "菜单栏面板", detail: "只影响面板，不改主界面")
                 HarborSettingsGroup {
-                    HarborSettingsRow(title: "充电提醒阈值", detail: "低于该值的设备计入面板的「需要充电」") {
+                    HarborSettingsRow(title: "充电提醒阈值", detail: "有当前电量读数的在线设备低于该值时，计入面板的「需要充电」。") {
                         HarborPopup(items: [10, 15, 20, 25, 30],
                                     selection: Binding(get: { store.chargeReminderThreshold },
                                                        set: { store.setChargeReminderThreshold($0) }),
@@ -795,58 +793,85 @@ struct HarborGeneralPage: View {
         option == .connection ? ["2.4G", "蓝牙", "显示器"] : ["鼠标", "键盘", "耳机", "手柄"]
     }
 
-    // MARK: permissions (07-A)
+    // MARK: Permissions
 
     private var permissionsSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                HarborSettingsSectionLabel(title: "权限", detail: "读数与媒体键都依赖这两项")
-                Spacer(minLength: 6)
-                let granted = grantedCount
-                HarborStatusChip(text: "\(granted)/2 已就绪",
-                                 tint: granted == 2 ? .harborGreen : .harborAmberText)
-            }
+        let bluetooth = HarborBluetoothFeature.presentation(for: store.bluetoothScanState)
+        return VStack(alignment: .leading, spacing: 9) {
+            HarborSettingsSectionLabel(title: "权限", detail: "仅在使用对应功能时请求授权")
             HarborSettingsGroup {
-                permissionRow(title: "输入监控",
-                              detail: "读取 2.4G 接收器电量",
-                              granted: store.inputAccess == 0,
-                              denied: store.inputAccess == 1)
+                permissionRow(title: "蓝牙", detail: "用于读取蓝牙设备电量，不影响 2.4G 电量读取。",
+                              symbol: "bluetooth", status: bluetooth.badge, tint: bluetooth.tint) {
+                    if let action = bluetooth.action {
+                        HarborBluetoothActionButton(action: action, palette: appearance.palette) { store.activateBluetooth() }
+                    }
+                }
                 HarborSettingsDivider()
-                permissionRow(title: "辅助功能 / 设备控制",
-                              detail: "接管媒体键与外接亮度同步",
-                              granted: store.mediaKeysAuthorized,
-                              denied: false)
+                inputMonitoringPermission
+                HarborSettingsDivider()
+                mediaKeysPermission
             }
         }
     }
 
-    private func permissionRow(title: String, detail: String, granted: Bool, denied: Bool) -> some View {
+    private var inputMonitoringPermission: some View {
+        let state = store.inputMonitoringState
+        let badge: (text: String, tint: Color, symbol: String)
+        switch state {
+        case .granted: badge = ("已授权", .harborGreen, "checkmark.shield.fill")
+        case .denied: badge = ("已拒绝", .harborAmberText, "exclamationmark.shield")
+        case .notDetermined: badge = ("尚未授权", HarborColor.secondary, "shield")
+        }
+        return permissionRow(title: "输入监控", detail: "用于读取 2.4G 接收器电量，不影响蓝牙电量读取。",
+                             symbol: badge.symbol, status: badge.text, tint: badge.tint) {
+            switch state {
+            case .granted:
+                EmptyView()
+            case .denied:
+                HarborNextStepButton(title: "打开输入监控设置", palette: appearance.palette) { store.authorizeRead() }
+            case .notDetermined:
+                Button("授权读取…") { store.authorizeRead() }
+                    .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 26))
+            }
+        }
+    }
+
+    private var mediaKeysPermission: some View {
+        let configured = store.mediaKeysConfigured
+        let authorized = store.mediaKeysAuthorized
+        let status = !configured ? "媒体键未启用 · 无需授权" : authorized ? "已授权" : "尚未授权"
+        let tint = !configured ? HarborColor.secondary : authorized ? Color.harborGreen : Color.harborAmberText
+        return permissionRow(title: "辅助功能", detail: "用于将亮度键和音量键转发到外接显示器。手动滑块无需此权限。",
+                             symbol: "keyboard", status: status, tint: tint) {
+            if configured && !authorized {
+                Button("授权快捷键…") { store.authorizeShortcut() }
+                    .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 26))
+            }
+        }
+    }
+
+    private func permissionRow<Trailing: View>(title: String, detail: String, symbol: String,
+                                               status: String, tint: Color,
+                                               @ViewBuilder action: () -> Trailing) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: granted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(granted ? Color.harborGreen : Color.harborAmber)
+            HarborFeatureGlyph(symbol: symbol, tint: tint)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(HarborType.rowTitle).foregroundStyle(HarborColor.ink)
-                Text(granted ? detail : (denied ? "已被拒绝 · 需要在系统设置里手动打开" : "\(detail) · 尚未授权"))
-                    .font(HarborType.rowDetail)
-                    .foregroundStyle(granted ? HarborColor.tertiary : Color.harborAmberText)
+                Text(title).font(HarborType.rowTitleSemibold).foregroundStyle(HarborColor.ink)
+                Text(detail).font(HarborType.rowDetail).foregroundStyle(HarborColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 10)
-            if granted {
-                HarborStatusChip(text: "已授权", tint: .harborGreen)
-            } else {
-                Button("去授权…") { store.requestPermissions() }
-                    .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme),
-                                                          height: 26))
+            HStack(spacing: 8) {
+                HarborStatusChip(text: status, tint: tint)
+                action()
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 14).padding(.vertical, 8)
         .frame(minHeight: HarborType.rowHeight)
-    }
-
-    private var grantedCount: Int {
-        (store.inputAccess == 0 ? 1 : 0) + (store.mediaKeysAuthorized ? 1 : 0)
+        .accessibilityElement(children: .contain)
     }
 
     // MARK: about (08-A)
@@ -906,6 +931,11 @@ enum HarborProject {
     static let repoName = "batteryharbor"
     static let repoURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)")!
     static let releasesURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases")!
+    static let compatibilityURL: URL = {
+        var destination = URLComponents(url: repoURL, resolvingAgainstBaseURL: false)!
+        destination.fragment = "兼容的接收器协议"
+        return destination.url!
+    }()
 }
 
 // MARK: - Colour panel

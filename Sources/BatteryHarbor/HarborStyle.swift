@@ -58,6 +58,70 @@ extension EnvironmentValues {
     }
 }
 
+private struct HarborOffscreenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var harborOffscreen: Bool {
+        get { self[HarborOffscreenKey.self] }
+        set { self[HarborOffscreenKey.self] = newValue }
+    }
+}
+
+/// ImageRenderer cannot capture the platform scroll host. Reuse the same content, laid
+/// out and clipped at the top of the viewport, for static offscreen snapshots only.
+struct HarborScrollSurface<Content: View>: View {
+    @Environment(\.harborOffscreen) private var offscreen
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        if offscreen {
+            GeometryReader { viewport in
+                content().frame(width: viewport.size.width, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: viewport.size.width, height: viewport.size.height, alignment: .topLeading)
+                    .clipped()
+            }
+        } else {
+            ScrollView(content: content)
+        }
+    }
+}
+
+/// Interactive on macOS; a read-only drawing of the confirmed value in demo PNGs.
+struct HarborDDCSlider: View {
+    @Environment(\.harborOffscreen) private var offscreen
+    @Binding var value: Double
+    let label: String
+    let tint: Color
+    var mini = false
+
+    var body: some View {
+        if offscreen {
+            let thumb: CGFloat = mini ? 5 : 10
+            GeometryReader { proxy in
+                let range = max(0, proxy.size.width - thumb)
+                let fraction = min(1, max(0, value / 100))
+                let progress = range * fraction
+                ZStack(alignment: .leading) {
+                    Capsule().fill(HarborColor.hairlineStrong).frame(height: 4)
+                    Capsule().fill(tint).frame(width: progress + thumb / 2, height: 4)
+                    Circle().fill(HarborColor.surface).frame(width: thumb, height: thumb)
+                        .shadow(color: .black.opacity(0.16), radius: 1).offset(x: progress)
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: mini ? 14 : 18)
+        } else {
+            Slider(value: $value, in: 0...100) { Text(label) }
+                .labelsHidden()
+                .controlSize(mini ? .mini : .small)
+                .tint(tint)
+        }
+    }
+}
+
 /// A small, shared motion vocabulary. macOS animates its own chrome at 0.25s, so the
 /// value changes land there; hover has to be quicker than the rest, and selection moves
 /// keep a short spring so they still feel physical.

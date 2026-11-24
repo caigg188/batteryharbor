@@ -153,6 +153,6 @@ extension DeviceStore {
     }
 
     func mappedCount(in devices: [UIDevice]) -> Int {
-        devices.filter(\.mapped).count
+        devices.filter(\.systemPublished).count
     }
 }

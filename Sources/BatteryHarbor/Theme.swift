@@ -100,6 +100,7 @@ struct ThemePalette: Identifiable, Equatable {
     let deep: Color
     let light: Color
     let soft: Color
+    var customSelection: Color? = nil
 
     static func == (lhs: ThemePalette, rhs: ThemePalette) -> Bool { lhs.id == rhs.id }
 
@@ -113,7 +114,7 @@ struct ThemePalette: Identifiable, Equatable {
 
     /// Solid fill for controls that carry white text (sidebar selection, primary button).
     func selectionFill(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? deep : accent
+        scheme == .dark ? deep : (customSelection ?? accent)
     }
 
     func gradient(for scheme: ColorScheme) -> LinearGradient {
@@ -128,9 +129,26 @@ struct ThemePalette: Identifiable, Equatable {
                      caption: String(format: "#%06X", hex),
                      accent: Color.adaptive(light: hex,
                                            dark: mix(hex, with: 0xFFFFFF, amount: 0.36)),
-                     deep: Color(hex: mix(hex, with: 0x000000, amount: 0.24)),
+                     deep: Color(hex: legibleOnWhite(mix(hex, with: 0x000000, amount: 0.24))),
                      light: Color(hex: mix(hex, with: 0xFFFFFF, amount: 0.36)),
-                     soft: Color(hex: mix(hex, with: 0xFFFFFF, amount: 0.91)))
+                     soft: Color(hex: mix(hex, with: 0xFFFFFF, amount: 0.91)),
+                     customSelection: Color(hex: legibleOnWhite(hex)))
+    }
+
+    private static func legibleOnWhite(_ hex: UInt32) -> UInt32 {
+        func luminance(_ color: UInt32) -> Double {
+            func channel(_ shift: UInt32) -> Double {
+                let c = Double((color >> shift) & 0xFF) / 255
+                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        var result = hex
+        // Retain the accent hue but meet 4.5:1 against the white text of a selected control.
+        while luminance(result) > 1.05 / 4.5 - 0.05 {
+            result = mix(result, with: 0, amount: 0.08)
+        }
+        return result
     }
 
     private static func mix(_ a: UInt32, with b: UInt32, amount: Double) -> UInt32 {
@@ -700,7 +718,7 @@ final class AppearanceStore: ObservableObject {
     }
 
     func clearBackground(animated: Bool = true) {
-        if let backgroundPath, isManagedBackground(backgroundPath) {
+        if persists, let backgroundPath, isManagedBackground(backgroundPath) {
             try? FileManager.default.removeItem(atPath: backgroundPath)
         }
         if animated {
@@ -712,7 +730,7 @@ final class AppearanceStore: ObservableObject {
             backgroundPath = nil
             backgroundImage = nil
         }
-        Preferences.backgroundImagePath = nil
+        if persists { Preferences.backgroundImagePath = nil }
     }
 
     /// One entry point for the "no background" tile in the gallery.

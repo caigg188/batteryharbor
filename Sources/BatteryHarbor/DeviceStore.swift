@@ -28,6 +28,41 @@ struct UIDevice: Identifiable, Equatable {
     /// Left/right/case detail for Apple audio devices (AirPods), where one percentage
     /// cannot tell the whole story.
     var batteryDetail: String? = nil
+    var peripheralLink: WirelessPeripheralLink? = nil
+    var wirelessReadingAvailability: WirelessReadingAvailability? = nil
+    var wirelessReadIssue: WirelessReadIssue? = nil
+    var bluetoothUnavailable: BluetoothScanState? = nil
+    var approximate = false
+    var systemPublished = false
+
+    var linkUnconfirmed: Bool {
+        if kind == .display { return scanning && !connected }
+        if kind == .bluetooth { return bluetoothUnavailable.map { $0 != .poweredOff } ?? false }
+        return connected && peripheralLink == .unconfirmed
+    }
+
+    func batteryText(_ value: Int) -> String { "\(approximate ? "≈" : "")\(value)%" }
+    var ddcState: DisplayControlAvailability.State? = nil
+    var brightnessHint: String? = nil
+    var volumeHint: String? = nil
+
+    var currentBatteryPercent: Int? {
+        guard kind != .display, connected, let percent, (0...100).contains(percent) else { return nil }
+        if let wirelessReadingAvailability { return wirelessReadingAvailability == .current ? percent : nil }
+        return fresh ? percent : nil
+    }
+
+    var ddcStatus: String {
+        switch ddcState {
+        case .scanning: return "正在检查 DDC…"
+        case .disconnected: return "显示器未连接"
+        case .noRoute, .unavailable: return "已连接 · DDC 不可用"
+        case .brightnessOnly: return "已连接 · 仅亮度可用"
+        case .volumeOnly: return "已连接 · 仅音量可用"
+        case .both: return "已连接 · DDC 硬件控制"
+        case nil: return status
+        }
+    }
 
     var isBluetooth: Bool { kind == .bluetooth }
 
@@ -39,7 +74,7 @@ struct UIDevice: Identifiable, Equatable {
         switch kind {
         case .display: return connected && !scanning
         case .bluetooth: return connected
-        case .wireless: return connected && fresh
+        case .wireless: return connected && (peripheralLink.map { $0 == .online } ?? fresh)
         }
     }
 
@@ -61,7 +96,7 @@ struct UIDevice: Identifiable, Equatable {
     var caption: String {
         guard let updated else { return "尚未读取" }
         let clock = DateFormatter.localizedString(from: updated, dateStyle: .none, timeStyle: .short)
-        return fresh || isBluetooth ? "更新于 \(clock)" : "上次读取 \(clock)"
+        return currentBatteryPercent != nil || kind == .display ? "更新于 \(clock)" : "上次读取 \(clock)"
     }
 
     var charge: ChargeState { ChargeState(charging: charging, full: full) }
@@ -70,7 +105,7 @@ struct UIDevice: Identifiable, Equatable {
     /// "unknown" means the protocol told us nothing — neither deserves a marker, so they collapse
     /// to nil and the UI simply draws nothing. Only on-power states (charging / full) show a bolt.
     var chargeIndicator: ChargeState? {
-        guard connected, fresh || isBluetooth else { return nil }
+        guard currentBatteryPercent != nil else { return nil }
         switch charge {
         case .charging, .full: return charge
         case .discharging, .unknown: return nil
@@ -88,46 +123,40 @@ enum DeviceOrder {
     }()
 
     static func isOnline(_ device: UIDevice) -> Bool {
-        if device.kind == .display { return device.connected }
-        return device.connected && device.fresh
-    }
-
-    /// "25 小时", "35 分钟", "3 天" — how long since the last battery sample.
-    static func signalAge(_ device: UIDevice) -> String? {
-        guard let updated = device.updated else { return nil }
-        let seconds = max(0, Date().timeIntervalSince(updated))
-        if seconds < 90 { return "刚刚" }
-        let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(minutes) 分钟" }
-        let hours = Int(seconds / 3600)
-        if hours < 48 { return "\(hours) 小时" }
-        return "\(Int(seconds / 86400)) 天"
+        switch device.kind {
+        case .display, .bluetooth: return device.connected
+        case .wireless: return device.isLive
+        }
     }
 
     /// Receiver/host connection and the device's own radio are two different things.
-    /// Returns nil for online devices and for displays.
+    /// Cached levels are shown as history even when the peripheral's link is confirmed.
     static func offlineState(_ device: UIDevice) -> (status: String, detail: String, compact: String)? {
-        guard device.kind != .display, !isOnline(device) else { return nil }
+        guard device.kind != .display, device.currentBatteryPercent == nil else { return nil }
         if let batteryDetail = device.batteryDetail {
             return ("系统蓝牙 · 上次电量", batteryDetail, "系统蓝牙 · \(batteryDetail)")
         }
-        let age = signalAge(device)
-        let ageText = age.map { "\($0)没有收到信号" } ?? "尚未读取"
-        let last = device.updated.map { "上次 \(clock.string(from: $0))" } ?? "尚未读取"
-        let shortAge = age.map { "\($0)无信号" } ?? "无信号"
+        let last = device.updated.map { "上次读取 \(clock.string(from: $0))" } ?? "尚未读取"
+        let lastLevel = device.percent == nil ? last : "上次电量 · \(last)"
         switch device.kind {
         case .wireless:
-            if device.connected {
-                return ("接收器在线 · 设备已离线", "\(ageText) · \(last)", "接收器在线 · \(shortAge)")
+            if !device.connected { return ("接收器未连接", lastLevel, "接收器未连接 · \(last)") }
+            if device.peripheralLink == .offline {
+                return ("接收器在位 · 外设离线", lastLevel, "外设离线 · \(last)")
             }
-            return ("接收器未连接", device.updated == nil ? "尚未读取" : last,
-                    device.updated == nil ? "接收器未连接" : "接收器未连接 · \(last)")
+            if device.wirelessReadIssue == .inputMonitoringDenied || device.wirelessReadIssue == .inputMonitoringRequired {
+                return ("需要输入监控", lastLevel, "需输入监控 · \(last)")
+            }
+            if isOnline(device) { return ("已连接 · 暂无新读数", lastLevel, "暂无新读数 · \(last)") }
+            if device.wirelessReadIssue == .interfaceUnavailable {
+                return ("接收器接口暂不可用", lastLevel, "接口暂不可用 · \(last)")
+            }
+            return ("接收器在位 · 外设状态未确认", lastLevel, "状态未确认 · \(last)")
         case .bluetooth:
-            if device.connected {
-                return ("蓝牙在线 · 设备已离线", "\(ageText) · \(last)", "蓝牙在线 · \(shortAge)")
-            }
-            return ("蓝牙未连接", device.updated == nil ? "尚未读取" : last,
-                    device.updated == nil ? "蓝牙未连接" : "蓝牙未连接 · \(last)")
+            if device.connected { return ("蓝牙已连接 · 暂无新读数", lastLevel, "暂无新读数 · \(last)") }
+            if device.bluetoothUnavailable == .poweredOff { return ("蓝牙已关闭", lastLevel, "蓝牙已关闭 · \(last)") }
+            if device.linkUnconfirmed { return ("蓝牙连接状态未确认", lastLevel, "状态未确认 · \(last)") }
+            return ("蓝牙未连接", lastLevel, "蓝牙未连接 · \(last)")
         case .display:
             return nil
         }
@@ -151,7 +180,11 @@ final class DeviceStore: ObservableObject {
     @Published var needsReadAuthorization = false
     @Published var needsShortcutAuthorization = false
     @Published var inputAccess = 0
+    @Published var bluetoothScanState: BluetoothScanState = .notDetermined
     @Published var mediaKeysAuthorized = false
+    @Published var mediaKeysConfigured = false
+    var inputMonitoringState: InputMonitoringState { .init(access: IOHIDAccessType(rawValue: UInt32(clamping: inputAccess))) }
+
     @Published var reportInterval: Double = 3600
     @Published var autoStart = false
     @Published var autoStartNeedsApproval = false
@@ -159,29 +192,23 @@ final class DeviceStore: ObservableObject {
     @Published var autoStartUnavailable = false
     @Published var chargeReminderThreshold = 20
     @Published var panelScope: PanelDeviceScope = .all
+    @Published private(set) var panelShowsOfflineRecords = false
+    var effectivePanelScope: PanelDeviceScope { panelShowsOfflineRecords ? .all : panelScope }
 
-    let engine: BatteryEngine
-    let displayController: DisplayController
-    let bluetoothBattery: BluetoothBattery
-    let appleBattery: AppleBatteryScanner
+    private let engine: BatteryEngine?
+    private let displayController: DisplayController?
+    private let bluetoothBattery: BluetoothBattery?
+    private let appleBattery = AppleBatteryScanner()
     private let isDemo: Bool
     private var timer: Timer?
     private var appleCancellable: AnyCancellable?
 
-    init(engine: BatteryEngine, displayController: DisplayController, bluetoothBattery: BluetoothBattery,
-         demo: Bool = false) {
+    init(engine: BatteryEngine, displayController: DisplayController, bluetoothBattery: BluetoothBattery) {
         self.engine = engine
         self.displayController = displayController
         self.bluetoothBattery = bluetoothBattery
-        self.isDemo = demo
-        let appleBattery = AppleBatteryScanner()
-        self.appleBattery = appleBattery
-        guard !demo else {
-            DemoData.apply(to: self)
-            return
-        }
+        self.isDemo = false
         Preferences.migrateHiddenDevicesIfNeeded()
-        appleBattery.start()
         appleCancellable = appleBattery.$devices
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.reload() }
@@ -193,13 +220,23 @@ final class DeviceStore: ObservableObject {
         self.timer = timer
     }
 
-    convenience init(demo: Bool) {
-        self.init(engine: BatteryEngine(), displayController: DisplayController(),
-                  bluetoothBattery: BluetoothBattery(), demo: demo)
+    init(demo scene: DemoData.Scene) {
+        engine = nil
+        displayController = nil
+        bluetoothBattery = nil
+        isDemo = true
+        DemoData.apply(to: self, scene: scene)
     }
 
     func reload() {
-        guard !isDemo else { return }
+        guard let engine, let displayController, let bluetoothBattery else { return }
+        // Start silently only for an already-authorized feature. A generic refresh never
+        // instantiates CoreBluetooth for the first time before the user's explicit action.
+        bluetoothBattery.refreshAuthorization()
+        let bluetoothState = bluetoothBattery.scanState
+        if bluetoothState == .ready { appleBattery.start() }
+        else { appleBattery.stop() }
+        assign(\.bluetoothScanState, bluetoothState)
         let rawDisplays = displayDevices()
         let rawWireless = wirelessDevices()
         let rawBluetooth = bluetoothDevices()
@@ -214,56 +251,75 @@ final class DeviceStore: ObservableObject {
         assign(\.displays, displays)
         assign(\.wireless, wireless)
         assign(\.bluetooth, bluetooth)
-        assign(\.needsReadAuthorization, wireless.contains { $0.status.contains("访问被拒绝") })
+        assign(\.needsReadAuthorization, engine.needsInputMonitoring)
         assign(\.inputAccess, Int(engine.hidAccess.rawValue))
-        assign(\.mediaKeysAuthorized, displayController.mediaKeysAuthorized)
-        assign(\.needsShortcutAuthorization, !displayController.mediaKeysAuthorized
-            && displays.contains { $0.mapped && $0.connected })
+        let accessibility = displayController.mediaKeysAuthorized
+        assign(\.mediaKeysAuthorized, accessibility)
+        assign(\.mediaKeysConfigured, displays.contains { $0.mapped })
+        assign(\.needsShortcutAuthorization, !accessibility && displays.contains {
+            $0.mapped && ($0.brightnessEnabled || $0.volumeEnabled)
+        })
         assign(\.reportInterval, Preferences.interval)
         assign(\.autoStart, Preferences.autoStart)
         assign(\.autoStartNeedsApproval, LoginItem.needsApproval)
         assign(\.autoStartUnavailable, LoginItem.isUnavailable)
         assign(\.chargeReminderThreshold, Preferences.chargeReminderThreshold)
-        assign(\.panelScope, PanelDeviceScope(rawValue: Preferences.panelScope) ?? .all)
+        let savedScope = PanelDeviceScope(rawValue: Preferences.panelScope) ?? .all
+        if panelScope != savedScope { setPanelOfflineRecordsVisible(false) }
+        assign(\.panelScope, savedScope)
     }
 
     // MARK: raw device snapshots
 
     private func displayDevices() -> [UIDevice] {
-        displayController.snapshot.map { row in
-            UIDevice(id: row.id, kind: .display, name: row.name, category: "Display", status: row.status,
-                     percent: nil, charging: nil, full: nil, fresh: row.connected,
-                     connected: row.connected, mapped: row.mappingEnabled, selectable: true,
-                     updated: row.updated,
-                     brightness: row.brightness?.percent, volume: row.volume?.percent,
-                     brightnessEnabled: row.brightness != nil && row.brightnessError == nil && !row.scanning,
-                     volumeEnabled: row.volume != nil && row.volumeError == nil && !row.scanning,
-                     scanning: row.scanning)
+        (displayController?.snapshot ?? []).map { row in
+            let controls = row.controls
+            let commonHint: String?
+            switch controls.state {
+            case .disconnected: commonHint = "连接显示器后刷新"
+            case .scanning: commonHint = "正在检查 DDC 能力"
+            case .noRoute: commonHint = "未找到唯一 DDC 通道 · 可尝试直连后刷新"
+            default: commonHint = nil
+            }
+            return UIDevice(id: row.id, kind: .display, name: row.name, category: "Display", status: row.status,
+                            percent: nil, charging: nil, full: nil, fresh: row.connected && !row.scanning,
+                            connected: row.connected, mapped: row.mappingEnabled, selectable: true, updated: row.updated,
+                            brightness: controls.brightnessEnabled ? row.brightness?.percent : nil,
+                            volume: controls.volumeEnabled ? row.volume?.percent : nil,
+                            brightnessEnabled: controls.brightnessEnabled, volumeEnabled: controls.volumeEnabled,
+                            scanning: row.scanning, ddcState: controls.state,
+                            brightnessHint: controls.brightnessEnabled ? nil : commonHint ?? row.brightnessError,
+                            volumeHint: controls.volumeEnabled ? nil : commonHint ?? row.volumeError)
         }
     }
 
     private func wirelessDevices() -> [UIDevice] {
-        engine.snapshot.map { row in
+        (engine?.snapshot ?? []).map { row in
             UIDevice(id: row.id, kind: .wireless, name: row.name, category: row.category, status: row.status,
                      percent: row.sample?.percent, charging: row.sample?.charging,
-                     full: row.sample?.full, fresh: row.fresh, connected: row.connected,
+                     full: row.sample?.full, fresh: row.readingAvailability == .current, connected: row.receiverPresent,
                      mapped: row.mapped, selectable: row.selectable, updated: row.sample?.updated,
-                     brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
+                     brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false,
+                     peripheralLink: row.peripheralLink, wirelessReadingAvailability: row.readingAvailability,
+                     wirelessReadIssue: row.readIssue, approximate: row.sample?.approximate == true,
+                     systemPublished: row.published)
         }
     }
 
     private func bluetoothDevices() -> [UIDevice] {
-        var rows = bluetoothBattery.snapshot.map { row in
+        let ready = bluetoothScanState == .ready
+        var rows = (bluetoothBattery?.snapshot ?? []).map { row in
             UIDevice(id: row.id, kind: .bluetooth, name: row.name, category: row.category, status: row.status,
-                     percent: row.sample.percent, charging: row.sample.charging, full: row.sample.full,
-                     fresh: row.fresh, connected: row.connected, mapped: false, selectable: false,
-                     updated: row.sample.updated, brightness: nil, volume: nil,
-                     brightnessEnabled: false, volumeEnabled: false, scanning: false)
+                     percent: row.sample?.percent, charging: row.sample?.charging, full: row.sample?.full,
+                     fresh: ready && row.fresh, connected: ready && row.connected, mapped: false, selectable: false,
+                     updated: row.sample?.updated, brightness: nil, volume: nil,
+                     brightnessEnabled: false, volumeEnabled: false, scanning: false,
+                     bluetoothUnavailable: ready ? nil : bluetoothScanState)
         }
         // Apple audio devices come from system_profiler; drop a duplicate BLE row with
         // the same name so AirPods don't appear twice.
-        let appleNames = Set(appleBattery.devices.map { $0.name.lowercased() })
-        if !appleNames.isEmpty {
+        if ready, !appleBattery.devices.isEmpty {
+            let appleNames = Set(appleBattery.devices.map { $0.name.lowercased() })
             rows.removeAll { appleNames.contains($0.name.lowercased()) }
             rows.append(contentsOf: appleBattery.devices)
         }
@@ -327,6 +383,7 @@ final class DeviceStore: ObservableObject {
     }
 
     func renameDevice(_ device: UIDevice, to name: String) {
+        guard !isDemo else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var names = Preferences.deviceNames
         if trimmed.isEmpty { names.removeValue(forKey: device.id) }
@@ -350,10 +407,10 @@ final class DeviceStore: ObservableObject {
     private func disableSystemMapping(for device: UIDevice) {
         switch device.kind {
         case .display:
-            displayController.setMapping(false, identity: device.id)
+            displayController?.setMapping(false, identity: device.id)
         case .wireless:
             Preferences.setMapped(device.id, false)
-            engine.settingsChanged()
+            engine?.settingsChanged()
         case .bluetooth:
             break
         }
@@ -363,11 +420,8 @@ final class DeviceStore: ObservableObject {
     /// restored here, but only if the device is really online after the refresh. Deletions
     /// made while offline are never touched. Renames and mapping choices are kept.
     func rescan() {
-        engine.kick()
-        displayController.refreshControls()
-        bluetoothBattery.refresh()
-        appleBattery.refresh()
-        reload()
+        guard !isDemo else { return }
+        refreshAll()
         // The engines answer asynchronously (HID enumeration, DDC, CoreBluetooth). Give them
         // one beat, then decide which online deletions are really back.
         Task { @MainActor [weak self] in
@@ -379,89 +433,108 @@ final class DeviceStore: ObservableObject {
     }
 
     var all: [UIDevice] { displays + wireless + bluetooth }
-    var healthyCount: Int {
-        all.filter { $0.connected && !$0.status.contains("请检查") && !$0.status.contains("未收到") }.count
+    var batteryCoverage: BatteryCoverage {
+        BatteryCoverage(readings: (wireless + bluetooth).map(\.currentBatteryPercent), threshold: chargeReminderThreshold)
     }
-    var mappedCount: Int { all.filter { $0.mapped }.count }
+    var mappedCount: Int { wireless.filter(\.systemPublished).count }
 
     // MARK: actions
     func setMapping(_ enabled: Bool, for device: UIDevice) {
+        guard !isDemo else { return }
         switch device.kind {
-        case .display: displayController.setMapping(enabled, identity: device.id)
-        case .wireless: Preferences.setMapped(device.id, enabled); engine.settingsChanged()
+        case .display:
+            guard !enabled || device.brightnessEnabled || device.volumeEnabled else { return }
+            displayController?.setMapping(enabled, identity: device.id)
+        case .wireless:
+            Preferences.setMapped(device.id, enabled)
+            engine?.settingsChanged()
         case .bluetooth: break
         }
         reload()
     }
     func refreshAll() {
-        engine.kick()
-        displayController.refreshControls()
-        bluetoothBattery.refresh()
-        appleBattery.refresh()
+        engine?.kick()
+        displayController?.refreshControls()
+        refreshBluetoothIfAllowed()
         reload()
     }
-    /// Section-level refresh: the two device families come from different subsystems
-    /// (HID receivers vs. CoreBluetooth / IOBluetooth), so they can be refreshed on their own.
     func refreshWireless() {
-        engine.kick()
+        engine?.kick()
         reload()
+    }
+    private func refreshBluetoothIfAllowed() {
+        guard let bluetoothBattery, bluetoothBattery.canStartWithoutPrompt else { return }
+        bluetoothBattery.start()
+        bluetoothBattery.refresh()
+        if bluetoothBattery.scanState == .ready { appleBattery.refresh() }
     }
     func refreshBluetooth() {
-        bluetoothBattery.refresh()
-        appleBattery.refresh()
+        refreshBluetoothIfAllowed()
         reload()
     }
     func refreshDisplays() {
-        displayController.refreshControls()
+        displayController?.refreshControls()
         reload()
     }
     func refresh(_ device: UIDevice) {
         switch device.kind {
-        case .wireless: engine.refresh(identity: device.id)
-        case .display: displayController.refreshControls()
-        case .bluetooth:
-            bluetoothBattery.refresh()
-            appleBattery.refresh()
+        case .wireless: engine?.refresh(identity: device.id)
+        case .display: refreshDisplays()
+        case .bluetooth: refreshBluetooth()
         }
     }
     func setInterval(_ interval: Double) {
+        guard !isDemo else { reportInterval = interval; return }
         Preferences.interval = interval
-        engine.kick()
+        engine?.kick()
         reload()
     }
     func setAutoStart(_ enabled: Bool) {
-        // Persist the intent first: the switch is bound to it, so it must never bounce back
-        // just because `SMAppService` needs a moment (or a trip to System Settings).
-        Preferences.autoStart = enabled
+        // Persist the intent first: the switch must not bounce during login item approval.
         autoStart = enabled
+        guard !isDemo else { return }
+        Preferences.autoStart = enabled
         LoginItem.setEnabled(enabled)
         reload()
     }
     func setChargeReminderThreshold(_ value: Int) {
-        Preferences.chargeReminderThreshold = value
+        if !isDemo { Preferences.chargeReminderThreshold = value }
         chargeReminderThreshold = value
     }
     func setPanelScope(_ scope: PanelDeviceScope) {
-        Preferences.panelScope = scope.rawValue
+        if !isDemo { Preferences.panelScope = scope.rawValue }
         panelScope = scope
+        setPanelOfflineRecordsVisible(false)
+    }
+    func setPanelOfflineRecordsVisible(_ visible: Bool) {
+        assign(\.panelShowsOfflineRecords, visible && panelScope == .online)
     }
     func authorizeRead() {
-        if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) { engine.kick() }
-        else { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!) }
+        guard let engine else { return }
+        switch InputMonitoringState(access: IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) {
+        case .granted:
+            engine.kick()
+        case .notDetermined:
+            if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) { engine.kick() }
+        case .denied:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        reload()
+    }
+    func activateBluetooth() {
+        guard let bluetoothBattery else { return }
+        if bluetoothBattery.scanState == .notDetermined { bluetoothBattery.start() }
+        else { refreshBluetoothIfAllowed() }
         reload()
     }
     func authorizeShortcut() {
-        displayController.authorizeMediaKeys()
+        displayController?.authorizeMediaKeys()
         reload()
     }
-    func requestPermissions() {
-        _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-        _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent)
-        displayController.authorizeMediaKeys()
-        reload()
-    }
-    func openLoginItems() { LoginItem.openSettings() }
+    func openLoginItems() { if !isDemo { LoginItem.openSettings() } }
     func setDisplay(_ device: UIDevice, code: UInt8, percent: Double) {
-        displayController.setPercent(percent, code: code, identity: device.id)
+        displayController?.setPercent(percent, code: code, identity: device.id)
     }
 }

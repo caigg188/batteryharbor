@@ -43,12 +43,18 @@ BATTERYHARBOR_RUN_MACOS_INTEGRATION_TESTS=1 swift test
 
 受限开发环境不能嵌套 SwiftPM 沙箱时，才使用 `swift test --disable-sandbox` 和 `SWIFTPM_DISABLE_SANDBOX=1 ./build.sh`；普通终端与 CI 不需要这两个选项。
 
-改界面后想复核截图：
+改界面后，用打包的应用渲染模拟场景，不连接 HID、蓝牙或 DDC，也不改应用偏好：
 
 ```sh
-$APP --snapshot-demo out.png                    # 主界面，演示数据
-$APP --snapshot-panel-demo panel.png            # 菜单栏面板
+APP=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
+"$APP" --snapshot-demo first-use.png --scene first-use
+"$APP" --snapshot-demo permissions.png --scene permissions --section general
+"$APP" --snapshot-panel-demo offline.png --scene offline-panel
+"$APP" --snapshot-panel-demo records.png --scene offline-panel --show-offline-records
+"$APP" --snapshot-panel-demo ddc.png --scene ddc-panel
 ```
+
+可加 `--dark` 复核深色；`no-devices` 用于真正空态，`partial` 用于部分读数（缓存不会被当作当前值）。没有图形会话时加 `--offscreen`：复用同一 SwiftUI 页面，静态绘制玻璃和滑块，不验证原生窗口、键盘或真机。实机复核时，分别检查按需权限、Tab / Esc 和 DDC 写入回读。
 
 ## 代码约定
 

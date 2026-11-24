@@ -1,5 +1,7 @@
 import AppKit
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import BatteryHarborCore
 
 private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.0"
@@ -28,7 +30,7 @@ private func dumpJSON(_ engine: BatteryEngine, displays: DisplayController, blue
         "displays": displays.snapshot.map { ["name": $0.name, "connected": $0.connected, "status": $0.status,
                                              "brightness": $0.brightness?.percent as Any,
                                              "volume": $0.volume?.percent as Any] },
-        "bluetooth": bluetooth.snapshot.map { ["name": $0.name, "percent": $0.sample.percent as Any,
+        "bluetooth": bluetooth.snapshot.map { ["name": $0.name, "percent": $0.sample?.percent as Any,
                                                "status": $0.status, "connected": $0.connected] },
     ]
     let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .withoutEscapingSlashes])
@@ -121,6 +123,43 @@ private final class SnapshotDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
+private func runSnapshot(view: AnyView, size: CGSize, path: String, appearance: NSAppearance.Name) -> Never {
+    let app = NSApplication.shared
+    let delegate = SnapshotDelegate(view: view, size: size, path: path, appearance: appearance)
+    app.setActivationPolicy(.regular)
+    app.delegate = delegate  // NSApplication's delegate property is weak.
+    withExtendedLifetime(delegate) { app.run() }
+    exit(1)
+}
+
+/// Use the same SwiftUI views without creating a window on a CI or non-Aqua worker.
+/// AppKit-backed controls are best verified with the default windowed mode. Erase the
+/// view before handing it to ImageRenderer: specializing on the complete app view caused
+/// an invalid SwiftUI value copy in optimized builds on the macOS 26 toolchain.
+@MainActor
+private func runDemoSnapshot(view: AnyView, size: CGSize, path: String, dark: Bool) -> Never {
+    guard ProcessInfo.processInfo.arguments.contains("--offscreen") else {
+        runSnapshot(view: view, size: size, path: path, appearance: dark ? .darkAqua : .aqua)
+    }
+    let renderer = ImageRenderer(content: view
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.harborOffscreen, true)
+        .frame(width: size.width, height: size.height))
+    renderer.scale = 2
+    renderer.proposedSize = ProposedViewSize(size)
+    guard let image = renderer.cgImage,
+          let png = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL,
+                                                   UTType.png.identifier as CFString, 1, nil) else {
+        print("render failed: cannot create bitmap or PNG destination")
+        exit(1)
+    }
+    CGImageDestinationAddImage(png, image, nil)
+    guard CGImageDestinationFinalize(png) else { print("render failed: cannot save PNG"); exit(1) }
+    print("rendered \(path)")
+    exit(0)
+}
+
 // A borderless snapshot window has no traffic lights; draw them only for documentation renders.
 private struct SnapshotChrome<Content: View>: View {
     let content: Content
@@ -160,7 +199,7 @@ private func snapshotSize(_ fallback: CGSize = CGSize(width: 1000, height: 800))
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Continuous-curvature radius for the main window's four corners.
     private static let mainWindowCornerRadius: CGFloat = 20
-    private let engine = BatteryEngine()
+    private let engine = BatteryEngine(waitForInputMonitoring: true)
     private let displays = DisplayController()
     private let bluetooth = BluetoothBattery()
     private let appearance = AppearanceStore(readingDefaults: true)
@@ -175,7 +214,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         engine.start()
         displays.start()
-        bluetooth.start()
         LoginItem.applyStoredPreference()
         AppearanceModeApplier.apply(appearance.mode)
 
@@ -197,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             openSettings: { [weak self] in
                 self?.panelController.hide()
-                self?.showWindow(section: .appearance)
+                self?.showWindow(section: .general)
             },
             quit: { NSApp.terminate(nil) }
         )
@@ -373,16 +411,21 @@ if arguments.contains("--dump") {
 }
 if arguments.contains("--snapshot-demo") {
     let path = argument(after: "--snapshot-demo", fallback: "/tmp/batteryharbor-demo.png")
-    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: Preferences.themePreset)) ?? .harbor
-    let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: Preferences.deviceLayout)) ?? .list
+    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: ThemePreset.harbor.rawValue)) ?? .harbor
+    let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: DeviceLayout.list.rawValue)) ?? .list
     let section = MainSection(rawValue: argument(after: "--section", fallback: "overview")) ?? .overview
     let dark = arguments.contains("--dark")
     let size = snapshotSize()
-    let store = DeviceStore(demo: true)
-    store.inputAccess = Int(argument(after: "--input-access", fallback: "0")) ?? 0
-    store.mediaKeysAuthorized = (argument(after: "--media-keys", fallback: "1")) == "1"
-    store.needsReadAuthorization = store.inputAccess != 0
-    store.needsShortcutAuthorization = !store.mediaKeysAuthorized
+    let scene = DemoData.Scene(rawValue: argument(after: "--scene", fallback: "full")) ?? .full
+    let store = DeviceStore(demo: scene)
+    if let inputAccess = Int(argument(after: "--input-access", fallback: "")) {
+        store.inputAccess = inputAccess
+        store.needsReadAuthorization = store.inputMonitoringState != .granted
+    }
+    if arguments.contains("--media-keys") {
+        store.mediaKeysAuthorized = argument(after: "--media-keys", fallback: "1") == "1"
+        store.needsShortcutAuthorization = store.mediaKeysConfigured && !store.mediaKeysAuthorized
+    }
     let pageStyle = AppearancePageStyle(rawValue: argument(after: "--appearance-style", fallback: "preview")) ?? .preview
     let wash = BackgroundWash(rawValue: argument(after: "--wash", fallback: ""))
     let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
@@ -399,22 +442,18 @@ if arguments.contains("--snapshot-demo") {
         .clipped())
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: size,
-                                    path: path, appearance: dark ? .darkAqua : .aqua)
-    app.run()
+    runDemoSnapshot(view: AnyView(view), size: size, path: path, dark: dark)
 }
 if arguments.contains("--snapshot-wallpaper-demo") {
     let path = argument(after: "--snapshot-wallpaper-demo", fallback: "/tmp/batteryharbor-wallpaper-demo.png")
     let wallpaperPath = argument(after: "--wallpaper",
                                  fallback: NSHomeDirectory() + "/Library/Application Support/BatteryHarbor/Background.jpg")
-    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: Preferences.themePreset)) ?? .harbor
-    let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: Preferences.deviceLayout)) ?? .list
+    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: ThemePreset.harbor.rawValue)) ?? .harbor
+    let layout = DeviceLayout(rawValue: argument(after: "--layout", fallback: DeviceLayout.list.rawValue)) ?? .list
     let section = MainSection(rawValue: argument(after: "--section", fallback: "overview")) ?? .overview
     let dark = arguments.contains("--dark")
     let size = snapshotSize()
-    let store = DeviceStore(demo: true)
+    let store = DeviceStore(demo: .full)
     let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
                                      previewBackground: NSImage(contentsOfFile: wallpaperPath))
     appearance.setBackgroundBlur(Double(argument(after: "--blur", fallback: "0")) ?? 0)
@@ -428,26 +467,20 @@ if arguments.contains("--snapshot-wallpaper-demo") {
         .clipped())
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: size,
-                                    path: path, appearance: dark ? .darkAqua : .aqua)
-    app.run()
+    runDemoSnapshot(view: AnyView(view), size: size, path: path, dark: dark)
 }
 if arguments.contains("--snapshot-panel-demo") {
     let path = argument(after: "--snapshot-panel-demo", fallback: "/tmp/batteryharbor-panel-demo.png")
-    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: Preferences.themePreset)) ?? .harbor
+    let theme = ThemePreset(rawValue: argument(after: "--theme", fallback: ThemePreset.harbor.rawValue)) ?? .harbor
     let dark = arguments.contains("--dark")
-    let store = DeviceStore(demo: true)
+    let scene = DemoData.Scene(rawValue: argument(after: "--scene", fallback: "full")) ?? .full
+    let store = DeviceStore(demo: scene)
+    if arguments.contains("--show-offline-records") { store.setPanelOfflineRecordsVisible(true) }
     let appearance = AppearanceStore(preset: theme, layout: .list, persist: false)
     let view = StatusPanelSnapshot(store: store, appearance: appearance)
         .environmentObject(appearance)
         .environment(\.harborMaterialOnly, true)
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 448, height: 640),
-                                    path: path, appearance: dark ? .darkAqua : .aqua)
-    app.run()
+    runDemoSnapshot(view: AnyView(view), size: CGSize(width: 448, height: 640), path: path, dark: dark)
 }
 if arguments.contains("--snapshot-bolt") {
     // Render one breathing frame of the charge bolt at an exact 0…1 phase, for assembling an
@@ -458,11 +491,7 @@ if arguments.contains("--snapshot-bolt") {
     let view = BoltShape(progress: progress, size: 90)
         .frame(width: side, height: side)
         .background(Color.white)
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: side, height: side),
-                                    path: path, appearance: .aqua)
-    app.run()
+    runSnapshot(view: AnyView(view), size: CGSize(width: side, height: side), path: path, appearance: .aqua)
 }
 if arguments.contains("--render-panel") {
     let index = arguments.firstIndex(of: "--render-panel").map { $0 + 1 }
@@ -478,11 +507,7 @@ if arguments.contains("--render-panel") {
     let view = StatusPanelSnapshot(store: store, appearance: appearance)
         .environmentObject(appearance)
         .environment(\.harborMaterialOnly, true)
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 448, height: 640),
-                                    path: path, appearance: .aqua)
-    app.run()
+    runSnapshot(view: AnyView(view), size: CGSize(width: 448, height: 640), path: path, appearance: .aqua)
 }
 if arguments.contains("--render") {
     // Offscreen render of the real window content, used for visual checks.
@@ -504,11 +529,7 @@ if arguments.contains("--render") {
         .clipped())
         .frame(width: 1000, height: 800, alignment: .topLeading)
         .clipped()
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    app.delegate = SnapshotDelegate(view: AnyView(view), size: CGSize(width: 1000, height: 800),
-                                    path: path, appearance: .aqua)
-    app.run()
+    runSnapshot(view: AnyView(view), size: CGSize(width: 1000, height: 800), path: path, appearance: .aqua)
 }
 if arguments.contains("--ddc") {
     let controller = DisplayController()
@@ -698,16 +719,9 @@ if arguments.contains("--hid") {
     exit(0)
 }
 if arguments.contains("--request-permissions") {
-    // First-run setup: ask the system for both grants at once instead of hunting
-    // through System Settings. The dialogs name the app because it runs from its bundle.
-    let listen = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-    let post = IOHIDRequestAccess(kIOHIDRequestTypePostEvent)
-    let prompt = ["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary
-    let trusted = AXIsProcessTrustedWithOptions(prompt)
-    print("inputMonitoring=\(listen) deviceControl=\(post) accessibility=\(trusted)")
-    // Stay alive briefly so the system dialogs can appear before the process exits.
-    RunLoop.main.run(until: Date().addingTimeInterval(3))
-    exit(0)
+    // Retire the old batch action without accidentally launching the regular app.
+    print("请在「通用设置 → 权限」按功能分别授权。此命令不再请求权限。")
+    exit(64)
 }
 if arguments.contains("--diagnose-permissions") {
     let report: [String: Any] = [

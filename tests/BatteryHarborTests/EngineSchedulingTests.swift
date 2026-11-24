@@ -93,8 +93,8 @@ final class EngineSchedulingTests: XCTestCase {
 
     func testDroppedLinkKeepsTheCachedValue() {
         let entry: [String: Any] = ["updated": 1000.0, "percent": 64, "name": "K3 Max", "category": "Keyboard"]
-        let row = BluetoothBattery.row(identity: "bt:1", entry: entry, linked: false, now: 1200)
-        XCTAssertEqual(row?.sample.percent, 64)
+        let row = BluetoothBattery.row(identity: "bt:1", entry: entry, linked: false, sampled: false, now: 1200)
+        XCTAssertEqual(row?.sample?.percent, 64)
         XCTAssertEqual(row?.connected, false)
         XCTAssertEqual(row?.fresh, false)
         XCTAssertEqual(row?.category, "Keyboard")
@@ -102,16 +102,32 @@ final class EngineSchedulingTests: XCTestCase {
 
     func testConnectedButSilentDeviceStaysOnlineThroughTheGracePeriod() {
         let entry: [String: Any] = ["updated": 1000.0, "percent": 64, "name": "K3 Max"]
-        let fresh = BluetoothBattery.row(identity: "bt:1", entry: entry, linked: true, now: 1000 + 900)
+        let fresh = BluetoothBattery.row(identity: "bt:1", entry: entry, linked: true, sampled: true, now: 1000 + 900)
         XCTAssertEqual(fresh?.fresh, true)
 
-        let stale = BluetoothBattery.row(identity: "bt:1", entry: entry, linked: true, now: 1000 + 3600)
+        let stale = BluetoothBattery.row(identity: "bt:1", entry: entry, linked: true, sampled: true, now: 1000 + 3600)
         XCTAssertEqual(stale?.connected, true, "the link is up, only the reading is old")
         XCTAssertEqual(stale?.fresh, false)
     }
 
+    func testReconnectedDeviceNeedsANewSampleEvenWithRecentCache() {
+        let entry: [String: Any] = ["updated": 1000.0, "percent": 64, "name": "K3 Max"]
+        let row = BluetoothBattery.row(identity: "bt:1", entry: entry, linked: true, sampled: false, now: 1200)
+        XCTAssertEqual(row?.connected, true)
+        XCTAssertEqual(row?.sample?.percent, 64)
+        XCTAssertEqual(row?.fresh, false)
+        XCTAssertEqual(row?.status, "已连接 · 暂无新读数")
+    }
+
     func testEntryWithoutTimestampIsIgnored() {
-        XCTAssertNil(BluetoothBattery.row(identity: "bt:1", entry: ["percent": 50], linked: true, now: 100))
+        XCTAssertNil(BluetoothBattery.row(identity: "bt:1", entry: ["percent": 50], linked: false, sampled: false, now: 100))
+    }
+
+    func testFirstBluetoothConnectionIsOnlineWithoutInventingAReading() {
+        let row = BluetoothBattery.row(identity: "bt:1", entry: ["name": "K3 Max"], linked: true, sampled: false, now: 100)
+        XCTAssertEqual(row?.connected, true)
+        XCTAssertEqual(row?.fresh, false)
+        XCTAssertNil(row?.sample)
     }
 
     // MARK: Bluetooth category

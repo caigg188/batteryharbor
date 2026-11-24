@@ -22,6 +22,13 @@ public enum DDC {
         public var percent: Double { maximum > 0 ? 100.0 * Double(current) / Double(maximum) : 0 }
     }
 
+    /// Compare raw units from the same control/scale. An unchanged adjacent reading
+    /// is not confirmation, even if it is only one raw unit from the target.
+    static func confirms(_ after: Reply?, target: UInt16, before: Reply) -> Bool {
+        guard let after, after.maximum == before.maximum else { return false }
+        return after.current == Int(target)
+    }
+
     public static func parseReply(_ data: Data?, code: UInt8) -> Reply? {
         guard let data, data.count == 11 else { return nil }
         let bytes = [UInt8](data)

@@ -82,6 +82,7 @@ public final class BatteryEngine: @unchecked Sendable {
     private let preferences: ReceiverPreferences
     private let publisher: any ReceiverPowerSourceSink
     private let clock: ReceiverClock
+    private let waitForInputMonitoring: Bool
     /// Set only in an isolated, one-pass support session; never inherits live preferences.
     private let supportSlot: UInt8?
     private var known: [String: (physical: String, name: String, category: String)] = [:]
@@ -134,22 +135,29 @@ public final class BatteryEngine: @unchecked Sendable {
 
     /// May be true before a multi-slot receiver has yielded any individual device row.
     public var needsInputMonitoring: Bool {
-        lock.withLock { receiverProblems.values.contains { $0.issue == .inputMonitoringDenied } }
+        lock.withLock {
+            if waitForInputMonitoring, access != kIOHIDAccessTypeGranted, !jobs.isEmpty { return true }
+            return receiverProblems.values.contains { $0.issue == .inputMonitoringDenied }
+        }
     }
 
     public var snapshot: [WirelessRow] { lock.lock(); defer { lock.unlock() }; return rows }
 
-    public convenience init() {
-        self.init(source: .system, preferences: .system, publisher: PowerSourcePublisher())
+    /// Interactive use waits for an explicit grant; diagnostic probes opt into existing
+    /// read attempts when invoked from the command line.
+    public convenience init(waitForInputMonitoring: Bool = false) {
+        self.init(source: .system, preferences: .system, publisher: PowerSourcePublisher(),
+                  waitForInputMonitoring: waitForInputMonitoring)
     }
 
     init(source: ReceiverSource, preferences: ReceiverPreferences, publisher: any ReceiverPowerSourceSink,
-         clock: ReceiverClock = .system, supportSlot: UInt8? = nil) {
+         clock: ReceiverClock = .system, supportSlot: UInt8? = nil, waitForInputMonitoring: Bool = false) {
         self.source = source
         self.preferences = preferences
         self.publisher = publisher
         self.clock = clock
         self.supportSlot = supportSlot
+        self.waitForInputMonitoring = waitForInputMonitoring
         let initialAccess = source.inputAccess()
         lastAccess = initialAccess
         access = initialAccess
@@ -257,12 +265,15 @@ public final class BatteryEngine: @unchecked Sendable {
             forcePoll = false
             return value
         }
-        if forced || (lastEnumerate.map { now - $0 >= Self.enumerateInterval } ?? true) {
+        let accessChanged = waitForInputMonitoring && source.inputAccess() != hidAccess
+        if forced || accessChanged || (lastEnumerate.map { now - $0 >= Self.enumerateInterval } ?? true) {
             enumerate(now: now, forced: forced)
         }
-        let queryStart = clock.uptime()
-        makeRefreshTargetsDue(at: queryStart)
-        drain(now: queryStart)
+        if !waitForInputMonitoring || hidAccess == kIOHIDAccessTypeGranted {
+            let queryStart = clock.uptime()
+            makeRefreshTargetsDue(at: queryStart)
+            drain(now: queryStart)
+        }
         if lock.withLock({ needsPublish }) { publishCurrentRows() }
     }
 
@@ -372,6 +383,7 @@ public final class BatteryEngine: @unchecked Sendable {
         let granted = source.inputAccess()
         lock.lock(); access = granted; lock.unlock()
         let becameGranted = granted == kIOHIDAccessTypeGranted && lastAccess != granted
+        let lostGrant = waitForInputMonitoring && granted != kIOHIDAccessTypeGranted && lastAccess == kIOHIDAccessTypeGranted
         lastAccess = granted
         let forceAll = forced || becameGranted
 
@@ -451,7 +463,8 @@ public final class BatteryEngine: @unchecked Sendable {
 
         // An interface can disappear and reappear between enumerations at the same USB
         // address. Both a new service generation and a witnessed unplug end the old session.
-        for physical in replacedInterfaces.union(gone) { resetReceiverSession(physical) }
+        let lostSessions = lostGrant ? seen : []
+        for physical in replacedInterfaces.union(gone).union(lostSessions) { resetReceiverSession(physical) }
 
         publishCurrentRows(present: present)
 
@@ -618,6 +631,14 @@ public final class BatteryEngine: @unchecked Sendable {
 
     private func setReceiverProblem(_ problem: WirelessReadProblem?, physical: String) {
         lock.withLock { receiverProblems[physical] = problem }
+    }
+
+    private func monitorProblem(_ state: InputMonitoringState) -> WirelessReadProblem? {
+        switch state {
+        case .granted: return nil
+        case .notDetermined: return .init(.inputMonitoringRequired, "需要输入监控才能读取 2.4G 电量")
+        case .denied: return .init(.inputMonitoringDenied, "设备访问被拒绝；请检查输入监控权限")
+        }
     }
 
     private func recordOpenFailure(_ error: IOReturn, physical: String) {
@@ -1186,6 +1207,8 @@ public final class BatteryEngine: @unchecked Sendable {
         let sampleCopy = samples
         let observed = observations
         let receiverProblemsCopy = receiverProblems
+        let permission = InputMonitoringState(access: access)
+        let supported = Set(jobs.keys)
         let publishedCopy = published
         let unsupportedCopy = unsupported
         lock.unlock()
@@ -1194,7 +1217,9 @@ public final class BatteryEngine: @unchecked Sendable {
             guard let info = knownCopy[identity] else { continue }
             let sample = sampleCopy[identity]
             let connected = present.contains(info.physical)
-            let receiverProblem = receiverProblemsCopy[info.physical]
+            let receiverProblem = waitForInputMonitoring && supported.contains(info.physical)
+                ? monitorProblem(permission) ?? receiverProblemsCopy[info.physical]
+                : receiverProblemsCopy[info.physical]
             let unrecognized = unsupportedCopy.contains(info.physical) || receiverProblem?.issue == .unsupportedProtocol
             let observation = observed[identity] ?? WirelessObservation()
             let receiverReady = connected && receiverProblem == nil && !unrecognized

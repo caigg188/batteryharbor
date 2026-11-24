@@ -14,6 +14,7 @@ public enum WirelessReadingAvailability: String, Codable, Sendable {
 
 /// Machine-readable causes; never infer them from the localized status message.
 public enum WirelessReadIssue: String, Codable, Sendable {
+    case inputMonitoringRequired
     case inputMonitoringDenied
     case interfaceUnavailable
     case unsupportedProtocol

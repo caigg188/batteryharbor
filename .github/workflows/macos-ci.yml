@@ -40,3 +40,18 @@ jobs:
         run: ./build.sh
       - name: Verify the app bundle without launching its UI
         run: python3 scripts/release_candidate.py verify-app build.noindex/BatteryHarbor.app --require-ad-hoc
+      - name: Render synthetic UI in the optimized app without a window or hardware
+        run: |
+          app=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
+          "$app" --snapshot-demo "$RUNNER_TEMP/overview.png" --scene first-use --offscreen
+          "$app" --snapshot-demo "$RUNNER_TEMP/permissions.png" --scene permissions --section general --size 1000x900 --offscreen
+          "$app" --snapshot-panel-demo "$RUNNER_TEMP/panel.png" --scene ddc-panel --offscreen
+          python3 - <<'PY'
+          import os, pathlib, struct
+
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          for name, size in {'overview': (2000, 1600), 'permissions': (2000, 1800), 'panel': (896, 1280)}.items():
+              image = (root / f'{name}.png').read_bytes()
+              assert image[:8] == b'\x89PNG\r\n\x1a\n' and len(image) > 1000, name
+              assert struct.unpack('>II', image[16:24]) == size, name
+          PY

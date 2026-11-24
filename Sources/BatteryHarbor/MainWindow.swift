@@ -122,6 +122,7 @@ struct HarborSidebar: View {
     @Environment(\.colorScheme) private var scheme
     @Namespace private var navSelection
     @State private var hovered: String?
+    @Environment(\.harborOffscreen) private var offscreen
     @Environment(\.harborMaterialOnly) private var materialOnly
     @Environment(\.harborInk) private var ink
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -186,7 +187,7 @@ struct HarborSidebar: View {
         .background {
             if onBackdrop {
                 HarborBackdropSidebar(tone: appearance.backdropTone)
-            } else if reduceTransparency {
+            } else if reduceTransparency || offscreen {
                 // Respect "Reduce transparency": a solid sidebar instead of a material.
                 ZStack {
                     HarborColor.surface
@@ -535,43 +536,207 @@ struct HarborRescanButton: View {
     }
 }
 
-struct HarborPermissionBanner: View {
+// MARK: - Scoped feature notices and actions
+
+struct HarborNextStepButton: View {
+    let title: String
+    let palette: ThemePalette
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .fixedSize()
+        }
+        .buttonStyle(HarborNextStepButtonStyle(tint: palette.textColor(for: scheme), focused: focused))
+        .focused($focused)
+        .accessibilityLabel(title)
+    }
+}
+
+private struct HarborNextStepButtonStyle: ButtonStyle {
+    let tint: Color
+    let focused: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        configuration.label
+            .font(HarborType.chipSemibold)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(shape.fill(tint.opacity(configuration.isPressed ? 0.18 : 0.075)))
+            .overlay(shape.strokeBorder(tint.opacity(focused ? 1 : 0.27), lineWidth: focused ? 2 : 1))
+            .contentShape(shape)
+    }
+}
+
+struct HarborFeatureGlyph: View {
+    let symbol: String
+    let tint: Color
+    var size: CGFloat = 13
+
+    var body: some View {
+        Group {
+            if symbol == "bluetooth" {
+                BluetoothRune()
+                    .stroke(tint, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .frame(width: size * 0.68, height: size)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: size, weight: .medium))
+                    .foregroundStyle(tint)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct HarborFeatureNotice<Trailing: View>: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let detail: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 11) {
+            HarborFeatureGlyph(symbol: symbol, tint: tint, size: 16)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(tint.opacity(0.11)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(HarborType.rowTitleSemibold).foregroundStyle(HarborColor.ink)
+                Text(detail).font(HarborType.rowDetail).foregroundStyle(HarborColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 6)
+            trailing()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .frame(minHeight: 72)
+        .harborCard(radius: 14)
+    }
+}
+
+struct HarborBluetoothFeature {
+    enum Action { case activate, privacySettings, bluetoothSettings }
+    struct Notice { let title: String; let detail: String }
+
+    let badge: String
+    var tint = HarborColor.secondary
+    var notice: Notice? = nil
+    var action: Action? = nil
+
+    static func presentation(for state: BluetoothScanState) -> Self {
+        switch state {
+        case .notDetermined:
+            return Self(badge: "尚未授权",
+                        notice: Notice(title: "蓝牙尚未授权", detail: "允许后可读取蓝牙设备电量，不影响 2.4G 电量读取。"),
+                        action: .activate)
+        case .denied:
+            return Self(badge: "已拒绝", tint: .harborAmberText,
+                        notice: Notice(title: "蓝牙授权被拒绝",
+                                       detail: "请在「系统设置 → 隐私与安全性 → 蓝牙」中允许 BatteryHarbor 使用蓝牙。"),
+                        action: .privacySettings)
+        case .restricted:
+            return Self(badge: "受系统限制", tint: .harborAmberText,
+                        notice: Notice(title: "蓝牙访问受系统限制", detail: "系统当前不允许读取蓝牙设备电量，2.4G 电量读取不受影响。"))
+        case .poweredOff:
+            return Self(badge: "蓝牙已关闭",
+                        notice: Notice(title: "蓝牙已关闭", detail: "在「系统设置 → 蓝牙」中打开蓝牙后，即可重新读取设备电量。"),
+                        action: .bluetoothSettings)
+        case .unsupported:
+            return Self(badge: "不可用",
+                        notice: Notice(title: "此 Mac 不支持低功耗蓝牙", detail: "无法通过低功耗蓝牙读取设备电量。"))
+        case .initializing:
+            return Self(badge: "准备中",
+                        notice: Notice(title: "正在准备蓝牙", detail: "正在等待系统准备蓝牙设备电量读取。"))
+        case .ready:
+            return Self(badge: "已授权", tint: .harborGreen)
+        }
+    }
+}
+
+struct HarborBluetoothActionButton: View {
+    let action: HarborBluetoothFeature.Action
+    let palette: ThemePalette
+    let activate: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    private static let privacyURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth")!
+    private static let bluetoothURL = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!
+
+    var body: some View {
+        switch action {
+        case .activate:
+            Button("允许蓝牙…", action: activate)
+                .buttonStyle(HarborGlassButtonStyle(height: 26))
+        case .privacySettings:
+            HarborNextStepButton(title: "打开蓝牙权限设置", palette: palette) { openURL(Self.privacyURL) }
+        case .bluetoothSettings:
+            HarborNextStepButton(title: "打开蓝牙设置", palette: palette) { openURL(Self.bluetoothURL) }
+        }
+    }
+}
+
+private struct HarborBluetoothNotice: View {
+    let store: DeviceStore
+    let palette: ThemePalette
+    let feature: HarborBluetoothFeature
+
+    var body: some View {
+        if let notice = feature.notice {
+            HarborFeatureNotice(symbol: "bluetooth", tint: feature.tint, title: notice.title, detail: notice.detail) {
+                if let action = feature.action {
+                    HarborBluetoothActionButton(action: action, palette: palette) { store.activateBluetooth() }
+                }
+            }
+        }
+    }
+}
+
+private struct HarborInputMonitoringNotice: View {
+    @ObservedObject var store: DeviceStore
+    let palette: ThemePalette
+
+    var body: some View {
+        if store.needsReadAuthorization {
+            let denied = store.inputMonitoringState == .denied
+            HarborFeatureNotice(symbol: "exclamationmark.shield", tint: .harborAmberText,
+                                title: denied ? "输入监控授权被拒绝" : "2.4G 电量读取需要输入监控权限",
+                                detail: "此权限仅用于读取 2.4G 接收器电量，不影响蓝牙电量读取。") {
+                if denied {
+                    HarborNextStepButton(title: "打开输入监控设置", palette: palette) { store.authorizeRead() }
+                } else {
+                    Button("授权读取…") { store.authorizeRead() }
+                        .buttonStyle(HarborGlassButtonStyle(height: 27))
+                }
+            }
+        }
+    }
+}
+
+private struct HarborMediaKeysNotice: View {
     @ObservedObject var store: DeviceStore
     let palette: ThemePalette
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if store.needsReadAuthorization || store.needsShortcutAuthorization {
-            HStack(spacing: 11) {
-                Image(systemName: "exclamationmark.shield")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.harborAmber)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(Color.harborAmber.opacity(0.12)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.needsShortcutAuthorization
-                         ? "需要「辅助功能 / 设备控制」权限"
-                         : "有设备需要「输入监控」权限")
-                        .font(HarborType.rowTitleSemibold)
-                        .foregroundStyle(HarborColor.ink)
-                    Text(store.needsShortcutAuthorization
-                         ? "授权后才能接管媒体键与外接亮度"
-                         : "授权后才能读取 2.4G 接收器的电量")
-                        .font(HarborType.rowDetail)
-                        .foregroundStyle(HarborColor.secondary)
-                }
-                Spacer()
-                if store.needsReadAuthorization {
-                    Button("授权读取…") { store.authorizeRead() }
-                        .buttonStyle(HarborGlassButtonStyle(height: 27))
-                }
-                if store.needsShortcutAuthorization {
-                    Button("授权快捷键…") { store.authorizeShortcut() }
-                        .buttonStyle(HarborPrimaryButtonStyle(tint: palette.selectionFill(for: scheme), height: 27))
-                }
+        if store.needsShortcutAuthorization {
+            HarborFeatureNotice(symbol: "keyboard", tint: .harborAmberText,
+                                title: "媒体键需要辅助功能权限",
+                                detail: "用于将亮度键和音量键转发到外接显示器。手动滑块不需要此权限。") {
+                Button("授权快捷键…") { store.authorizeShortcut() }
+                    .buttonStyle(HarborPrimaryButtonStyle(tint: palette.selectionFill(for: scheme), height: 27))
             }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .harborCard(radius: 14, fill: HarborColor.surface)
         }
     }
 }
@@ -583,13 +748,12 @@ struct HarborOverviewPage: View {
     @ObservedObject var appearance: AppearanceStore
 
     var body: some View {
-        ScrollView {
+        HarborScrollSurface {
             VStack(alignment: .leading, spacing: 17) {
                 HarborPageHeader("概览", "所有设备，一个港湾") {
                     HarborRescanButton(store: store)
                     HarborRefreshButton(store: store)
                 }
-                HarborPermissionBanner(store: store, palette: appearance.palette)
                 HarborHeroCard(store: store, palette: appearance.palette)
 
                 HarborSectionHeader("显示器", count: store.displays.count) {
@@ -597,6 +761,7 @@ struct HarborOverviewPage: View {
                                               help: "重新读取显示器亮度与音量",
                                               rotates: true) { store.refreshDisplays() }
                 }
+                HarborMediaKeysNotice(store: store, palette: appearance.palette)
                 if store.displays.isEmpty {
                     HarborEmptyState(symbol: "display", title: "暂无显示器",
                                      detail: "连接支持 DDC/CI 的外接显示器后会自动出现")
@@ -612,25 +777,37 @@ struct HarborOverviewPage: View {
                                               rotates: true) { store.refreshWireless() }
                     HarborLayoutSwitcher(appearance: appearance, palette: appearance.palette)
                 }
+                HarborInputMonitoringNotice(store: store, palette: appearance.palette)
                 HarborDeviceCollection(store: store, devices: store.wireless,
                                        palette: appearance.palette, layout: appearance.layout)
 
-                if !store.bluetooth.isEmpty {
-                    HarborSectionHeader("蓝牙设备", count: store.bluetooth.count) {
-                        HarborSectionActionButton(symbol: "arrow.clockwise",
-                                                  help: "重新读取蓝牙设备电量",
-                                                  rotates: true) { store.refreshBluetooth() }
-                    }
-                    HarborDeviceCollection(store: store, devices: store.bluetooth,
-                                           palette: appearance.palette, layout: appearance.layout,
-                                           showMapping: false)
-                }
+                bluetoothSection
             }
             .padding(.horizontal, 26)
             .padding(.top, 18)
             .padding(.bottom, 28)
         }
         .scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder
+    private var bluetoothSection: some View {
+        let feature = HarborBluetoothFeature.presentation(for: store.bluetoothScanState)
+        if !store.bluetooth.isEmpty || feature.notice != nil {
+            HarborSectionHeader("蓝牙设备", count: store.bluetooth.isEmpty ? nil : store.bluetooth.count) {
+                HarborSectionActionButton(symbol: "arrow.clockwise",
+                                          help: "重新读取蓝牙设备电量",
+                                          rotates: true) { store.refreshBluetooth() }
+                    .disabled(store.bluetoothScanState != .ready)
+                    .opacity(store.bluetoothScanState == .ready ? 1 : 0.42)
+            }
+            HarborBluetoothNotice(store: store, palette: appearance.palette, feature: feature)
+            if !store.bluetooth.isEmpty {
+                HarborDeviceCollection(store: store, devices: store.bluetooth,
+                                       palette: appearance.palette, layout: appearance.layout,
+                                       showMapping: false)
+            }
+        }
     }
 }
 
@@ -652,7 +829,7 @@ struct HarborDeviceGroupPage: View {
     }
 
     var body: some View {
-        ScrollView {
+        HarborScrollSurface {
             VStack(alignment: .leading, spacing: 17) {
                 if let current {
                     HarborPageHeader(current.title, subtitle(current)) {
@@ -662,13 +839,14 @@ struct HarborDeviceGroupPage: View {
                         HarborRescanButton(store: store)
                         HarborRefreshButton(store: store)
                     }
-                    HarborPermissionBanner(store: store, palette: appearance.palette)
+                    let devices = store.devices(in: current.key)
+                    permissionNotices(for: current.key, devices: devices)
 
                     if current.isDisplay {
                         displays
                     } else {
                         HarborDeviceCollection(store: store,
-                                               devices: store.devices(in: current.key),
+                                               devices: devices,
                                                palette: appearance.palette,
                                                layout: appearance.layout,
                                                showMapping: !isBluetooth(current.key))
@@ -695,6 +873,30 @@ struct HarborDeviceGroupPage: View {
             .padding(.bottom, 28)
         }
         .scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder
+    private func permissionNotices(for key: DeviceGroupKey, devices: [UIDevice]) -> some View {
+        let palette = appearance.palette
+        switch key {
+        case .wireless:
+            HarborInputMonitoringNotice(store: store, palette: palette)
+        case .bluetooth:
+            HarborBluetoothNotice(store: store, palette: palette,
+                                  feature: HarborBluetoothFeature.presentation(for: store.bluetoothScanState))
+        case .display:
+            HarborMediaKeysNotice(store: store, palette: palette)
+        case .category:
+            if devices.contains(where: {
+                $0.wirelessReadIssue == .inputMonitoringRequired || $0.wirelessReadIssue == .inputMonitoringDenied
+            }) {
+                HarborInputMonitoringNotice(store: store, palette: palette)
+            }
+            if devices.contains(where: \.isBluetooth) {
+                HarborBluetoothNotice(store: store, palette: palette,
+                                      feature: HarborBluetoothFeature.presentation(for: store.bluetoothScanState))
+            }
+        }
     }
 
     @ViewBuilder
@@ -744,12 +946,13 @@ struct HarborDisplaysPage: View {
     @ObservedObject var appearance: AppearanceStore
 
     var body: some View {
-        ScrollView {
+        HarborScrollSurface {
             VStack(alignment: .leading, spacing: 17) {
                 HarborPageHeader("显示器", "DDC/CI 硬件控制，亮度与音量回读确认") {
                     HarborRescanButton(store: store)
                     HarborRefreshButton(store: store)
                 }
+                HarborMediaKeysNotice(store: store, palette: appearance.palette)
                 if store.displays.isEmpty {
                     HarborEmptyState(symbol: "display", title: "暂无显示器",
                                      detail: "连接支持 DDC/CI 的外接显示器后会自动出现")

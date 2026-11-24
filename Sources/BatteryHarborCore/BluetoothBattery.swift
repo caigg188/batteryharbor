@@ -44,7 +44,7 @@ public struct BluetoothRow: Identifiable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var category: String
-    public var sample: DeviceSample
+    public var sample: DeviceSample?
     public var connected: Bool
     public var fresh: Bool
     public var status: String
@@ -79,6 +79,7 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var batteryCharacteristic: [UUID: CBCharacteristic] = [:]
     private var lastRead: [UUID: TimeInterval] = [:]
+    private var sampledThisConnection: Set<UUID> = []
     private var categoryCache: [String: String] = [:]
     private var timer: Timer?
     private let lock = NSLock()
@@ -92,11 +93,26 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     }
     public var status: String { scanState.legacyStatus }
 
+    /// Checking authorization does not create a manager. The UI can resume an already
+    /// authorized feature on launch without displaying the first-use system prompt.
+    public var canStartWithoutPrompt: Bool { CBManager.authorization == .allowedAlways }
+
+    public func refreshAuthorization() {
+        switch CBManager.authorization {
+        case .allowedAlways: start()
+        case .denied, .restricted:
+            if timer != nil || !peripherals.isEmpty { stop() }
+        default:
+            break  // A first-use prompt may still be in flight; do not create a manager here.
+        }
+    }
+
     public override init() {
         super.init()
         if let stored = UserDefaults.standard.dictionary(forKey: Preferences.bluetoothKey) as? [String: [String: Any]] {
             cache = stored
         }
+        publish()  // Seed offline cache rows without creating a manager or opening Bluetooth.
     }
 
     /// Created on first use: a screenshot or a preference-only launch must not touch Bluetooth.
@@ -123,26 +139,54 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 
     public func stop() {
         timer?.invalidate(); timer = nil
-        for peripheral in peripherals.values { central?.cancelPeripheralConnection(peripheral) }
+        if central?.state == .poweredOn {
+            for peripheral in peripherals.values { central?.cancelPeripheralConnection(peripheral) }
+        }
+        clearConnections()
+        publish()
+    }
+
+    private func clearConnections() {
         peripherals.removeAll()
         batteryCharacteristic.removeAll()
         lastRead.removeAll()
+        sampledThisConnection.removeAll()
+    }
+
+    private func forgetConnection(_ identifier: UUID) {
+        peripherals.removeValue(forKey: identifier)
+        batteryCharacteristic.removeValue(forKey: identifier)
+        lastRead.removeValue(forKey: identifier)
+        sampledThisConnection.remove(identifier)
+    }
+
+    private func isCurrent(_ peripheral: CBPeripheral) -> Bool {
+        CBManager.authorization == .allowedAlways && central?.state == .poweredOn
+            && peripherals[peripheral.identifier] === peripheral && peripheral.state == .connected
     }
 
     public func refresh() {
-        publish()
         let central = ensureCentral()
-        guard central.state == .poweredOn else { return }
+        let authorization = CBManager.authorization
+        if authorization == .denied || authorization == .restricted {
+            if timer != nil || !peripherals.isEmpty { stop() }
+            return
+        }
+        publish()
+        guard authorization == .allowedAlways, central.state == .poweredOn else { return }
         let connected = central.retrieveConnectedPeripherals(withServices: [service])
         let now = Date().timeIntervalSince1970
         for peripheral in connected {
             if let known = peripherals[peripheral.identifier] {
                 // Already ours: re-read on the poll cadence instead of waiting for a notification
                 // that some devices never send.
-                if known.state == .connected, now - (lastRead[peripheral.identifier] ?? 0) >= Self.readInterval {
-                    readBattery(known)
+                if known.state != .disconnected {
+                    if known.state == .connected, now - (lastRead[peripheral.identifier] ?? 0) >= Self.readInterval {
+                        readBattery(known)
+                    }
+                    continue
                 }
-                continue
+                forgetConnection(peripheral.identifier)
             }
             peripheral.delegate = self
             peripherals[peripheral.identifier] = peripheral
@@ -153,9 +197,7 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
         let live = Set(connected.map(\.identifier))
         for (identifier, peripheral) in peripherals
         where peripheral.state == .disconnected && !live.contains(identifier) {
-            peripherals.removeValue(forKey: identifier)
-            batteryCharacteristic.removeValue(forKey: identifier)
-            lastRead.removeValue(forKey: identifier)
+            forgetConnection(identifier)
         }
     }
 
@@ -171,17 +213,24 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 
     private func publish() {
         let now = Date().timeIntervalSince1970
-        var linked: [String: Bool] = [:]
-        for (identifier, peripheral) in peripherals {
-            linked["bt:" + identifier.uuidString] = peripheral.state == .connected
-        }
+        let linked = Dictionary(uniqueKeysWithValues: peripherals.values.filter { isCurrent($0) }.map {
+            ("bt:" + $0.identifier.uuidString, $0)
+        })
         lock.lock()
         let entries = cache
         lock.unlock()
         var result: [BluetoothRow] = []
-        for (identity, entry) in entries {
-            guard let row = Self.row(identity: identity, entry: entry,
-                                     linked: linked[identity] ?? false, now: now) else { continue }
+        for identity in Set(entries.keys).union(linked.keys) {
+            let peripheral = linked[identity]
+            var entry = entries[identity] ?? [:]
+            if let peripheral, entry["name"] == nil {
+                let name = peripheral.name ?? "蓝牙设备"
+                entry["name"] = name
+                entry["category"] = category(forProduct: name)
+            }
+            guard let row = Self.row(identity: identity, entry: entry, linked: peripheral != nil,
+                                     sampled: peripheral.map { sampledThisConnection.contains($0.identifier) } ?? false,
+                                     now: now) else { continue }
             result.append(row)
         }
         result.sort { $0.name < $1.name }
@@ -190,23 +239,24 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 
     /// One cached entry plus the live link state becomes one row. Pure so the status rules can
     /// be tested without a Bluetooth radio.
-    static func row(identity: String, entry: [String: Any], linked: Bool, now: TimeInterval) -> BluetoothRow? {
-        guard let stamp = (entry["updated"] as? NSNumber)?.doubleValue, stamp > 0 else { return nil }
-        let age = max(0, now - stamp)
+    static func row(identity: String, entry: [String: Any], linked: Bool, sampled: Bool, now: TimeInterval) -> BluetoothRow? {
+        let stamp = (entry["updated"] as? NSNumber)?.doubleValue
         let percent = (entry["percent"] as? NSNumber)?.intValue
+        let sample: DeviceSample? = if let stamp, stamp.isFinite, stamp > 0,
+                                       let percent, (0...100).contains(percent) {
+            DeviceSample(reading: BatteryReading(percent: percent), at: Date(timeIntervalSince1970: stamp))
+        } else { nil }
+        guard linked || sample != nil else { return nil }
         let name = entry["name"] as? String ?? "蓝牙设备"
         let category = entry["category"] as? String ?? "Accessory"
-        let fresh = linked && age <= staleAfter
-        let status: String
-        if linked {
-            status = fresh ? "已连接 · 蓝牙电量"
-                : "已连接 · 超过 \(Int(staleAfter / 60)) 分钟没有收到电量"
-        } else {
-            status = "蓝牙未连接 · 上次电量"
-        }
-        return BluetoothRow(id: identity, name: name, category: category,
-                            sample: DeviceSample(reading: BatteryReading(percent: percent),
-                                                 at: Date(timeIntervalSince1970: stamp)),
+        let fresh = linked && sampled && sample.map {
+            let age = now - $0.updated.timeIntervalSince1970
+            return age >= 0 && age <= staleAfter
+        } == true
+        let status = if linked {
+            fresh ? "已连接 · 蓝牙电量" : "已连接 · 暂无新读数"
+        } else { "蓝牙未连接 · 上次电量" }
+        return BluetoothRow(id: identity, name: name, category: category, sample: sample,
                             connected: linked, fresh: fresh, status: status)
     }
 
@@ -253,10 +303,14 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 extension BluetoothBattery: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         lock.lock(); managerState = central.state; lock.unlock()
+        if central.state != .poweredOn { clearConnections() }
         refresh()
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard isCurrent(peripheral) else { return }
+        sampledThisConnection.remove(peripheral.identifier)
+        publish()
         if debugGATT {
             print("didConnect \(peripheral.name ?? "-") id=\(peripheral.identifier.uuidString)")
         }
@@ -265,24 +319,23 @@ extension BluetoothBattery: CBCentralManagerDelegate {
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         // Let the next poll try again: a keyboard that was asleep when we connected is normal.
-        peripherals.removeValue(forKey: peripheral.identifier)
-        batteryCharacteristic.removeValue(forKey: peripheral.identifier)
-        lastRead.removeValue(forKey: peripheral.identifier)
+        guard peripherals[peripheral.identifier] === peripheral else { return }
+        forgetConnection(peripheral.identifier)
         publish()
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         // Keep the cached value; a dropped link is not an error worth showing. The object is
         // dropped so the next wake-up reconnects and re-reads instead of staying stale.
-        peripherals.removeValue(forKey: peripheral.identifier)
-        batteryCharacteristic.removeValue(forKey: peripheral.identifier)
-        lastRead.removeValue(forKey: peripheral.identifier)
+        guard peripherals[peripheral.identifier] === peripheral else { return }
+        forgetConnection(peripheral.identifier)
         publish()
     }
 }
 
 extension BluetoothBattery: CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard error == nil, isCurrent(peripheral) else { return }
         for service in peripheral.services ?? [] {
             if debugGATT {
                 print("service [\(peripheral.name ?? "-")] \(service.uuid.uuidString)")
@@ -292,6 +345,7 @@ extension BluetoothBattery: CBPeripheralDelegate {
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard error == nil, isCurrent(peripheral) else { return }
         for characteristic in service.characteristics ?? [] {
             if debugGATT {
                 let properties = characteristic.properties
@@ -319,6 +373,7 @@ extension BluetoothBattery: CBPeripheralDelegate {
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard isCurrent(peripheral) else { return }
         if debugGATT {
             if let error {
                 print("  value [\(peripheral.name ?? "-")] \(characteristic.uuid.uuidString) error=\(error.localizedDescription)")
@@ -348,6 +403,7 @@ extension BluetoothBattery: CBPeripheralDelegate {
                 entry["category"] = category(forProduct: name)
             }
             lock.lock(); cache[identity] = entry; lock.unlock()
+            sampledThisConnection.insert(peripheral.identifier)
             persist()
             publish()
         } else if characteristic.uuid == model {

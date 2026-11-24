@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import QuartzCore
 import SwiftUI
 
@@ -10,16 +11,17 @@ final class HarborPanel: NSPanel {
 /// A borderless, non-activating glass panel anchored under the status item. Replaces
 /// NSPopover so the whole surface can be one Liquid Glass block.
 @MainActor
-final class StatusPanelController: NSWindowController {
+final class StatusPanelController: NSWindowController, NSWindowDelegate {
     private let panelWindow: HarborPanel
     private let store: DeviceStore
-    private let appearance: AppearanceStore
-    private let router: AppRouter
 
     private var outsideMonitor: Any?
     private var localMonitor: Any?
     private var hideWorkItem: DispatchWorkItem?
     private weak var anchorButton: NSStatusBarButton?
+    private var observations = Set<AnyCancellable>()
+    private var sessionIsOpen = false
+    private var resizeScheduled = false
 
     /// One spring-like curve is shared by the surface scale and the window fade so the
     /// glass and everything inside it move as a single card.
@@ -31,19 +33,20 @@ final class StatusPanelController: NSWindowController {
 
     private static let maxPanelSize = NSSize(width: PanelMetrics.width, height: PanelMetrics.maxHeight)
 
-    var isShown: Bool { panelWindow.isVisible }
+    var isShown: Bool { sessionIsOpen && panelWindow.isVisible }
 
-    init(store: DeviceStore, appearance: AppearanceStore, router: AppRouter,
+    init(store: DeviceStore, appearance: AppearanceStore, router _: AppRouter,
          openWindow: @escaping () -> Void, openSettings: @escaping () -> Void,
          quit: @escaping () -> Void) {
         self.store = store
-        self.appearance = appearance
-        self.router = router
 
         let content = StatusPanel(store: store, appearance: appearance,
                                   openWindow: openWindow, openSettings: openSettings, quit: quit)
             .environmentObject(appearance)
         let hosting = NSHostingView(rootView: content)
+        // The surrounding window owns the viewport; the scroll view takes the remaining
+        // height after the fixed chrome, without imposing its document's intrinsic size.
+        hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: Self.maxPanelSize)
 
         let panel = HarborPanel(contentRect: NSRect(origin: .zero, size: Self.maxPanelSize),
@@ -55,7 +58,7 @@ final class StatusPanelController: NSWindowController {
         panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
-        panel.hidesOnDeactivate = true
+        panel.hidesOnDeactivate = false // Go through the same session cleanup on deactivation.
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.becomesKeyOnlyIfNeeded = false
@@ -65,6 +68,16 @@ final class StatusPanelController: NSWindowController {
         panel.contentView = Self.makeSurface(content: hosting)
         self.panelWindow = panel
         super.init(window: panel)
+        panel.delegate = self
+
+        store.objectWillChange.sink { [weak self] _ in self?.scheduleResize() }
+            .store(in: &observations)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.scheduleResize() }
+            .store(in: &observations)
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { [weak self] _ in self?.dismiss(animated: false) }
+            .store(in: &observations)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -143,21 +156,21 @@ final class StatusPanelController: NSWindowController {
     // MARK: motion
 
     /// A transform that scales around the top edge, where the panel meets the menu bar.
-    private func surfaceTransform(scale: CGFloat) -> CATransform3D {
-        let bounds = panelWindow.contentView?.bounds ?? NSRect(origin: .zero, size: Self.maxPanelSize)
-        let layerIsFlipped = panelWindow.contentView?.layer?.isGeometryFlipped ?? false
-        let anchor = CGPoint(x: bounds.midX, y: layerIsFlipped ? bounds.minY : bounds.maxY)
+    private func surfaceTransform(scale: CGFloat, layer: CALayer) -> CATransform3D {
+        // CALayer applies the transform relative to its anchorPoint, not to bounds.origin.
+        let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width
+        let y = ((layer.isGeometryFlipped ? 0 : 1) - layer.anchorPoint.y) * layer.bounds.height
         var transform = CATransform3DIdentity
-        transform = CATransform3DTranslate(transform, anchor.x, anchor.y, 0)
+        transform = CATransform3DTranslate(transform, x, y, 0)
         transform = CATransform3DScale(transform, scale, scale, 1)
-        transform = CATransform3DTranslate(transform, -anchor.x, -anchor.y, 0)
+        transform = CATransform3DTranslate(transform, -x, -y, 0)
         return transform
     }
 
     private func applySurfaceScale(_ scale: CGFloat, animated: Bool, duration: CFTimeInterval) {
         guard let layer = panelWindow.contentView?.layer else { return }
-        let from = layer.transform
-        let target = surfaceTransform(scale: scale)
+        let from = animated ? (layer.presentation()?.transform ?? layer.transform) : layer.transform
+        let target = surfaceTransform(scale: scale, layer: layer)
         layer.removeAnimation(forKey: "surfaceScale")
 
         CATransaction.begin()
@@ -174,98 +187,132 @@ final class StatusPanelController: NSWindowController {
         layer.add(animation, forKey: "surfaceScale")
     }
 
-    // MARK: show / hide
+    // MARK: layout
 
-    func toggle(relativeTo button: NSStatusBarButton) {
-        if panelWindow.isVisible {
-            hide()
-        } else {
-            show(relativeTo: button)
+    private func anchoredFrame(relativeTo button: NSStatusBarButton) -> NSRect? {
+        guard let buttonWindow = button.window,
+              let screen = buttonWindow.screen ?? NSScreen.main else { return nil }
+        let buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let visible = screen.visibleFrame
+        let inset: CGFloat = 8
+        let width = PanelMetrics.width
+        let height = min(PanelMetrics(store: store).height, max(1, visible.height - 2 * inset))
+        let left = visible.minX + inset
+        let right = max(left, visible.maxX - width - inset)
+        let x = min(max(buttonRect.midX - width / 2, left), right)
+        return NSRect(x: x, y: visible.maxY - inset - height, width: width, height: height)
+    }
+
+    private func scheduleResize() {
+        guard sessionIsOpen, !resizeScheduled else { return }
+        resizeScheduled = true
+        // objectWillChange fires before the assignments. Wait until all rows, permissions
+        // and scope from this publication are readable, then change frame once as a unit.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.resizeScheduled = false
+            guard self.sessionIsOpen, let button = self.anchorButton,
+                  let frame = self.anchoredFrame(relativeTo: button), frame != self.panelWindow.frame else { return }
+            self.panelWindow.setFrame(frame, display: false, animate: false)
+            self.panelWindow.invalidateShadow()
         }
     }
 
-    func show(relativeTo button: NSStatusBarButton) {
-        store.reload()
-        anchorButton = button
-        guard let buttonWindow = button.window,
-              let screen = buttonWindow.screen ?? NSScreen.main else { return }
-        let buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let visible = screen.visibleFrame
-        let height = PanelMetrics.height(store: store, scope: store.panelScope)
-        let size = NSSize(width: PanelMetrics.width, height: height)
-        var x = buttonRect.midX - size.width / 2
-        x = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
-        var y = visible.maxY - size.height - 8
-        if y < visible.minY + 8 {
-            y = visible.minY + 8
-        }
-        panelWindow.setContentSize(size)
-        let finalOrigin = NSPoint(x: x, y: y)
+    // MARK: show / hide
 
-        hideWorkItem?.cancel()
-        hideWorkItem = nil
-        panelWindow.setFrameOrigin(finalOrigin)
-        applySurfaceScale(Self.entranceScale, animated: false, duration: 0)
-        panelWindow.alphaValue = 0
+    func toggle(relativeTo button: NSStatusBarButton) {
+        if isShown { hide() }
+        else { show(relativeTo: button) }
+    }
+
+    func show(relativeTo button: NSStatusBarButton) {
+        guard !isShown else { return }
+        if hideWorkItem != nil { finishHiding() }
+        store.setPanelOfflineRecordsVisible(false)
+        store.reload()
+        guard let frame = anchoredFrame(relativeTo: button) else { return }
+        anchorButton = button
+        sessionIsOpen = true
+        panelWindow.setFrame(frame, display: false, animate: false)
+        panelWindow.contentView?.layoutSubtreeIfNeeded()
+
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        applySurfaceScale(animate ? Self.entranceScale : 1, animated: false, duration: 0)
+        panelWindow.alphaValue = animate ? 0 : 1
         panelWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        guard sessionIsOpen else { return }
 
-        // One animation group: the surface grows from the menu bar and fades in as a
-        // whole. There is no second animation inside SwiftUI, so no content lags behind.
-        applySurfaceScale(1, animated: true, duration: Self.entranceDuration)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.entranceDuration
-            context.timingFunction = Self.motionCurve
-            panelWindow.animator().alphaValue = 1
+        if animate {
+            // Glass + content are one surface, including while it opens.
+            applySurfaceScale(1, animated: true, duration: Self.entranceDuration)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.entranceDuration
+                context.timingFunction = Self.motionCurve
+                panelWindow.animator().alphaValue = 1
+            }
         }
         installMonitors()
     }
 
-    func hide() {
-        guard panelWindow.isVisible else { return }
-        hideWorkItem?.cancel()
+    func hide() { dismiss(animated: true) }
+
+    func windowDidResignKey(_ notification: Notification) {
+        dismiss(animated: false)
+    }
+
+    private func dismiss(animated: Bool) {
+        guard sessionIsOpen else { return }
+        sessionIsOpen = false
+        removeMonitors()
+        guard animated, panelWindow.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            finishHiding()
+            return
+        }
         applySurfaceScale(Self.exitScale, animated: true, duration: Self.exitDuration)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Self.exitDuration
             context.timingFunction = Self.motionCurve
             panelWindow.animator().alphaValue = 0
         }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.panelWindow.orderOut(nil)
-            self.panelWindow.alphaValue = 1
-            self.applySurfaceScale(1, animated: false, duration: 0)
-            self.removeMonitors()
-        }
+        let work = DispatchWorkItem { [weak self] in self?.finishHiding() }
         hideWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.exitDuration + 0.02, execute: work)
+    }
+
+    private func finishHiding() {
+        hideWorkItem?.cancel()
+        hideWorkItem = nil
+        panelWindow.orderOut(nil)
+        panelWindow.alphaValue = 1
+        applySurfaceScale(1, animated: false, duration: 0)
+        anchorButton = nil
+        // Leave the outgoing list intact while it fades; never persist the override.
+        store.setPanelOfflineRecordsVisible(false)
     }
 
     // MARK: monitors
 
     private func installMonitors() {
         removeMonitors()
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
-        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            let point = NSEvent.mouseLocation
             Task { @MainActor in
-                guard let self else { return }
-                if self.isPointInStatusItem(NSEvent.mouseLocation) { return }
-                if self.panelWindow.frame.contains(NSEvent.mouseLocation) { return }
+                guard let self, self.isShown else { return }
+                if self.isPointInStatusItem(point) || self.panelWindow.frame.contains(point) { return }
                 self.hide()
             }
         }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
-            guard let self else { return event }
-            if event.type == .keyDown, event.keyCode == 53 {
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask.union(.keyDown)) { [weak self] event in
+            guard let self, self.isShown else { return event }
+            if event.type == .keyDown {
+                guard event.keyCode == 53, self.panelWindow.isKeyWindow else { return event }
                 self.hide()
                 return nil
             }
-            if event.type == .keyDown { return event }
-            let point = NSEvent.mouseLocation
-            if self.isPointInStatusItem(point) { return event }
-            if event.window != self.panelWindow {
-                self.hide()
-            }
+            if self.isPointInStatusItem(NSEvent.mouseLocation) { return event }
+            if event.window !== self.panelWindow { self.hide() }
             return event
         }
     }

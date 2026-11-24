@@ -1,56 +1,92 @@
 import SwiftUI
 import BatteryHarborCore
 
+/// The card and its AppKit host share these heights so the first visible frame, scroll
+/// viewport and later row updates agree without measuring an already-clipped window.
 @MainActor
-enum PanelMetrics {
+struct PanelMetrics {
     static let width: CGFloat = 368
     static let maxHeight: CGFloat = 560
-    static let minHeight: CGFloat = 372
-    static let rowHeight: CGFloat = 42
-    static let sectionLabel: CGFloat = 14
+    static let headerHeight: CGFloat = 47
+    static let statusHeight: CGFloat = 32
+    static let statusBottom: CGFloat = 9
+    static let dividerHeight: CGFloat = 1
+    static let footerHeight: CGFloat = 38
+    static let listInset: CGFloat = 11
     static let sectionGap: CGFloat = 9
-    static let displayHeight: CGFloat = 46
-    /// Header + status strip + dividers + list padding + footer.
-    static let chromeHeight: CGFloat = 128
-    static let listMaxHeight: CGFloat = maxHeight - chromeHeight
+    static let sectionLabel: CGFloat = 14
+    static let rowGap: CGFloat = 1
+    static let rowHeight: CGFloat = 42
+    static let displayHeight: CGFloat = 52
+    static let emptyHeight: CGFloat = 222
+    static let recordsButtonHeight: CGFloat = 22
+    static let permissionHeight: CGFloat = 36
+    static let ddcHintHeight: CGFloat = 27
 
-    /// A device is "online" when it is connected and has a fresh reading. Displays only
-    /// have a connection state.
-    static func isOnline(_ device: UIDevice) -> Bool {
-        DeviceOrder.isOnline(device)
+    let wireless: [UIDevice]
+    let bluetooth: [UIDevice]
+    let displays: [UIDevice]
+    let onlineCount: Int
+    let totalCount: Int
+    let hiddenCount: Int
+    let includesUnconfirmedRecords: Bool
+    let savedScope: PanelDeviceScope
+    let showsOfflineRecords: Bool
+    let needsReadAuthorization: Bool
+    let needsShortcutAuthorization: Bool
+
+    init(store: DeviceStore) {
+        let effectiveScope = store.effectivePanelScope
+        func visible(_ devices: [UIDevice]) -> [UIDevice] {
+            DeviceOrder.sorted(effectiveScope == .all ? devices : devices.filter(DeviceOrder.isOnline))
+        }
+        wireless = visible(store.wireless)
+        bluetooth = visible(store.bluetooth)
+        displays = visible(store.displays)
+        let all = store.all
+        let hidden = all.filter { !DeviceOrder.isOnline($0) }
+        totalCount = all.count
+        hiddenCount = hidden.count
+        onlineCount = all.count - hidden.count
+        includesUnconfirmedRecords = hidden.contains(where: \.linkUnconfirmed)
+        let savedScope = store.panelScope
+        self.savedScope = savedScope
+        showsOfflineRecords = savedScope == .online && store.panelShowsOfflineRecords
+        needsReadAuthorization = store.needsReadAuthorization
+        needsShortcutAuthorization = store.needsShortcutAuthorization
     }
 
-    static func visible(_ devices: [UIDevice], scope: PanelDeviceScope) -> [UIDevice] {
-        let filtered = scope == .all ? devices : devices.filter(DeviceOrder.isOnline)
-        return DeviceOrder.sorted(filtered)
+    var isEmpty: Bool { wireless.isEmpty && bluetooth.isEmpty && displays.isEmpty }
+    var showsRecordsButton: Bool { savedScope == .online && (hiddenCount > 0 || showsOfflineRecords) }
+    var showsDDCHint: Bool {
+        displays.contains(where: { device in
+            guard device.connected, !device.scanning else { return false }
+            return PanelDDCControl.brightness.value(for: device) == nil
+                || PanelDDCControl.volume.value(for: device) == nil
+        })
     }
 
-    static func listHeight(store: DeviceStore, scope: PanelDeviceScope) -> CGFloat {
-        let wireless = visible(store.wireless, scope: scope)
-        let bluetooth = visible(store.bluetooth, scope: scope)
-        let displays = visible(store.displays, scope: scope)
+    var height: CGFloat {
         var sections: [CGFloat] = []
-        if !wireless.isEmpty {
-            sections.append(sectionLabel + CGFloat(wireless.count) * rowHeight)
+        if needsReadAuthorization { sections.append(Self.permissionHeight) }
+        if needsShortcutAuthorization { sections.append(Self.permissionHeight) }
+        if isEmpty {
+            sections.append(Self.emptyHeight)
+        } else {
+            if showsRecordsButton { sections.append(Self.recordsButtonHeight) }
+            if !wireless.isEmpty { sections.append(Self.groupHeight(wireless.count, row: Self.rowHeight)) }
+            if !bluetooth.isEmpty { sections.append(Self.groupHeight(bluetooth.count, row: Self.rowHeight)) }
+            if !displays.isEmpty { sections.append(Self.groupHeight(displays.count, row: Self.displayHeight)) }
+            if showsDDCHint { sections.append(Self.ddcHintHeight) }
         }
-        if !bluetooth.isEmpty {
-            sections.append(sectionLabel + CGFloat(bluetooth.count) * rowHeight)
-        }
-        if !displays.isEmpty {
-            sections.append(sectionLabel + CGFloat(displays.count) * displayHeight)
-        }
-        var height = sections.reduce(0, +)
-        if sections.count > 1 {
-            height += CGFloat(sections.count - 1) * sectionGap
-        }
-        if store.needsReadAuthorization || store.needsShortcutAuthorization {
-            height += 44
-        }
-        return height
+        let chrome = Self.headerHeight + Self.statusHeight + Self.statusBottom
+            + 2 * Self.dividerHeight + Self.footerHeight
+        let list = sections.reduce(0, +) + CGFloat(sections.count - 1) * Self.sectionGap + 2 * Self.listInset
+        return min(Self.maxHeight, chrome + list)
     }
 
-    static func height(store: DeviceStore, scope: PanelDeviceScope) -> CGFloat {
-        min(maxHeight, max(minHeight, chromeHeight + listHeight(store: store, scope: scope)))
+    private static func groupHeight(_ count: Int, row: CGFloat) -> CGFloat {
+        sectionLabel + CGFloat(count) * (row + rowGap)
     }
 }
 
@@ -68,74 +104,38 @@ struct StatusPanel: View {
     var previewGlass = false
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.harborOffscreen) private var offscreen
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focusedButton: FocusTarget?
 
-    private var onlineCount: Int { store.all.filter(PanelMetrics.isOnline).count }
-    private var totalCount: Int { store.all.count }
-    private var chargeCount: Int {
-        // Only devices we can actually see right now: a stale cached level must not nag the
-        // user to charge a device that may not even be plugged in.
-        store.all.filter { PanelMetrics.isOnline($0) && ($0.percent ?? 100) < store.chargeReminderThreshold }.count
-    }
-
-    private var visibleWireless: [UIDevice] {
-        PanelMetrics.visible(store.wireless, scope: store.panelScope)
-    }
-    private var visibleBluetooth: [UIDevice] {
-        PanelMetrics.visible(store.bluetooth, scope: store.panelScope)
-    }
-    private var visibleDisplays: [UIDevice] {
-        PanelMetrics.visible(store.displays, scope: store.panelScope)
-    }
-
-    private var panelHeight: CGFloat {
-        PanelMetrics.height(store: store, scope: store.panelScope)
-    }
+    private enum FocusTarget: Hashable { case refresh, records, read, shortcuts, main, settings, quit }
 
     var body: some View {
+        let layout = PanelMetrics(store: store)
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 14).padding(.top, 9).padding(.bottom, 5)
-            statusStrip
-                .padding(.horizontal, 14).padding(.bottom, 4)
-            Divider().overlay(HarborColor.hairline).padding(.horizontal, 14).padding(.top, 6)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: PanelMetrics.sectionGap) {
-                    if store.needsReadAuthorization || store.needsShortcutAuthorization {
-                        permissionHint
-                    }
-                    group("2.4G 设备", visibleWireless)
-                    group("蓝牙设备", visibleBluetooth)
-                    displayGroup
-                    if visibleWireless.isEmpty && visibleBluetooth.isEmpty && visibleDisplays.isEmpty {
-                        Text(store.panelScope == .online ? "当前没有在线设备" : "暂无设备")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(HarborColor.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 18)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .padding(.bottom, 6)
-            }
-            .scrollIndicators(.never)
-            .frame(maxHeight: PanelMetrics.listMaxHeight)
-
-            Divider().overlay(HarborColor.hairline).padding(.horizontal, 14)
+                .padding(.horizontal, 14)
+                .frame(height: PanelMetrics.headerHeight)
+            statusStrip(layout)
+                .padding(.horizontal, 14)
+                .frame(height: PanelMetrics.statusHeight)
+                .padding(.bottom, PanelMetrics.statusBottom)
+            divider
+            deviceList(layout)
+                .frame(maxHeight: .infinity)
+            divider
             footer
-                .padding(.horizontal, 14).padding(.vertical, 6)
+                .padding(.horizontal, 14)
+                .frame(height: PanelMetrics.footerHeight)
         }
-        .frame(width: PanelMetrics.width)
-        .frame(height: panelHeight)
+        .frame(width: PanelMetrics.width, height: previewGlass ? layout.height : nil)
         .background {
             if previewGlass {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial)
+                    if !offscreen { RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial) }
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(HarborColor.surface.opacity(scheme == .dark ? 0.12 : 0.30))
+                        .fill(HarborColor.surface.opacity(offscreen ? 0.87 : (scheme == .dark ? 0.12 : 0.30)))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             } else if reduceTransparency {
@@ -165,25 +165,29 @@ struct StatusPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
+    private var divider: some View {
+        Rectangle()
+            .fill(HarborColor.hairlineStrong)
+            .frame(height: PanelMetrics.dividerHeight)
+            .padding(.horizontal, 14)
+            .accessibilityHidden(true)
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
             HarborAppMark(size: 26)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("BatteryHarbor")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(HarborColor.ink)
-                HStack(spacing: 4) {
-                    Text("2.4G")
-                    Circle().fill(HarborColor.tertiary.opacity(0.55)).frame(width: 1.5, height: 1.5)
-                    Text("蓝牙")
-                    Circle().fill(HarborColor.tertiary.opacity(0.55)).frame(width: 1.5, height: 1.5)
-                    Text("显示器")
-                }
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundStyle(HarborColor.tertiary)
+                Text("2.4G · 蓝牙 · 显示器")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(HarborColor.secondary)
             }
+            .accessibilityElement(children: .combine)
             Spacer()
-            Button { store.refreshAll() } label: {
+            panelButton(.refresh, action: store.refreshAll) {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(HarborColor.secondary)
@@ -191,68 +195,186 @@ struct StatusPanel: View {
                     .background(Circle().fill(HarborColor.surface.opacity(0.42)))
                     .overlay(Circle().strokeBorder(HarborColor.hairline, lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
+            .accessibilityLabel("刷新全部设备")
             .help("刷新全部设备")
         }
     }
 
-    private var statusStrip: some View {
-        let tint = chargeCount > 0 ? Color.harborAmberText : Color.harborGreen
-        return HStack(spacing: 8) {
-            HStack(spacing: 4) {
+    private func statusStrip(_ layout: PanelMetrics) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
                 Circle()
-                    .fill(Color.harborGreen)
+                    .fill(layout.onlineCount > 0 ? Color.harborGreen : HarborColor.tertiary)
                     .frame(width: 6, height: 6)
-                    .shadow(color: Color.harborGreen.opacity(0.55), radius: 3)
-                Text("\(onlineCount)")
+                Text("\(layout.onlineCount)")
                     .font(.system(size: 17, weight: .bold).monospacedDigit())
                     .foregroundStyle(HarborColor.ink)
-                Text("/\(totalCount)")
+                Text("/ \(layout.totalCount)")
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(HarborColor.tertiary)
+                    .foregroundStyle(HarborColor.secondary)
                 Text("在线设备")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(HarborColor.secondary)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("在线设备")
+            .accessibilityValue("\(layout.onlineCount) 台在线，共 \(layout.totalCount) 台")
             Spacer(minLength: 8)
-            HStack(spacing: 6) {
-                Image(systemName: chargeCount > 0 ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(tint)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(chargeCount > 0 ? "\(chargeCount) 台需充电" : "全部电量充足")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(tint)
-                    Text("提醒阈值 \(store.chargeReminderThreshold)%")
-                        .font(.system(size: 8))
-                        .foregroundStyle(HarborColor.tertiary)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(tint.opacity(0.18), lineWidth: 0.8))
+            batteryStatus
         }
-        .frame(height: 28)
     }
 
-    private var permissionHint: some View {
+    private var batteryStatus: some View {
+        let coverage = store.batteryCoverage
+        let tint: Color
+        let title: String
+        let icon: String
+        if coverage.readingCount == 0 {
+            (tint, title, icon) = (HarborColor.secondary, "低电状态未知", "minus.circle")
+        } else if coverage.lowCount > 0 {
+            (tint, title, icon) = (.harborAmberText, "\(coverage.lowCount) 台需充电", "exclamationmark.circle.fill")
+        } else if coverage.isPartial {
+            (tint, title, icon) = (HarborColor.secondary, "部分设备暂无读数", "info.circle")
+        } else {
+            (tint, title, icon) = (.harborGreen, "无低电读数", "checkmark.circle.fill")
+        }
+        let threshold = "提醒阈值 \(store.chargeReminderThreshold)%"
+        let detail = coverage.isPartial && coverage.readingCount > 0
+            ? "\(coverage.readingCount)/\(coverage.deviceCount) 有读数 · \(threshold)"
+            : threshold
+        return HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(detail)
+                    .font(.system(size: 8.5).monospacedDigit())
+                    .foregroundStyle(HarborColor.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(minWidth: 114, alignment: .leading)
+        .frame(height: PanelMetrics.statusHeight)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(tint.opacity(0.18), lineWidth: 0.8))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func deviceList(_ layout: PanelMetrics) -> some View {
+        ScrollViewReader { proxy in
+            HarborScrollSurface {
+                VStack(alignment: .leading, spacing: PanelMetrics.sectionGap) {
+                    if layout.needsReadAuthorization { permissionHint(forRead: true) }
+                    if layout.needsShortcutAuthorization { permissionHint(forRead: false) }
+                    VStack(alignment: .leading, spacing: PanelMetrics.sectionGap) {
+                        if layout.isEmpty { emptyState(layout) }
+                        if layout.showsRecordsButton { recordsButton(layout) }
+                        group("2.4G 设备", layout.wireless)
+                        group("蓝牙设备", layout.bluetooth)
+                        displayGroup(layout.displays)
+                        if layout.showsDDCHint { ddcHint }
+                    }
+                    .frame(minHeight: layout.isEmpty ? PanelMetrics.emptyHeight : 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, PanelMetrics.listInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id("panel-list-start")
+            }
+            .defaultScrollAnchor(.top)
+            .onChange(of: store.effectivePanelScope) { _, _ in
+                proxy.scrollTo("panel-list-start", anchor: .top)
+            }
+        }
+    }
+
+    private func emptyState(_ layout: PanelMetrics) -> some View {
+        let detail = if layout.hiddenCount > 0 && layout.savedScope == .online {
+            layout.includesUnconfirmedRecords ? "「仅在线」已隐藏离线或状态未确认的设备。" : "「仅在线」已隐藏离线设备。"
+        } else {
+            "连接设备后，可在这里查看电量读数。"
+        }
+        return VStack(spacing: 8) {
+            Image(systemName: "tray")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(HarborColor.secondary)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: 11).fill(HarborColor.ink.opacity(0.045)))
+                .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(HarborColor.hairline, lineWidth: 0.8))
+                .accessibilityHidden(true)
+            Text("暂无电量读数")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(HarborColor.ink)
+                .padding(.top, 3)
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundStyle(HarborColor.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func recordsButton(_ layout: PanelMetrics) -> some View {
+        let expanded = layout.showsOfflineRecords
+        let prominent = layout.isEmpty
+        let title = if expanded {
+            "恢复仅在线"
+        } else if layout.includesUnconfirmedRecords {
+            prominent ? "查看 \(layout.hiddenCount) 台设备的记录" : "暂看 \(layout.hiddenCount) 台隐藏设备"
+        } else {
+            prominent ? "查看 \(layout.hiddenCount) 台设备的离线记录" : "暂看 \(layout.hiddenCount) 台离线记录"
+        }
+        let accent = appearance.palette.accent
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return panelButton(.records, action: { store.setPanelOfflineRecordsVisible(!expanded) }) {
+            HStack(spacing: 6) {
+                Text(title)
+                Image(systemName: expanded ? "chevron.up" : "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .font(.system(size: prominent ? 10.5 : 9.5, weight: .semibold))
+            .foregroundStyle(appearance.palette.textColor(for: scheme))
+            .padding(.horizontal, prominent ? 14 : 8)
+            .frame(height: prominent ? 28 : PanelMetrics.recordsButtonHeight)
+            .background(shape.fill(accent.opacity(expanded ? 0.17 : 0.08)))
+            .overlay(shape.strokeBorder(accent.opacity(expanded ? 0.35 : 0.24), lineWidth: 0.8))
+        }
+        .accessibilityHint(expanded ? "恢复已保存的筛选" : "仅在本次打开的面板中显示这些设备记录")
+        .frame(maxWidth: .infinity, alignment: prominent ? .center : .leading)
+    }
+
+    private func permissionHint(forRead: Bool) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "exclamationmark.shield")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color.harborAmber)
-            Text(store.needsReadAuthorization ? "需要输入监控权限" : "需要辅助功能权限")
-                .font(.system(size: 9.5, weight: .medium))
+                .accessibilityHidden(true)
+            Text(forRead ? "需要输入监控权限" : "需要辅助功能权限")
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(HarborColor.secondary)
             Spacer()
-            Button(store.needsReadAuthorization ? "授权" : "设置") {
-                if store.needsReadAuthorization { store.authorizeRead() }
+            panelButton(forRead ? .read : .shortcuts, action: {
+                if forRead { store.authorizeRead() }
                 else { store.authorizeShortcut() }
+            }) {
+                Text(forRead ? "授权" : "设置")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(HarborColor.ink)
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(HarborColor.surface.opacity(0.62)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(HarborColor.hairline, lineWidth: 0.8))
             }
-            .buttonStyle(HarborGlassButtonStyle(height: 22))
+            .accessibilityLabel(forRead ? "授权输入监控" : "打开辅助功能权限设置")
         }
-        .padding(.horizontal, 9).padding(.vertical, 8)
+        .padding(.horizontal, 9)
+        .frame(height: PanelMetrics.permissionHeight)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .fill(Color.harborAmber.opacity(0.10)))
     }
@@ -260,7 +382,7 @@ struct StatusPanel: View {
     @ViewBuilder
     private func group(_ title: String, _ devices: [UIDevice]) -> some View {
         if !devices.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: PanelMetrics.rowGap) {
                 panelLabel(title, count: devices.count)
                 ForEach(devices) { device in
                     panelRow(device)
@@ -270,63 +392,58 @@ struct StatusPanel: View {
     }
 
     private func panelRow(_ device: UIDevice) -> some View {
-        let live = PanelMetrics.isOnline(device)
-        let tint = live ? HarborColor.level(device) : HarborColor.tertiary
+        let live = DeviceOrder.isOnline(device)
+        // A cached percentage only belongs in a history row, never in a live empty one.
+        let percent = live ? device.currentBatteryPercent : device.percent
+        let tint = live ? HarborColor.battery(percent: percent) : HarborColor.tertiary
         let update = updateLine(device)
         return HStack(spacing: 8) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(HarborColor.ink)
                     .lineLimit(1)
-                Text(update.0)
+                Text(update)
                     .font(.system(size: 9.5))
-                    .foregroundStyle(update.1)
+                    .foregroundStyle(HarborColor.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let charge = device.chargeIndicator {
+            if live, percent != nil, let charge = device.chargeIndicator {
                 HarborChargeBolt(charge: charge, size: 12)
                     .padding(.trailing, 1)
             }
-            Text(device.percent.map { "\($0)%" } ?? "—")
+            Text(percent.map(device.batteryText) ?? "—")
                 .font(.system(size: 15.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(tint)
                 .contentTransition(reduceMotion ? .identity : .numericText())
-            HarborLevelBar(percent: device.percent, color: tint, height: 3, width: 44)
+                .accessibilityLabel(percent.map { "\(live ? "电量" : "上次电量") \(device.approximate ? "约" : "")\($0)%" } ?? "电量未知")
+            HarborLevelBar(percent: percent, color: tint, height: 3, width: 44)
         }
         .padding(.horizontal, 6)
         .frame(height: PanelMetrics.rowHeight)
-        .opacity(live ? 1 : 0.82)
+        .opacity(live ? 1 : 0.84)
+        .accessibilityElement(children: .combine)
     }
 
-    private func updateLine(_ device: UIDevice) -> (String, Color) {
-        if let detail = device.batteryDetail {
-            return (detail, DeviceOrder.isOnline(device) ? HarborColor.tertiary : Color.harborAmberText)
-        }
-        if let offline = DeviceOrder.offlineState(device) {
-            if device.batteryDetail != nil { return (offline.detail, Color.harborAmberText) }
-            return (offline.compact, Color.harborAmberText)
-        }
-        if device.kind == .display {
-            let text = device.scanning ? "正在读取…"
-                : (device.connected ? "DDC 已读取" : "未连接")
-            return (text, HarborColor.tertiary)
-        }
-        guard device.updated != nil else { return ("尚未读取", HarborColor.tertiary) }
-        let age = DeviceOrder.signalAge(device) ?? "刚刚"
-        return ("更新于 \(age)", HarborColor.tertiary)
+    private func updateLine(_ device: UIDevice) -> String {
+        if device.currentBatteryPercent == nil, let detail = device.batteryDetail { return "上次电量 · \(detail)" }
+        if let offline = DeviceOrder.offlineState(device) { return offline.compact }
+        guard device.currentBatteryPercent != nil else { return "暂无电量读数" }
+        if let detail = device.batteryDetail { return detail }
+        guard let updated = device.updated else { return "当前读数" }
+        let clock = DateFormatter.localizedString(from: updated, dateStyle: .none, timeStyle: .short)
+        return "\(clock) 更新"
     }
 
-    private var displayGroup: some View {
-        Group {
-            if !visibleDisplays.isEmpty {
-                VStack(alignment: .leading, spacing: 1) {
-                    panelLabel("显示器", count: visibleDisplays.count)
-                    ForEach(visibleDisplays) { display in
-                        panelDisplayRow(display)
-                    }
+    @ViewBuilder
+    private func displayGroup(_ devices: [UIDevice]) -> some View {
+        if !devices.isEmpty {
+            VStack(alignment: .leading, spacing: PanelMetrics.rowGap) {
+                panelLabel("显示器", count: devices.count)
+                ForEach(devices) { display in
+                    panelDisplayRow(display)
                 }
             }
         }
@@ -335,27 +452,43 @@ struct StatusPanel: View {
     private func panelDisplayRow(_ device: UIDevice) -> some View {
         HStack(spacing: 8) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(HarborColor.ink)
                     .lineLimit(1)
-                Text(device.scanning ? "正在读取…" : (device.connected ? "DDC 已读取" : "未连接"))
+                Text(device.ddcStatus)
                     .font(.system(size: 9.5))
-                    .foregroundStyle(HarborColor.tertiary)
+                    .foregroundStyle(HarborColor.secondary)
+                    .lineLimit(1)
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 4)
-            PanelMiniSlider(symbol: "sun.max", value: device.brightness ?? 0,
-                            enabled: device.brightnessEnabled, tint: appearance.palette.accent) {
-                store.setDisplay(device, code: 0x10, percent: $0)
-            }
-            PanelMiniSlider(symbol: "speaker.wave.2", value: device.volume ?? 0,
-                            enabled: device.volumeEnabled, tint: appearance.palette.accent) {
-                store.setDisplay(device, code: 0x62, percent: $0)
-            }
+            displayControl(.brightness, for: device)
+            displayControl(.volume, for: device)
         }
         .padding(.horizontal, 6)
         .frame(height: PanelMetrics.displayHeight)
+    }
+
+    private func displayControl(_ control: PanelDDCControl, for device: UIDevice) -> some View {
+        PanelMiniSlider(symbol: control.symbol, name: "\(device.name)的\(control.title)",
+                        value: control.value(for: device), unavailableReason: control.reason(for: device),
+                        tint: appearance.palette.accent) {
+            store.setDisplay(device, code: control.code, percent: $0)
+        }
+    }
+
+    private var ddcHint: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "info.circle")
+                .accessibilityHidden(true)
+            Text("检查显示器菜单（OSD）的 DDC/CI 设置，或直连后刷新。")
+        }
+        .font(.system(size: 9.5))
+        .foregroundStyle(HarborColor.secondary)
+        .padding(.horizontal, 5)
+        .frame(height: PanelMetrics.ddcHintHeight)
     }
 
     private func panelLabel(_ title: String, count: Int) -> some View {
@@ -371,101 +504,166 @@ struct StatusPanel: View {
         }
         .padding(.leading, 4)
         .frame(height: PanelMetrics.sectionLabel)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Button {
-                openWindow()
-            } label: {
-                HStack(spacing: 0) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "macwindow").font(.system(size: 10.5, weight: .medium))
-                        Text("打开主界面").font(.system(size: 10.5, weight: .medium))
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 7.5, weight: .bold))
-                            .foregroundStyle(HarborColor.tertiary)
-                    }
-                    .foregroundStyle(HarborColor.ink)
-                    .padding(.horizontal, 9)
-                    .frame(height: 24)
-                    .background(Capsule().fill(HarborColor.surface.opacity(0.52)))
-                    .overlay(Capsule().strokeBorder(HarborColor.hairline, lineWidth: 0.8))
-                    Spacer(minLength: 0)
+            panelButton(.main, action: openWindow) {
+                HStack(spacing: 5) {
+                    Image(systemName: "macwindow").font(.system(size: 10.5, weight: .medium))
+                    Text("打开主界面").font(.system(size: 10.5, weight: .medium))
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(HarborColor.tertiary)
                 }
-                .contentShape(Rectangle())
+                .foregroundStyle(HarborColor.ink)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(Capsule().fill(HarborColor.surface.opacity(0.52)))
+                .overlay(Capsule().strokeBorder(HarborColor.hairline, lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
-            .help("打开主界面")
-
-            Button {
-                openSettings()
-            } label: {
-                Image(systemName: "gearshape").font(.system(size: 11))
+            .accessibilityLabel("打开主界面")
+            Spacer()
+            panelButton(.settings, action: openSettings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12))
                     .foregroundStyle(HarborColor.secondary)
+                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
-            .help("打开外观与设置")
-            Button {
-                quit()
-            } label: {
-                Text("退出").font(.system(size: 10.5)).foregroundStyle(HarborColor.secondary)
+            .accessibilityLabel("打开通用设置")
+            .help("打开通用设置")
+            panelButton(.quit, action: quit) {
+                Text("退出")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(HarborColor.secondary)
+                    .frame(height: 24)
             }
-            .buttonStyle(.plain)
+            .accessibilityLabel("退出 BatteryHarbor")
         }
+    }
+
+    private func panelButton<Label: View>(_ target: FocusTarget, action: @escaping @MainActor () -> Void,
+                                          @ViewBuilder label: () -> Label) -> some View {
+        Button(action: action, label: label)
+            .buttonStyle(PanelButtonStyle(focused: focusedButton == target, tint: appearance.palette.accent))
+            .focused($focusedButton, equals: target)
+            .focusEffectDisabled()
     }
 }
 
-/// A compact vertical slider used inside the display row: icon, 3 pt track, value.
-struct PanelMiniSlider: View {
+/// Keep the system button's keyboard activation and accessibility role; style only its label.
+private struct PanelButtonStyle: ButtonStyle {
+    let focused: Bool
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .overlay {
+                if focused {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(tint, lineWidth: 1.5)
+                        .padding(-2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+private enum PanelDDCControl {
+    case brightness, volume
+
+    var title: String { self == .brightness ? "亮度" : "音量" }
+    var symbol: String { self == .brightness ? "sun.max" : "speaker.wave.2" }
+    var code: UInt8 { self == .brightness ? 0x10 : 0x62 }
+
+    func value(for device: UIDevice) -> Double? {
+        guard device.connected, !device.scanning else { return nil }
+        let (value, enabled) = self == .brightness
+            ? (device.brightness, device.brightnessEnabled) : (device.volume, device.volumeEnabled)
+        guard enabled, let value, value.isFinite else { return nil }
+        return min(max(value, 0), 100)
+    }
+
+    func reason(for device: UIDevice) -> String {
+        if let hint = self == .brightness ? device.brightnessHint : device.volumeHint { return hint }
+        if !device.connected { return "显示器未连接" }
+        if device.scanning { return "正在读取 DDC/CI" }
+        return "未取得有效的 DDC/CI 读数"
+    }
+}
+
+/// An available VCP feature is a real Slider; an unavailable one is an explanation,
+/// not a disabled Slider set to a fictitious 0%.
+private struct PanelMiniSlider: View {
     let symbol: String
-    let value: Double
-    let enabled: Bool
+    let name: String
+    let value: Double?
+    let unavailableReason: String
     let tint: Color
     var onSet: (Double) -> Void
 
-    @State private var dragging = false
-
-    private var clamped: Double { min(max(value, 0), 100) }
+    // Keep arrow repeats and dragging responsive while the engine coalesces writes and
+    // verifies the hardware readback. Fall back to the engine if it reports a different value.
+    @State private var requestedValue: Double?
+    private let trackWidth: CGFloat = 42
+    private let trackHeight: CGFloat = 14
 
     var body: some View {
+        Group {
+            if let value {
+                let measured = "\(Int(value.rounded()))%"
+                let pending = requestedValue != nil
+                column(pending ? "确认中…" : measured, available: true) {
+                    HarborDDCSlider(value: Binding(get: { requestedValue ?? value }, set: { adjusted in
+                        requestedValue = adjusted
+                        onSet(adjusted)
+                    }), label: name, tint: tint, mini: true)
+                    .accessibilityLabel(name)
+                    .accessibilityValue(pending ? "目标待确认，上次实测 \(measured)" : measured)
+                }
+                .help(name)
+            } else {
+                column("—", available: false) {
+                    Capsule()
+                        .fill(HarborColor.ink.opacity(0.13))
+                        .frame(height: 3)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(name)
+                .accessibilityValue("不可用：\(unavailableReason)")
+                .help(unavailableReason)
+            }
+        }
+        .onChange(of: value) { _, _ in requestedValue = nil }
+        .task(id: requestedValue) {
+            guard requestedValue != nil else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            requestedValue = nil
+        }
+    }
+
+    private func column<Track: View>(_ text: String, available: Bool,
+                                     @ViewBuilder track: () -> Track) -> some View {
         VStack(spacing: 2) {
             Image(systemName: symbol)
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundStyle(HarborColor.tertiary)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(HarborColor.ink.opacity(0.08)).frame(height: 3)
-                    Capsule().fill(tint)
-                        .frame(width: max(3, geo.size.width * clamped / 100), height: 3)
-                    Circle()
-                        .fill(.white)
-                        .frame(width: 6, height: 6)
-                        .overlay(Circle().strokeBorder(tint.opacity(0.55), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.12), radius: 1, y: 0.5)
-                        .offset(x: max(0, min(geo.size.width - 6, geo.size.width * clamped / 100 - 3)))
-                }
-                .frame(maxHeight: .infinity, alignment: .center)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { event in
-                            guard enabled else { return }
-                            dragging = true
-                            let fraction = min(max(event.location.x / max(geo.size.width, 1), 0), 1)
-                            onSet(fraction * 100)
-                        }
-                        .onEnded { _ in dragging = false }
-                )
-            }
-            .frame(width: 42, height: 12)
-            Text(enabled ? "\(Int(clamped))%" : "—")
-                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(HarborColor.tertiary)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(available ? HarborColor.secondary : HarborColor.tertiary)
+                .accessibilityHidden(true)
+            track()
+                .frame(width: trackWidth, height: trackHeight)
+            Text(text)
+                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                .foregroundStyle(HarborColor.secondary)
+                .accessibilityHidden(true)
         }
-        .frame(width: 46)
-        .opacity(enabled ? 1 : 0.42)
-        .help(symbol == "sun.max" ? "亮度" : "音量")
+        .frame(width: 48)
     }
 }
 

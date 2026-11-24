@@ -13,12 +13,20 @@ public struct DisplayRow: Identifiable, Equatable, Sendable {
     public var connected: Bool
     public var mappingEnabled: Bool
     public var scanning: Bool
+    /// A live, uniquely matched DDC route, even if a particular control does not respond.
+    public var hasDDCRoute = false
     public var brightness: DDC.Reply?
     public var volume: DDC.Reply?
     public var brightnessError: String?
     public var volumeError: String?
     public var status: String
     public var updated: Date?
+
+    public var controls: DisplayControlAvailability {
+        .init(connected: connected, scanning: scanning, hasRoute: hasDDCRoute,
+              brightness: brightness != nil && brightnessError == nil,
+              volume: volume != nil && volumeError == nil)
+    }
 }
 
 /// DDC/CI control for external displays, plus media-key forwarding to a mapped display.
@@ -74,8 +82,10 @@ public final class DisplayController: @unchecked Sendable {
 
     // MARK: lifecycle
     public func start() {
-        guard !running else { return }
+        lock.lock()
+        guard !running else { lock.unlock(); return }
         running = true
+        lock.unlock()
         CGDisplayRegisterReconfigurationCallback({ _, _, context in
             guard let context else { return }
             let controller = Unmanaged<DisplayController>.fromOpaque(context).takeUnretainedValue()
@@ -92,30 +102,26 @@ public final class DisplayController: @unchecked Sendable {
     }
 
     public func stop() {
+        lock.lock()
         running = false
+        generation += 1
+        lock.unlock()
         discoveryTimer?.invalidate(); systemTimer?.invalidate()
-        if let eventTap {
-            CGEvent.tapEnable(tap: eventTap, enable: false)
-            if let eventSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), eventSource, .commonModes) }
-            CFMachPortInvalidate(eventTap)
-        }
-        eventTap = nil; eventSource = nil
+        removeMediaKeyTap()
+        nativeSource = 0
+        nativeLevel = -1
     }
 
-    public var mediaKeysAuthorized: Bool {
-        AXIsProcessTrusted() || eventTap.map { CGEvent.tapIsEnabled(tap: $0) } == true
-    }
+    public var mediaKeysAuthorized: Bool { AXIsProcessTrusted() }
 
     public func refreshMediaKeyAuthorization() { refreshSystemControls() }
 
     public func authorizeMediaKeys() {
-        let promptKey = "AXTrustedCheckOptionPrompt" as CFString
-        let options = [promptKey: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent)
-        if !mediaKeysAuthorized {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-        }
+        guard !mediaKeysAuthorized else { refreshSystemControls(); return }
+        // User action for this feature only. The system prompt registers the app in
+        // Accessibility without requesting Input Monitoring or Bluetooth.
+        let options = ["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary
+        if AXIsProcessTrustedWithOptions(options) { refreshSystemControls() }
     }
 
     public func refreshControls() {
@@ -125,22 +131,17 @@ public final class DisplayController: @unchecked Sendable {
 
     // MARK: discovery
     public func rescan() {
-        guard running else { return }
         lock.lock()
+        guard running else { lock.unlock(); return }
         generation += 1
         let currentGeneration = generation
-        let previous = rows
-        rows = previous.map { row in var copy = row; copy.scanning = true; return copy }
+        rows = rows.map { row in var copy = row; copy.scanning = true; return copy }
         lock.unlock()
-        publish(rows)
+        NotificationCenter.default.post(name: .batteryHarborDisplaysChanged, object: nil)
 
         let screens = connectedScreens()
-        let choices = mappingChoices
         queue.async {
-            for row in self.snapshot where true {
-                _ = row  // capabilities are rebuilt below; retained rows keep their identity
-            }
-            var ports = self.displayChannels()
+            let ports = self.displayChannels()
             var used = Set<Int>()
             var result: [DisplayRow] = []
             var newChannels: [String: DDCChannel] = [:]
@@ -168,11 +169,12 @@ public final class DisplayController: @unchecked Sendable {
                 }
 
                 var row = DisplayRow(id: identity, name: screen["name"] as? String ?? "外接显示器",
-                                     connected: true, mappingEnabled: choices[identity] ?? false, scanning: false,
+                                     connected: true, mappingEnabled: false, scanning: false,
                                      brightness: nil, volume: nil, brightnessError: nil, volumeError: nil,
                                      status: "", updated: nil)
                 if let channel, let index = ports.firstIndex(where: { $0 === channel }) {
                     used.insert(index)
+                    row.hasDDCRoute = true
                     newChannels[identity] = channel
                     if let name = channel.identity["name"] as? String, !name.isEmpty { row.name = name }
                     row.brightness = channel.read(0x10)
@@ -181,8 +183,8 @@ public final class DisplayController: @unchecked Sendable {
                         row.brightnessError = errors["brightness"]
                         row.volumeError = errors["volume"]
                     }
-                    if row.brightness == nil { row.brightnessError = "亮度不可用 · 未取得有效 DDC 读数" }
-                    if row.volume == nil { row.volumeError = "音量不可用 · 未取得有效 DDC 读数" }
+                    if row.brightness == nil && row.brightnessError == nil { row.brightnessError = "未取得有效读数 · 检查 DDC/CI 后刷新" }
+                    if row.volume == nil && row.volumeError == nil { row.volumeError = "未取得有效读数 · 检查 DDC/CI 后刷新" }
                     if row.brightness != nil || row.volume != nil { row.updated = Date() }
                     row.status = (row.brightness != nil || row.volume != nil) ? "DDC 已读取"
                         : "DDC 无响应 · 请开启显示器 DDC/CI，检查线缆或转接器"
@@ -192,22 +194,19 @@ public final class DisplayController: @unchecked Sendable {
                 }
                 result.append(row)
             }
-            ports.removeAll()
             self.lock.lock()
-            if currentGeneration == self.generation {
-                self.channels = newChannels
-                self.rows = result
-            }
+            guard self.running, currentGeneration == self.generation else { self.lock.unlock(); return }
+            let choices = self.mappingChoices
+            for index in result.indices { result[index].mappingEnabled = choices[result[index].id] ?? false }
+            self.channels = newChannels
+            self.rows = result
             self.lock.unlock()
-            if currentGeneration == self.generation { self.publish(result) }
+            self.persistAndNotify(result)
         }
     }
 
-    private func publish(_ rows: [DisplayRow]) { self.publishRows(rows) }
-
-    /// Rows are cached so the window can show them before the first scan finishes.
-    private func publishRows(_ rows: [DisplayRow]) {
-        lock.lock(); self.rows = rows; lock.unlock()
+    /// Only persist finished scans / writes, never overwrite a newer in-memory scan here.
+    private func persistAndNotify(_ rows: [DisplayRow]) {
         saveCache(rows)
         NotificationCenter.default.post(name: .batteryHarborDisplaysChanged, object: nil)
     }
@@ -234,9 +233,9 @@ public final class DisplayController: @unchecked Sendable {
                 return DDC.Reply(current: current, maximum: max)
             }
             return DisplayRow(id: id, name: entry["name"] as? String ?? "外接显示器",
-                              connected: (entry["connected"] as? NSNumber)?.boolValue ?? false,
+                              connected: false,
                               mappingEnabled: (entry["mapping"] as? NSNumber)?.boolValue ?? false,
-                              scanning: false, brightness: reply("brightness"), volume: reply("volume"),
+                              scanning: true, brightness: reply("brightness"), volume: reply("volume"),
                               brightnessError: nil, volumeError: nil,
                               status: entry["status"] as? String ?? "",
                               updated: (entry["updated"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) })
@@ -303,27 +302,32 @@ public final class DisplayController: @unchecked Sendable {
             self.pending[key] = clamped
             self.queue.asyncAfter(deadline: .now() + 0.08) {
                 let value = self.pending.removeValue(forKey: key)
-                guard let value, currentGeneration == self.generation else { return }
-                self.apply(value, code: code, identity: identity)
+                guard let value else { return }
+                self.lock.lock()
+                let row = currentGeneration == self.generation ? self.rows.first { $0.id == identity } : nil
+                self.lock.unlock()
+                guard let row, code == 0x10 ? row.controls.brightnessEnabled : row.controls.volumeEnabled else { return }
+                let reply = code == 0x10 ? row.brightness : row.volume
+                guard let reply else { return }
+                self.apply(value, code: code, identity: identity, before: reply, generation: currentGeneration)
             }
         }
     }
 
-    private func apply(_ percent: Double, code: UInt8, identity: String) {
-        guard let channel = channels[identity] else { return }
+    private func apply(_ percent: Double, code: UInt8, identity: String, before: DDC.Reply, generation: Int) {
+        guard let channel = channels[identity], before.maximum > 0 else { return }
         let feature = code == 0x10 ? "brightness" : "volume"
-        let before = code == 0x10 ? rows.first(where: { $0.id == identity })?.brightness : rows.first(where: { $0.id == identity })?.volume
-        guard let before, before.maximum > 0 else { return }
         let target = UInt16((percent * Double(before.maximum) / 100).rounded())
         let sent = channel.write(code, value: target)
         var after = sent ? channel.read(code) : nil
-        var verified = after.map { abs($0.current - Int(target)) <= 1 } ?? false
+        var verified = DDC.confirms(after, target: target, before: before)
         if sent, after != nil, !verified {
             usleep(100_000)
             after = channel.read(code)
-            verified = after.map { abs($0.current - Int(target)) <= 1 } ?? false
+            verified = DDC.confirms(after, target: target, before: before)
         }
         lock.lock()
+        guard self.generation == generation else { lock.unlock(); return }
         var updated = rows
         if verified, let after {
             if let index = updated.firstIndex(where: { $0.id == identity }) {
@@ -345,14 +349,38 @@ public final class DisplayController: @unchecked Sendable {
         }
         self.rows = updated
         lock.unlock()
-        publishRows(updated)
+        persistAndNotify(updated)
     }
 
     // MARK: media keys
+    private func removeMediaKeyTap() {
+        if let eventTap {
+            CGEvent.tapEnable(tap: eventTap, enable: false)
+            if let eventSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), eventSource, .commonModes) }
+            CFMachPortInvalidate(eventTap)
+        }
+        eventTap = nil
+        eventSource = nil
+        consumedKeys.removeAll()
+        lastTapAttempt = 0
+    }
+
     private func refreshSystemControls() {
-        guard running else { return }
+        lock.lock(); let active = running; lock.unlock()
+        guard active else { return }
+        let mapped = snapshot.filter { $0.mappingEnabled && $0.connected && $0.hasDDCRoute }
+        guard !mapped.isEmpty else {
+            if eventTap != nil { removeMediaKeyTap() }
+            nativeSource = 0
+            nativeLevel = -1
+            return
+        }
+        // AX is needed only for the event tap, not for direct DDC or following the
+        // built-in display slider. Never try to install it for an unconfigured control.
+        let canForward = mapped.contains { $0.controls.brightnessEnabled || $0.controls.volumeEnabled } && mediaKeysAuthorized
+        if !canForward, eventTap != nil { removeMediaKeyTap() }
         let now = CFAbsoluteTimeGetCurrent()
-        if eventTap == nil, now - lastTapAttempt >= 2 {
+        if canForward, eventTap == nil, now - lastTapAttempt >= 2 {
             lastTapAttempt = now
             let systemDefined = CGEventType(rawValue: 14)!  // NX_SYSDEFINED
             let mask = CGEventMask(1 << systemDefined.rawValue)
@@ -386,7 +414,7 @@ public final class DisplayController: @unchecked Sendable {
             }
         }
         if source != 0, source == nativeSource, nativeLevel >= 0, abs(level - nativeLevel) > 0.002 {
-            for row in snapshot where row.mappingEnabled && row.brightness != nil {
+            for row in mapped where row.controls.brightnessEnabled {
                 setPercent(Double(level) * 100, code: 0x10, identity: row.id)
             }
         }
@@ -417,12 +445,12 @@ public final class DisplayController: @unchecked Sendable {
     }
 
     private func target(forKey key: Int) -> DisplayRow? {
-        let mapped = snapshot.filter { $0.mappingEnabled }
+        let mapped = snapshot.filter { $0.mappingEnabled && $0.connected && !$0.scanning }
         switch key {
         case 0, 1, 7:
             let audioName = defaultDisplayAudioName()
-            let candidates = mapped.filter { $0.volume != nil && DDC.nameKey($0.name) == DDC.nameKey(audioName) }
-            return candidates.count == 1 ? candidates[0] : (mapped.count == 1 && mapped[0].volume != nil ? mapped[0] : nil)
+            let candidates = mapped.filter { $0.controls.volumeEnabled && DDC.nameKey($0.name) == DDC.nameKey(audioName) }
+            return candidates.count == 1 ? candidates[0] : (mapped.count == 1 && mapped[0].controls.volumeEnabled ? mapped[0] : nil)
         case 2, 3:
             guard nativeSource == 0 else { return nil }
             let mouse = NSEvent.mouseLocation
@@ -433,7 +461,8 @@ public final class DisplayController: @unchecked Sendable {
                 }
                 break
             }
-            return mapped.first { $0.brightness != nil && displayID(for: $0.id) == selected } ?? mapped.first { $0.brightness != nil }
+            return mapped.first { $0.controls.brightnessEnabled && displayID(for: $0.id) == selected }
+                ?? mapped.first { $0.controls.brightnessEnabled }
         default:
             return nil
         }
