@@ -10,20 +10,27 @@ import AppKit
 @MainActor
 enum HarborWashAssets {
     private static var thumbs: [BackgroundWash: NSImage] = [:]
-    /// Strong reference to the wash currently behind the window; everything else is evicted.
-    private static var current: (wash: BackgroundWash, image: NSImage)?
+    /// Full-size artwork, keyed by wash. Bounded by `select(_:)`, which drops every wash that
+    /// is not the one behind the window: a redraw must never re-decode 17 MB, but browsing the
+    /// gallery must not pin all four either.
+    private static var full: [BackgroundWash: NSImage] = [:]
 
-    /// The cached full-size artwork for `wash`, if it is the selected one.
-    static func cachedImage(for wash: BackgroundWash) -> NSImage? {
-        current?.wash == wash ? current?.image : nil
-    }
+    /// The cached full-size artwork for `wash`, if it is resident.
+    static func cachedImage(for wash: BackgroundWash) -> NSImage? { full[wash] }
 
     /// Marks `wash` as the one whose full-size artwork should stay resident.
     static func select(_ wash: BackgroundWash?) {
-        guard let wash else { current = nil; return }
-        if current?.wash == wash { return }
-        guard let image = load(wash) else { current = nil; return }
-        current = (wash, image)
+        if let wash {
+            guard full[wash] == nil else {
+                // Same wash (or already loaded): just drop the others.
+                full = full.filter { $0.key == wash }
+                return
+            }
+            full = [:]
+            if let image = load(wash) { full[wash] = image }
+        } else {
+            full = [:]
+        }
     }
 
     static func image(for wash: BackgroundWash, thumb: Bool = false) -> NSImage? {
@@ -33,10 +40,13 @@ enum HarborWashAssets {
             thumbs[wash] = image
             return image
         }
-        if let cached = cachedImage(for: wash) { return cached }
-        // Not the selected wash: decode without caching, so a stray draw (a transition, a
-        // snapshot) cannot pin another 17 MB for the session.
-        return load(wash)
+        if let cached = full[wash] { return cached }
+        // A transition can briefly draw the outgoing wash; keep it so the frames do not each
+        // pay for a decode. `select(_:)` trims this back to one entry when the switch settles.
+        guard let image = load(wash) else { return nil }
+        full = full.filter { $0.key == wash }
+        full[wash] = image
+        return image
     }
 
     /// True when the bundled artwork is available. `HarborWashArtwork` falls back to the
