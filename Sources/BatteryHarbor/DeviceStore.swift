@@ -150,8 +150,9 @@ enum DeviceOrder {
         if seconds < 90 { return "刚刚" }
         if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
         if seconds < 86_400 { return "\(Int(seconds / 3600)) 小时前" }
-        if seconds < 7 * 86_400 { return "\(Int(seconds / 86_400)) 天前" }
-        return clock.string(from: updated)
+        // Past a week a bare clock time would be a lie (it names no day), so the age
+        // keeps counting instead of switching to a time-only format.
+        return "\(Int(seconds / 86_400)) 天前"
     }
 
     /// What used to be the row's third line, moved to the pointer.
