@@ -146,6 +146,10 @@ elif [[ -z "${signing_identity}" ]]; then
 fi
 [[ -n "${signing_identity}" ]] || signing_identity="-"
 print "Signing with: ${signing_identity}"
+if [[ "${signing_identity}" == "-" && "${RELEASE:-0}" != 1 ]]; then
+  print "Warning: ad-hoc signature — each build gets a new one, so an existing Input Monitoring grant will not apply to it."
+  print "         Install an Apple Development signed build to keep the grant: see CONTRIBUTING.md (本机签名与输入监控授权)."
+fi
 codesign --force --sign "${signing_identity}" --identifier io.github.caigg188.batteryharbor "${bundle}"
 codesign --verify --strict --verbose=2 "${bundle}"
 

@@ -449,7 +449,7 @@ if arguments.contains("--contrast-audit") {
 if arguments.contains("--image-tone") {
     // Diagnostic: which ink would a given wallpaper get?
     let path = argument(after: "--image-tone", fallback: "")
-    guard let image = NSImage(contentsOfFile: path) else {
+    guard FileManager.default.fileExists(atPath: path) else {
         print("cannot read \(path)")
         exit(1)
     }
@@ -796,12 +796,29 @@ if arguments.contains("--request-permissions") {
     print("请在「通用设置 → 权限」按功能分别授权。此命令不再请求权限。")
     exit(64)
 }
+if arguments.contains("--reset-input-monitoring") {
+    // The same repair the UI offers, from a terminal: macOS keeps the grant against the code
+    // signature that asked for it, so a build signed differently stays denied while the switch
+    // in System Settings is still on. Re-request after this to record the running build.
+    let identifier = argument(after: "--identifier", fallback: InputMonitoringAccess.bundleID)
+    let reset = InputMonitoringAccess.reset(identifier: identifier)
+    print("输入监控记录重置\(reset ? "完成" : "失败")：\(identifier)")
+    print("当前进程的授权状态：\(InputMonitoringState(access: IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)))")
+    exit(reset ? 0 : 1)
+}
 if arguments.contains("--diagnose-permissions") {
+    let access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
     let report: [String: Any] = [
         "version": appVersion,
         "accessibilityTrusted": AXIsProcessTrusted(),
-        "inputMonitoringAccess": Int(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent).rawValue),
+        "inputMonitoringAccess": Int(access.rawValue),
+        "inputMonitoringState": String(describing: InputMonitoringState(access: access)),
         "deviceControlAccess": Int(IOHIDCheckAccess(kIOHIDRequestTypePostEvent).rawValue),
+        // A grant is stored against the signature that asked for it. An ad-hoc build gets a
+        // new signature whenever the binary changes, so its grant stops applying after a
+        // rebuild and the app has to ask again — the diagnostics say which case this is.
+        "adHocSigned": InputMonitoringAccess.isAdHocSigned,
+        "bundleID": InputMonitoringAccess.bundleID,
     ]
     let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted])
     print(data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}")

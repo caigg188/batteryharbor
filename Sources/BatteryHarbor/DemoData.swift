@@ -9,6 +9,9 @@ enum DemoData {
     enum Scene: String {
         case full, firstUse = "first-use", noDevices = "no-devices", permissions
         case offlinePanel = "offline-panel", ddcPanel = "ddc-panel", partial
+        /// A denied Input Monitoring grant that belongs to another signature — the state the
+        /// reset suggestion exists for. Only reachable on a real Mac by re-signing the app.
+        case staleRead = "stale-read"
     }
 
     private static let updated = Date()
@@ -147,6 +150,19 @@ enum DemoData {
                 battery(id: "demo:silent-keyboard", kind: .wireless, name: "示例无线键盘", category: "Keyboard",
                         status: "未收到新读数", percent: 12, mapped: false, fresh: false,
                         updated: minutesAgo(32), readIssue: .noResponse),
+            ]
+        case .staleRead:
+            // Denied, and the pane has already been tried: the banner and the settings row
+            // must both offer the reset instead of pointing at that switch again.
+            store.inputAccess = Int(kIOHIDAccessTypeDenied.rawValue)
+            store.needsReadAuthorization = true
+            store.readAuthorizationNeedsReset = true
+            store.displays = displays
+            store.mediaKeysConfigured = true
+            store.wireless = [
+                battery(id: "demo:046d:c548:3", kind: .wireless, name: "PRO X Wireless", category: "Mouse",
+                        status: "需输入监控 · 上次读取 23:07", percent: 94, mapped: false, fresh: false,
+                        updated: minutesAgo(720), readIssue: .inputMonitoringDenied),
             ]
         }
     }

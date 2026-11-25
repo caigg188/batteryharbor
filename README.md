@@ -161,7 +161,8 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 ```sh
 /Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --diagnose-permissions
-# 0 = 已授予，1 = 拒绝，2 = 未确定
+# inputMonitoringAccess: 0 = 已授予，1 = 拒绝，2 = 未确定
+# adHocSigned: 当前构建是否为临时签名
 ```
 
 ## 权限
@@ -173,7 +174,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 | 蓝牙 | 扫描 BLE 电量 | 读取 Battery Service |
 | 登录项 | 打开「登录时启动」 | `SMAppService` 注册 |
 
-> TCC 记录绑定签名身份；重新构建后可能要重新授权。
+> 系统把「输入监控」记录绑在**索取授权的那份代码签名**上。用临时签名构建的版本只要重新构建，签名就变了：系统设置里的开关还是打开的，应用却依然被拒绝。这时在「通用设置 → 权限 → 输入监控」点「**重置并重新授权…**」，或运行 `BatteryHarbor --reset-input-monitoring`——它只删除本应用自己的那条记录，再重新授权一次即可。`./build.sh` 在本机存在 Apple Development 证书时会优先用它签名，就是为了让这份授权跨构建保留。
 
 ## 真机测试
 

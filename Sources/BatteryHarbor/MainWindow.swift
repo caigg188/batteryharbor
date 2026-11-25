@@ -718,10 +718,15 @@ private struct HarborInputMonitoringNotice: View {
     var body: some View {
         if store.needsReadAuthorization {
             let denied = store.inputMonitoringState == .denied
+            let needsReset = store.readAuthorizationNeedsReset
             HarborFeatureNotice(symbol: "exclamationmark.shield", tint: .harborAmberText,
                                 title: denied ? "输入监控授权被拒绝" : "2.4G 电量读取需要输入监控权限",
-                                detail: "此权限仅用于读取 2.4G 接收器电量，不影响蓝牙电量读取。") {
-                if denied {
+                                detail: needsReset
+                                    ? "如果系统设置里已经打开开关，说明那条记录属于另一个版本签名，对这个构建无效。重置后会重新请求一次授权。"
+                                    : "此权限仅用于读取 2.4G 接收器电量，不影响蓝牙电量读取。") {
+                if needsReset {
+                    HarborNextStepButton(title: "重置并重新授权", palette: palette) { store.resetReadAuthorization() }
+                } else if denied {
                     HarborNextStepButton(title: "打开输入监控设置", palette: palette) { store.authorizeRead() }
                 } else {
                     Button("授权读取…") { store.authorizeRead() }

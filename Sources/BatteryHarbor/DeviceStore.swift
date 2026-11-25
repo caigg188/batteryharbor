@@ -180,6 +180,9 @@ final class DeviceStore: ObservableObject {
     @Published var needsReadAuthorization = false
     @Published var needsShortcutAuthorization = false
     @Published var inputAccess = 0
+    /// The user granted Input Monitoring and this build is still denied, so the stored record
+    /// belongs to another signature. Recomputed on every reload; see `InputMonitoringRepair`.
+    @Published var readAuthorizationNeedsReset = false
     @Published var bluetoothScanState: BluetoothScanState = .notDetermined
     @Published var mediaKeysAuthorized = false
     @Published var mediaKeysConfigured = false
@@ -202,6 +205,8 @@ final class DeviceStore: ObservableObject {
     private let isDemo: Bool
     private var timer: Timer?
     private var appleCancellable: AnyCancellable?
+    /// When the app last sent the user to the Input Monitoring pane.
+    private var readSettingsVisitedAt: Date?
 
     init(engine: BatteryEngine, displayController: DisplayController, bluetoothBattery: BluetoothBattery) {
         self.engine = engine
@@ -253,6 +258,11 @@ final class DeviceStore: ObservableObject {
         assign(\.bluetooth, bluetooth)
         assign(\.needsReadAuthorization, engine.needsInputMonitoring)
         assign(\.inputAccess, Int(engine.hidAccess.rawValue))
+        // Reads the value just assigned, so the hint below follows the engine's latest sample.
+        let access = inputMonitoringState
+        if access == .granted { readSettingsVisitedAt = nil }
+        assign(\.readAuthorizationNeedsReset,
+               InputMonitoringRepair.needsReset(state: access, visitedAt: readSettingsVisitedAt, now: Date()))
         let accessibility = displayController.mediaKeysAuthorized
         assign(\.mediaKeysAuthorized, accessibility)
         assign(\.mediaKeysConfigured, displays.contains { $0.mapped })
@@ -519,16 +529,49 @@ final class DeviceStore: ObservableObject {
         guard let engine else { return }
         switch InputMonitoringState(access: IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) {
         case .granted:
+            readSettingsVisitedAt = nil
             engine.kick()
         case .notDetermined:
-            if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) { engine.kick() }
-        case .denied:
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
-                NSWorkspace.shared.open(url)
+            // A refused request can no longer prompt, so opening the pane is the only move
+            // left; without it the button would look like it did nothing at all.
+            if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) {
+                readSettingsVisitedAt = nil
+                engine.kick()
+            } else {
+                openReadSettings()
             }
+        case .denied:
+            // A switch is there and it is not applying to this build, so after the user has
+            // had time to try it the UI stops pointing at the pane and offers the reset.
+            readSettingsVisitedAt = Date()
+            openReadSettings()
         }
         reload()
     }
+
+    /// Deletes the record and asks again. This is the only way out of a grant that belongs to
+    /// a previous signature: the switch in System Settings stays on, but it describes a build
+    /// that is not this one, so toggling it can never take effect.
+    func resetReadAuthorization() {
+        guard let engine else { return }
+        readSettingsVisitedAt = nil          // the next record will describe this build
+        let reset = InputMonitoringAccess.reset()
+        if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) {
+            engine.kick()
+        } else if reset {
+            // The record is fresh now, so the switch works and only needs to be turned on.
+            // Opening the pane here is a normal request, not a suspicion of a stale record.
+            openReadSettings()
+        }
+        reload()
+    }
+
+    private func openReadSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func activateBluetooth() {
         guard let bluetoothBattery else { return }
         if bluetoothBattery.scanState == .notDetermined { bluetoothBattery.start() }

@@ -816,19 +816,30 @@ struct HarborGeneralPage: View {
 
     private var inputMonitoringPermission: some View {
         let state = store.inputMonitoringState
+        let needsReset = store.readAuthorizationNeedsReset
         let badge: (text: String, tint: Color, symbol: String)
         switch state {
         case .granted: badge = ("已授权", .harborGreen, "checkmark.shield.fill")
         case .denied: badge = ("已拒绝", .harborAmberText, "exclamationmark.shield")
         case .notDetermined: badge = ("尚未授权", HarborColor.secondary, "shield")
         }
-        return permissionRow(title: "输入监控", detail: "用于读取 2.4G 接收器电量，不影响蓝牙电量读取。",
-                             symbol: badge.symbol, status: badge.text, tint: badge.tint) {
+        // The app cannot see whether the switch is on, only that this build is denied after
+        // the user was sent there. Say what that would mean instead of asserting it.
+        let detail = needsReset
+            ? "如果系统设置里已经打开开关，说明那条记录属于另一个版本签名，对这个构建无效。重置后会重新请求一次授权。"
+            : "用于读取 2.4G 接收器电量，不影响蓝牙电量读取。"
+        return permissionRow(title: "输入监控", detail: detail, symbol: badge.symbol,
+                             status: badge.text, tint: badge.tint) {
             switch state {
             case .granted:
                 EmptyView()
             case .denied:
-                HarborNextStepButton(title: "打开输入监控设置", palette: appearance.palette) { store.authorizeRead() }
+                if needsReset {
+                    Button("重置并重新授权…") { store.resetReadAuthorization() }
+                        .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 26))
+                } else {
+                    HarborNextStepButton(title: "打开输入监控设置", palette: appearance.palette) { store.authorizeRead() }
+                }
             case .notDetermined:
                 Button("授权读取…") { store.authorizeRead() }
                     .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 26))

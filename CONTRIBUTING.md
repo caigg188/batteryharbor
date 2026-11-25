@@ -80,6 +80,25 @@ macOS CI 在三个 runner 上跑同一套步骤：`macos-26`（arm64）、`macos
 
 发布候选（`RELEASE=1 ./package-swift.sh`）构建 **universal**（`arm64` + `x86_64`）并在打包前校验切片的 lipo 结果；日常 `./build.sh` 仍只出本机架构，构建更快。用 `ARCHS="arm64 x86_64"` 可以强制任一模式。
 
+### 本机签名与输入监控授权
+
+系统把「输入监控」的授权记录绑在**索取授权的那份代码签名**上。本项目在 CI 与发布候选里固定用临时签名（`CODE_SIGN_IDENTITY=-`），那是为了在没有证书的环境里也能产包；本地 `./build.sh` 则在本机存在 Apple Development 证书时优先用它签名，否则每次构建都会换一份签名，导致系统设置里的开关还开着、应用却仍然被拒绝。
+
+判断当前是不是这种状态：
+
+```sh
+build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --diagnose-permissions
+# "inputMonitoringState": denied 且 "adHocSigned": true 基本就是记录属于旧构建
+```
+
+修复只需要删掉本应用自己的那条记录再重新授权——应用内「通用设置 → 权限 → 输入监控 → 重置并重新授权…」，或：
+
+```sh
+/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --reset-input-monitoring
+```
+
+`tccutil reset` 只作用于本 bundle id，不需要 `sudo`，也不会碰其他应用的授权。应用会在把用户送去设置面板、回来仍然是「已拒绝」之后才提示这一步，见 `InputMonitoringRepair`。
+
 只在了解影响、允许访问外设和系统电池菜单的测试机上，显式运行宿主集成测试：
 
 ```sh
@@ -94,6 +113,7 @@ BATTERYHARBOR_RUN_MACOS_INTEGRATION_TESTS=1 swift test
 APP=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 "$APP" --snapshot-demo first-use.png --scene first-use
 "$APP" --snapshot-demo permissions.png --scene permissions --section general
+"$APP" --snapshot-demo stale-read.png --scene stale-read --section general   # 授权属于旧签名时的提示与「重置并重新授权」
 "$APP" --snapshot-panel-demo offline.png --scene offline-panel
 "$APP" --snapshot-panel-demo records.png --scene offline-panel --show-offline-records
 "$APP" --snapshot-panel-demo ddc.png --scene ddc-panel

@@ -1054,6 +1054,7 @@ struct HarborSettingsSectionLabel: View {
 
 /// Applies a pinned appearance to the whole app; `system` hands it back to macOS.
 enum AppearanceModeApplier {
+    @MainActor
     static func apply(_ mode: AppearanceMode) {
         NSApp.appearance = mode.nsAppearance
     }

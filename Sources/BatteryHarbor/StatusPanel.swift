@@ -350,7 +350,10 @@ struct StatusPanel: View {
     }
 
     private func permissionHint(forRead: Bool) -> some View {
-        HStack(spacing: 7) {
+        // The pane cannot help while the stored record describes another signature, so after
+        // the user has been there and back the panel offers the reset instead.
+        let needsReset = forRead && store.readAuthorizationNeedsReset
+        return HStack(spacing: 7) {
             Image(systemName: "exclamationmark.shield")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color.harborAmber)
@@ -360,10 +363,11 @@ struct StatusPanel: View {
                 .foregroundStyle(HarborColor.secondary)
             Spacer()
             panelButton(forRead ? .read : .shortcuts, action: {
-                if forRead { store.authorizeRead() }
+                if needsReset { store.resetReadAuthorization() }
+                else if forRead { store.authorizeRead() }
                 else { store.authorizeShortcut() }
             }) {
-                Text(forRead ? "授权" : "设置")
+                Text(needsReset ? "重新授权" : (forRead ? "授权" : "设置"))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(HarborColor.ink)
                     .padding(.horizontal, 9)
@@ -371,7 +375,8 @@ struct StatusPanel: View {
                     .background(RoundedRectangle(cornerRadius: 6).fill(HarborColor.surface.opacity(0.62)))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(HarborColor.hairline, lineWidth: 0.8))
             }
-            .accessibilityLabel(forRead ? "授权输入监控" : "打开辅助功能权限设置")
+            .accessibilityLabel(needsReset ? "删除旧授权并重新授权"
+                                 : forRead ? "授权输入监控" : "打开辅助功能权限设置")
         }
         .padding(.horizontal, 9)
         .frame(height: PanelMetrics.permissionHeight)
