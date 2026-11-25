@@ -211,6 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private var panelController: StatusPanelController!
     private var timer: Timer?
+    private var stallWatchdog: DispatchSourceTimer?
+    private var cycleStart = Date()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -268,6 +270,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 FileHandle.standardError.write("window shown=\(self?.window?.isVisible ?? false) section=\(section.rawValue)\n".data(using: .utf8)!)
             }
         }
+        if CommandLine.arguments.contains("--page-cycle") {
+            runPageCycle(interval: Double(argument(after: "--page-cycle", fallback: "")) ?? 1.6)
+        }
+    }
+
+    /// Motion harness: walks the sidebar through real selection changes so a screen
+    /// recording can be compared frame by frame. The walk starts when the gate file
+    /// appears, so the recording and the interaction share a clock. Dev-only, like the
+    /// snapshot flags.
+    private func runPageCycle(interval: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.showWindow(section: .overview)
+            self?.waitForCycleGate(interval: interval, tries: 0)
+        }
+    }
+
+    private func waitForCycleGate(interval: TimeInterval, tries: Int) {
+        let gate = ProcessInfo.processInfo.environment["HARBOR_CYCLE_GATE"]
+            ?? "/tmp/batteryharbor-page-cycle"
+        guard tries < 600 else { return }
+        guard FileManager.default.fileExists(atPath: gate) else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.waitForCycleGate(interval: interval, tries: tries + 1)
+            }
+            return
+        }
+        // One beat after the gate so the first recorded frame is the resting page.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.runCycleSteps(interval: interval)
+        }
+    }
+
+    private func runCycleSteps(interval: TimeInterval) {
+        cycleStart = Date()
+        startMainThreadWatchdog()
+        let groups = store.groups(for: appearance.grouping)
+        var steps: [(MainSection, DeviceGroupKey?)] = [(.displays, nil)]
+        for group in groups.prefix(2) {
+            let section: MainSection = group.isDisplay ? .displays : .devices
+            steps.append((section, group.isDisplay ? nil : group.key))
+        }
+        steps.append(contentsOf: [(.appearance, nil), (.general, nil), (.overview, nil)])
+        let start = Date()
+        for (index, step) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * interval) {
+                let elapsed = Date().timeIntervalSince(start)
+                // Same transaction the sidebar's own selection uses, so the pill
+                // animates exactly as it does for a click.
+                withAnimation(HarborMotion.selection) {
+                    self.router.section = step.0
+                    self.router.group = step.1
+                }
+                let stamp = String(format: "page-cycle %d %@ t=%.3f\n", index,
+                                   step.0.rawValue, elapsed)
+                FileHandle.standardError.write(stamp.data(using: .utf8)!)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(steps.count) * interval + 1.2) {
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// Reports main-thread stalls: a background tick posts to the main queue every 8 ms and
+    /// measures how late it lands. A page switch that blocks layout shows up here as one wide
+    /// stall, which is what starves the transition of frames.
+    private func startMainThreadWatchdog() {
+        let origin = cycleStart
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "harbor.stall"))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(8))
+        timer.setEventHandler {
+            let intended = Date()
+            DispatchQueue.main.async {
+                let late = Date().timeIntervalSince(intended)
+                if late > 0.030 {
+                    let stamp = String(format: "stall %4.0f ms t=%.2f\n", late * 1000,
+                                       Date().timeIntervalSince(origin))
+                    FileHandle.standardError.write(stamp.data(using: .utf8)!)
+                }
+            }
+        }
+        timer.resume()
+        stallWatchdog = timer
     }
 
     func applicationWillTerminate(_ notification: Notification) {

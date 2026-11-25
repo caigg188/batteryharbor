@@ -125,6 +125,16 @@ APP=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 "$APP" --contrast-audit
 ```
 
+页面切换的动效单独验证：`--page-cycle` 让应用自己按侧栏顺序换节，`/tmp/batteryharbor-page-cycle` 出现后才开始，每步在 stderr 打印时间戳和超过 30ms 的主线程停顿：
+
+```sh
+"$APP" --page-cycle 1.8 &
+sleep 4 && touch /tmp/batteryharbor-page-cycle
+screencapture -V 12 -R 339,63,1183,743 cycle.mov   # 另开终端录屏
+```
+
+录制约 30fps，够判断两件事：切换是不是**一帧切完**，以及中段有没有**亮度凹陷**（两页同时半透明时背景会透出来）。正常结果是单帧跳变、凹陷为 0。
+
 可加 `--dark` 复核深色；`no-devices` 用于真正空态，`partial` 用于部分读数（缓存不会被当作当前值）。没有图形会话时加 `--offscreen`：复用同一 SwiftUI 页面，静态绘制玻璃和滑块，不验证原生窗口、键盘或真机。实机复核时，分别检查按需权限、Tab / Esc 和 DDC 写入回读。
 
 ## 代码约定
