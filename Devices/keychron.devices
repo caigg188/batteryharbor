@@ -11,7 +11,7 @@ Protocol               = keychronLink
 Name                   = Keychron Link 键盘
 Category               = Keyboard
 InputReports           = 0
-Verified               = model:"Keychron K3 Max Link"; fixture:keychronLinkPush
+Verified               = model:"Keychron K3 Max Link"; test:testKeychronLink
 Note                   = Reader keeps the channel open for pushed reports.
 
 [keychron.ultralink]

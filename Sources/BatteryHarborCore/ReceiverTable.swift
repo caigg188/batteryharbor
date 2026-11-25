@@ -1,6 +1,34 @@
 import Foundation
 
 /// One HID interface as reported by IOKit.
+/// The parts of one HID element that the battery lookup needs, materialised so tests can build
+/// them without IOKit and so the lookup does not re-parse the descriptor by hand.
+///
+/// macOS has already parsed the report descriptor into a tree; `IOHIDDeviceCopyMatchingElements`
+/// works on an unopened device, which is what lets the app inspect a receiver without ever
+/// opening one it cannot identify.
+public struct HIDElementInfo: Equatable, Sendable {
+    public var usagePage: UInt16
+    public var usage: UInt16
+    public var reportID: UInt8
+    /// Bits per element.
+    public var reportSize: Int
+    public var reportCount: Int
+    public var logicalMinimum: Int
+    public var logicalMaximum: Int
+    public var isFeature: Bool
+
+    public init(usagePage: UInt16, usage: UInt16, reportID: UInt8 = 0,
+                reportSize: Int = 8, reportCount: Int = 1,
+                logicalMinimum: Int = 0, logicalMaximum: Int = 100,
+                isFeature: Bool = true) {
+        self.usagePage = usagePage; self.usage = usage; self.reportID = reportID
+        self.reportSize = reportSize; self.reportCount = reportCount
+        self.logicalMinimum = logicalMinimum; self.logicalMaximum = logicalMaximum
+        self.isFeature = isFeature
+    }
+}
+
 public struct HIDDeviceInfo: Equatable, Sendable {
     public var vendorID: UInt16
     public var productID: UInt16
@@ -11,13 +39,18 @@ public struct HIDDeviceInfo: Equatable, Sendable {
     public var locationID: UInt32
     public var interfaceNumber: Int?
     public var reportDescriptor: Data
+    /// Feature elements that could carry a standard battery level, if the caller supplied
+    /// them. Empty means "not inspected", and the standard-HID fallback then declines instead
+    /// of guessing from the raw descriptor.
+    public var batteryElements: [HIDElementInfo]
 
     public var isUSB: Bool { transport == "USB" }
     public var physicalID: String { String(format: "%04x:%04x:%u", vendorID, productID, locationID) }
 
     public init(vendorID: UInt16, productID: UInt16, product: String?, transport: String = "USB",
                 usagePage: UInt16, usage: UInt16, locationID: UInt32 = 0,
-                interfaceNumber: Int? = nil, reportDescriptor: Data = Data()) {
+                interfaceNumber: Int? = nil, reportDescriptor: Data = Data(),
+                batteryElements: [HIDElementInfo] = []) {
         self.vendorID = vendorID
         self.productID = productID
         self.product = product
@@ -27,6 +60,7 @@ public struct HIDDeviceInfo: Equatable, Sendable {
         self.locationID = locationID
         self.interfaceNumber = interfaceNumber
         self.reportDescriptor = reportDescriptor
+        self.batteryElements = batteryElements
     }
 }
 
@@ -110,13 +144,13 @@ public enum ReceiverTable {
         return standardProfile(device)
     }
 
-    /// Last resort: the descriptor itself declares a standard battery usage. This covers
-    /// receivers whose vendor frame nobody has mapped, without accepting them by brand.
-    /// Top-level mouse/keyboard input collections are skipped so we never open the HID that
-    /// drives the pointer, and known wired-only devices stay out (see `looksLikeReceiver`).
+    /// Last resort: the device itself declares a standard battery usage. This covers receivers
+    /// whose vendor frame nobody has mapped, without accepting them by brand. Top-level
+    /// mouse/keyboard input collections are skipped so we never open the HID that drives the
+    /// pointer, and known wired-only devices stay out (see `looksLikeReceiver`).
     private static func standardProfile(_ device: HIDDeviceInfo) -> ReceiverProfile? {
         guard device.isUSB, device.usagePage >= 0xff00 || device.usagePage == 0x0006 else { return nil }
-        guard let field = StandardBattery.field(in: device.reportDescriptor) else { return nil }
+        guard let field = StandardBattery.field(from: device.batteryElements) else { return nil }
         let category = standardCategory(device)
         let name = device.product?.isEmpty == false ? device.product! : "USB Receiver"
         return ReceiverProfile(kind: .standardHID, name: name, category: category, standard: field)

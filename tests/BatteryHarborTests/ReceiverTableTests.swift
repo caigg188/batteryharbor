@@ -7,10 +7,12 @@ import XCTest
 final class ReceiverTableTests: XCTestCase {
     private func device(vendor: UInt16, product: UInt16, name: String?, transport: String = "USB",
                         page: UInt16, usage: UInt16, location: UInt32 = 0x00110000,
-                        interface: Int? = 1, descriptor: Data = Data()) -> HIDDeviceInfo {
+                        interface: Int? = 1, descriptor: Data = Data(),
+                        elements: [HIDElementInfo] = []) -> HIDDeviceInfo {
         HIDDeviceInfo(vendorID: vendor, productID: product, product: name, transport: transport,
                       usagePage: page, usage: usage, locationID: location,
-                      interfaceNumber: interface, reportDescriptor: descriptor)
+                      interfaceNumber: interface, reportDescriptor: descriptor,
+                      batteryElements: elements)
     }
 
     func testLogitechReceiverMatchesOnlyOverUSB() {
@@ -124,7 +126,8 @@ final class ReceiverTableTests: XCTestCase {
             0x26, 0x64, 0x00, 0x09, 0x20, 0xB1, 0x02, 0xC0,
         ])
         let dongle = device(vendor: 0x1234, product: 0x5678, name: "Wireless Dongle",
-                            page: 0xff00, usage: 1, descriptor: descriptor)
+                            page: 0xff00, usage: 1, descriptor: descriptor,
+                            elements: [HIDElementInfo(usagePage: 0x0006, usage: 0x0020, reportID: 0x0B)])
         let profile = ReceiverTable.profile(for: dongle)
         XCTAssertEqual(profile?.kind, .standardHID)
         XCTAssertEqual(profile?.standard?.reportID, 0x0B)

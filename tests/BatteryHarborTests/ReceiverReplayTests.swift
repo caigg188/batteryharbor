@@ -15,10 +15,21 @@ final class ReceiverReplayTests: XCTestCase {
         return Data(descriptor + [0xc0])
     }
 
-    private func endpoint(descriptor: Data, channel: ReplayReceiverChannel) -> ReceiverEndpoint {
+    /// The element tree macOS would report for `standardDescriptor`. The reader uses elements
+    /// rather than parsing the descriptor, so fixtures must carry both.
+    private func standardElements(reportID: UInt8 = 0x0b, logicalMin: Int = 0, logicalMax: Int = 100,
+                                  page: UInt16 = 0x06, usage: UInt16 = 0x20) -> [HIDElementInfo] {
+        [HIDElementInfo(usagePage: page, usage: usage, reportID: reportID,
+                        logicalMinimum: logicalMin, logicalMaximum: logicalMax)]
+    }
+
+    private func endpoint(descriptor: Data, channel: ReplayReceiverChannel,
+                          elements: [HIDElementInfo]? = nil) -> ReceiverEndpoint {
         ReceiverEndpoint(info: HIDDeviceInfo(vendorID: 0x1234, productID: 0x5678, product: "Fixture dongle",
                                             usagePage: 0xff00, usage: 1, locationID: 10,
-                                            reportDescriptor: descriptor), makeChannel: { channel })
+                                            reportDescriptor: descriptor,
+                                            batteryElements: elements ?? standardElements()),
+                         makeChannel: { channel })
     }
 
     private func engine(for receiver: ReceiverEndpoint, clock: ReplayReceiverClock) -> BatteryEngine {
@@ -98,7 +109,9 @@ final class ReceiverReplayTests: XCTestCase {
     func testUnnumberedReportScalesAgainstTheDeclaredMaximum() {
         let channel = ReplayReceiverChannel()
         channel.featureReadResponse = { _, _ in Data([100]) }
-        let receiver = endpoint(descriptor: standardDescriptor(reportID: 0, logicalMax: 200), channel: channel)
+        let receiver = endpoint(descriptor: standardDescriptor(reportID: 0, logicalMax: 200),
+                                channel: channel,
+                                elements: standardElements(reportID: 0, logicalMax: 200))
         let engine = engine(for: receiver, clock: ReplayReceiverClock())
 
         engine.pollOnce()
@@ -108,7 +121,7 @@ final class ReceiverReplayTests: XCTestCase {
     }
 
     func testRelativeStateOfChargeIsARecognizedPercentUsage() {
-        let field = StandardBattery.field(in: standardDescriptor(page: 0x85, usage: 0x64))
+        let field = StandardBattery.field(from: standardElements(page: 0x85, usage: 0x64))
         XCTAssertEqual(field?.label, "Relative State of Charge")
     }
 
@@ -124,6 +137,7 @@ final class ReceiverReplayTests: XCTestCase {
             standardInfo.usage = 1
             standardInfo.interfaceNumber = 1
             standardInfo.reportDescriptor = standardDescriptor()
+            standardInfo.batteryElements = standardElements()
             XCTAssertEqual(ReceiverTable.kind(for: vendorInfo), .pmo)
             XCTAssertEqual(ReceiverTable.kind(for: standardInfo), .standardHID)
             let first = ReceiverEndpoint(info: vendorInfo, makeChannel: { vendor })
@@ -148,6 +162,8 @@ final class ReceiverReplayTests: XCTestCase {
         var unknownInfo = supported.info
         unknownInfo.locationID += 1
         unknownInfo.reportDescriptor = standardDescriptor(extraFeature: true)
+        // A second constant byte shares the report, so no single element holds the level.
+        unknownInfo.batteryElements = []
         let unknownChannel = ReplayReceiverChannel()
         let unknown = ReceiverEndpoint(info: unknownInfo, makeChannel: { unknownChannel })
         let source = ReceiverSource(enumerate: { [supported, unknown] }, inputAccess: { kIOHIDAccessTypeGranted })
@@ -176,7 +192,7 @@ final class ReceiverReplayTests: XCTestCase {
         ]
         for descriptor in descriptors {
             let channel = ReplayReceiverChannel()
-            let receiver = endpoint(descriptor: descriptor, channel: channel)
+            let receiver = endpoint(descriptor: descriptor, channel: channel, elements: [])
             XCTAssertEqual(ReceiverTable.kind(for: receiver.info), .none)
 
             let engine = engine(for: receiver, clock: ReplayReceiverClock())

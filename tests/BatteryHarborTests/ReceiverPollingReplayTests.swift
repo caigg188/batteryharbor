@@ -19,9 +19,12 @@ final class ReceiverPollingReplayTests: XCTestCase {
         let descriptor = Data([0x06, 0x00, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x06, 0x06, 0x00,
                                0x85, 0x0b, 0x75, 0x08, 0x95, 1, 0x15, 0, 0x26, 100, 0,
                                0x09, 0x20, 0xb1, 0x02, 0xc0])
+        let elements = [HIDElementInfo(usagePage: 0x0006, usage: 0x0020, reportID: 0x0b,
+                                       logicalMaximum: 100)]
         return ReceiverEndpoint(info: HIDDeviceInfo(vendorID: 0x1234, productID: 0x5678, product: "Fixture dongle",
                                                     usagePage: 0xff00, usage: 1, locationID: 10,
-                                                    reportDescriptor: descriptor), makeChannel: { channel })
+                                                    reportDescriptor: descriptor,
+                                                    batteryElements: elements), makeChannel: { channel })
     }
 
     private func logitechReceiver(_ channel: ReplayReceiverChannel, productID: UInt16 = 0xc52b,

@@ -42,8 +42,37 @@ public enum HIDEnumerator {
             usage: (value(kIOHIDPrimaryUsageKey) as? NSNumber)?.uint16Value ?? 0,
             locationID: (value(kIOHIDLocationIDKey) as? NSNumber)?.uint32Value ?? 0,
             interfaceNumber: (interface as? NSNumber)?.intValue,
-            reportDescriptor: value(kIOHIDReportDescriptorKey) as? Data ?? Data()
+            reportDescriptor: value(kIOHIDReportDescriptorKey) as? Data ?? Data(),
+            batteryElements: batteryElements(of: device)
         )
+    }
+
+    /// Asks IOKit for the Feature elements that could be a standard battery level. The matching
+    /// dictionary keeps this cheap: a receiver can expose thousands of elements, and rebuilding
+    /// the list every ten seconds must not cost more than a couple of lookups.
+    ///
+    /// The device does not need to be open, so this stays inside the rule that the app never
+    /// opens an interface it cannot identify.
+    static func batteryElements(of device: IOHIDDevice) -> [HIDElementInfo] {
+        let matching: [String: Any] = [
+            kIOHIDElementTypeKey: kIOHIDElementTypeFeature,
+            kIOHIDElementUsagePageKey: StandardBattery.usages.map { NSNumber(value: $0.page) }
+        ]
+        guard let elements = IOHIDDeviceCopyMatchingElements(device, matching as CFDictionary, 0)
+                as? [IOHIDElement] else { return [] }
+        return elements.compactMap { element in
+            let size = Int(IOHIDElementGetReportSize(element))
+            let count = Int(IOHIDElementGetReportCount(element))
+            let minimum = IOHIDElementGetLogicalMin(element)
+            let maximum = IOHIDElementGetLogicalMax(element)
+            return HIDElementInfo(usagePage: UInt16(truncatingIfNeeded: IOHIDElementGetUsagePage(element)),
+                                  usage: UInt16(truncatingIfNeeded: IOHIDElementGetUsage(element)),
+                                  reportID: UInt8(truncatingIfNeeded: IOHIDElementGetReportID(element)),
+                                  reportSize: size, reportCount: count,
+                                  logicalMinimum: Int(truncatingIfNeeded: minimum),
+                                  logicalMaximum: Int(truncatingIfNeeded: maximum),
+                                  isFeature: true)
+        }
     }
 }
 

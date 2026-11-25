@@ -20,7 +20,7 @@ Name                   = {product|Logitech Receiver}
 Category               = Mouse
 Slots                  = 6
 InputReports           = 0x10, 0x11
-Verified               = code:ReceiverTable.profile named-receiver branch; fixture:logitechBoltSweep
+Verified               = code:ReceiverTable.profile named-receiver branch; test:testLogitechBattery, test:testKnownLogitechReceiverIDsNeedTheHidppCollection
 Note                   = Product-name rule; kept because Bolt/Unifying strings vary by locale.
 
 [logitech.superstrike]
@@ -46,4 +46,4 @@ Name                   = {product|Logitech Receiver}
 Category               = Mouse
 Slots                  = 6
 InputReports           = 0x10, 0x11
-Verified               = model:"MX Master 3S + Bolt"; fixture:logitechBoltSweep
+Verified               = model:"MX Master 3S + Bolt"; test:testLogitechBattery, test:testKnownLogitechReceiverIDsNeedTheHidppCollection

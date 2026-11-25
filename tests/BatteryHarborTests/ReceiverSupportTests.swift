@@ -8,6 +8,10 @@ final class ReceiverSupportTests: XCTestCase {
     private let standardDescriptor = Data([0x06, 0, 0xff, 0x09, 1, 0xa1, 1, 0x06, 6, 0,
                                           0x85, 0x0b, 0x75, 8, 0x95, 1, 0x15, 0, 0x26, 100, 0,
                                           0x09, 0x20, 0xb1, 2, 0xc0])
+    /// The element tree macOS reports for `standardDescriptor`; the standard-HID path reads
+    /// elements rather than parsing the descriptor.
+    private let standardElements = [HIDElementInfo(usagePage: 0x0006, usage: 0x0020,
+                                                   reportID: 0x0b, logicalMaximum: 100)]
     private let logitechDescriptor = Data([0x06, 0, 0xff, 0x09, 1, 0xa1, 1, 0x85, 0x10,
                                           0x75, 8, 0x95, 6, 0x09, 1, 0x91, 2, 0x09, 1, 0x81, 2, 0xc0])
     private let model = "1234:5678"
@@ -22,7 +26,8 @@ final class ReceiverSupportTests: XCTestCase {
                           }) -> ReceiverEndpoint {
         ReceiverEndpoint(info: HIDDeviceInfo(vendorID: vendor, productID: product, product: name, transport: transport,
                                              usagePage: usagePage, usage: usage, locationID: location ?? fakeLocation,
-                                             interfaceNumber: interface, reportDescriptor: descriptor ?? standardDescriptor),
+                                             interfaceNumber: interface, reportDescriptor: descriptor ?? standardDescriptor,
+                                             batteryElements: descriptor == nil ? standardElements : []),
                          generation: 712_345_678_901, makeChannel: makeChannel)
     }
 

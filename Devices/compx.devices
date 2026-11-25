@@ -133,4 +133,4 @@ Protocol               = compx
 Name                   = ATK A9 Pro / 8K dongle
 Category               = Mouse
 InputReports           = 8
-Verified               = model:"ATK A9 Pro"; fixture:compxOnlineThenBattery
+Verified               = model:"ATK A9 Pro"; test:testCompx

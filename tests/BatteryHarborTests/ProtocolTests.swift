@@ -411,32 +411,60 @@ final class ProtocolTests: XCTestCase {
                && ASUS.pairedKeyboard(nil, reportID: 1) == nil, "protocol decoders reject missing data")
     }
 
-    /// A descriptor that declares Battery Strength (0x0006/0x0020) as a one-byte feature field
-    /// under report id 0x0B. This is the "standard HID battery" path: no vendor protocol at all.
-    func testStandardBatteryDescriptorParsing() {
-        let descriptor = Data([
-            0x06, 0x06, 0x00,   // Usage Page (Generic Device Controls 0x0006)
-            0x09, 0x20,         // Usage (Battery Strength 0x0020)
-            0xA1, 0x01,         // Collection (Application)
-            0x85, 0x0B,         //   Report ID (11)
-            0x75, 0x08,         //   Report Size (8)
-            0x95, 0x01,         //   Report Count (1)
-            0x15, 0x00,         //   Logical Minimum (0)
-            0x26, 0x64, 0x00,   //   Logical Maximum (100)
-            0x09, 0x20,         //   Usage (Battery Strength)
-            0xB1, 0x02,         //   Feature (Data,Var,Abs)
-            0xC0,               // End Collection
+    /// macOS parses the report descriptor into an element tree, so the standard-HID path reads
+    /// elements instead of re-implementing item parsing. These pin the selection rules.
+    func testStandardBatteryFieldSelection() {
+        let field = StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0006, usage: 0x0020, reportID: 0x0B,
+                           logicalMinimum: 0, logicalMaximum: 100)
         ])
-        let field = StandardBattery.field(in: descriptor)
         expect(field?.usagePage == 0x0006 && field?.usage == 0x0020, "Battery Strength usage found")
         expect(field?.reportID == 0x0B, "report id carried through")
         expect(field?.logicalMax == 100 && field?.isFeature == true, "logical max and Feature flag")
         expect(field?.label == "Battery Strength", "human label resolved")
 
-        expect(StandardBattery.field(in: Data()) == nil, "empty descriptor has no field")
-        expect(StandardBattery.field(in: Data([0xFE])) == nil, "long-item prefix is refused")
-        expect(StandardBattery.field(in: Data([0x06, 0x01, 0x00, 0x09, 0x02, 0xB1, 0x02])) == nil,
-               "a non-battery usage is not a battery field")
+        expect(StandardBattery.field(from: []) == nil, "no elements has no field")
+        expect(StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0001, usage: 0x0002)
+        ]) == nil, "a non-battery usage is not a battery field")
+        // Two different battery usages in one device: which byte is the level is ambiguous.
+        expect(StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0006, usage: 0x0020),
+            HIDElementInfo(usagePage: 0x0085, usage: 0x0064)
+        ]) == nil, "ambiguous battery fields are declined rather than guessed")
+        // An Input report element is not readable through the Feature transport.
+        expect(StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0006, usage: 0x0020, isFeature: false)
+        ]) == nil, "only Feature fields are read")
+        // A field that shares its report with other elements cannot be read byte-wise.
+        expect(StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0006, usage: 0x0020, reportCount: 2)
+        ]) == nil, "a multi-element field is not a single byte")
+    }
+
+    /// Two coverage holes the hand-written descriptor parser had: a field wider than 8 bits,
+    /// and a logical range that does not start at zero. Both occur on real receivers.
+    func testStandardBatteryAcceptsWideAndOffsetRanges() {
+        let wide = StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0006, usage: 0x0020, reportSize: 16,
+                           logicalMinimum: 0, logicalMaximum: 1000)
+        ])
+        expect(wide?.reportSize == 16 && wide?.byteCount == 2, "16-bit field accepted")
+        expect(StandardBattery.percent(raw: 500, logicalMax: 1000) == 50, "0…1000 scales")
+
+        let offset = StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0006, usage: 0x0020,
+                           logicalMinimum: 20, logicalMaximum: 80)
+        ])
+        expect(offset?.logicalMin == 20, "non-zero logical minimum kept")
+        expect(StandardBattery.percent(raw: 20, logicalMin: 20, logicalMax: 80) == 0, "range floor is 0%")
+        expect(StandardBattery.percent(raw: 80, logicalMin: 20, logicalMax: 80) == 100, "range ceiling is 100%")
+        expect(StandardBattery.percent(raw: 50, logicalMin: 20, logicalMax: 80) == 50, "midpoint maps to 50%")
+        expect(StandardBattery.percent(raw: 19, logicalMin: 20, logicalMax: 80) == nil, "below the range refused")
+
+        expect(StandardBattery.field(from: [
+            HIDElementInfo(usagePage: 0x0006, usage: 0x0020, reportSize: 24)
+        ]) == nil, "a 24-bit field is not readable through this transport")
     }
 
     func testStandardBatteryPercentScaling() {
@@ -446,6 +474,7 @@ final class ProtocolTests: XCTestCase {
         expect(StandardBattery.percent(raw: 255, logicalMax: 255) == 100, "full 0-255")
         expect(StandardBattery.percent(raw: 101, logicalMax: 100) == nil, "above logical max refused")
         expect(StandardBattery.percent(raw: 5, logicalMax: 8) == 63, "8-step device scales")
+        expect(StandardBattery.percent(raw: 0, logicalMax: 0) == nil, "empty range refused")
     }
 
     /// Logitech 0x1004/0x1000 status: 1/2/4 are charging, 3 is full, 5..7 are error states

@@ -55,7 +55,10 @@ final class FeatureAvailabilityTests: XCTestCase {
                                0x85, 0x0b, 0x75, 8, 0x95, 1, 0x15, 0, 0x26, 100, 0,
                                0x09, 0x20, 0xb1, 2, 0xc0])
         let info = HIDDeviceInfo(vendorID: 0x1234, productID: 0x5678, product: "Fixture Receiver",
-                                 usagePage: 0xff00, usage: 1, locationID: 10, reportDescriptor: descriptor)
+                                 usagePage: 0xff00, usage: 1, locationID: 10, reportDescriptor: descriptor,
+                                 batteryElements: [HIDElementInfo(usagePage: 0x0006, usage: 0x0020,
+                                                                  reportID: 0x0b,
+                                                                  logicalMaximum: 100)])
         let endpoint = ReceiverEndpoint(info: info) { channel }
         var replies = true
         channel.featureReadResponse = { _, _ in replies ? Data([0x0b, 71]) : nil }

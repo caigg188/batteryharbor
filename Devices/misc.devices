@@ -74,7 +74,7 @@ Protocol               = pmo
 Name                   = PMO80 键盘
 Category               = Keyboard
 InputReports           = 0
-Verified               = model:"PMO80"; fixture:pmoSession
+Verified               = model:"PMO80"; test:testPMO80Battery
 Note                   = Session protocol: start, query, finish. Budget minimum is enforced in the engine.
 
 [steelseries.aerox-3]

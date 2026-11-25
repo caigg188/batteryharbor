@@ -56,4 +56,4 @@ Protocol               = qhw
 Name                   = MCHOSE K87 V3
 Category               = Keyboard
 InputReports           = 0x4d
-Verified               = model:"MCHOSE K87 V3"; fixture:qhwK87Frame
+Verified               = model:"MCHOSE K87 V3"; test:testQHW

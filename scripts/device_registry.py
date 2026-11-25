@@ -151,6 +151,16 @@ class RegistryError(Exception):
     pass
 
 
+def known_tests() -> set[str]:
+    """Every `func test…` in the test target. Citations are checked against this so a record
+    cannot claim evidence that does not exist -- the first draft of the table cited seven
+    fixtures that were all invented, which is exactly the failure this closes."""
+    names: set[str] = set()
+    for path in (ROOT / "tests").rglob("*.swift"):
+        names.update(re.findall(r"\bfunc (test[A-Za-z0-9_]*)", path.read_text(encoding="utf-8")))
+    return names
+
+
 def error(record: Record, message: str) -> RegistryError:
     return RegistryError(f"{record.source}:{record.line}: [{record.id}] {message}")
 
@@ -186,6 +196,7 @@ def parse_file(path: pathlib.Path) -> list[Record]:
 def validate(records: list[Record]) -> None:
     seen: set[str] = set()
     ids = {record.id for record in records}
+    tests = known_tests()
     for record in records:
         if record.id in seen:
             raise error(record, "duplicate record id")
@@ -193,8 +204,16 @@ def validate(records: list[Record]) -> None:
 
         if not record.match_usb and "MatchProduct" not in record.values:
             raise error(record, "a rule needs MatchUsb or MatchProduct, or it matches anything")
-        if record.one("Verified") is None:
-            raise error(record, "Verified is required: say which hardware and fixture proved this")
+        verified = record.one("Verified")
+        if verified is None:
+            raise error(record, "Verified is required: say which hardware and test proved this")
+        for cited in re.findall(r"\btest:([A-Za-z0-9_]+)", verified):
+            if cited not in tests:
+                raise error(record, f"Verified cites test '{cited}', which does not exist")
+        if "test:" in verified and not re.search(r"\btest:[A-Za-z0-9_]+", verified):
+            raise error(record, "Verified has an empty test: citation")
+        if not re.search(r"\b(test|code|model):", verified):
+            raise error(record, "Verified must cite test:<name>, model:<hardware> or code:<source>")
         if record.role not in ROLES:
             raise error(record, f"Role must be one of {sorted(ROLES)}")
         if record.role == "peer" and record.one("Name") is not None:
@@ -411,7 +430,7 @@ def main() -> int:
         return 1
 
     text = emit(records)
-    with_fixture = sum(1 for r in records if "fixture:" in (r.one("Verified") or ""))
+    with_test = sum(1 for r in records if "test:" in (r.one("Verified") or ""))
     current = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else ""
     if args.check:
         if current != text:
@@ -419,7 +438,7 @@ def main() -> int:
                   file=sys.stderr)
             return 1
         print(f"{len(records)} records valid, generated file up to date "
-              f"({with_fixture}/{len(records)} cite a replay fixture)")
+              f"({with_test}/{len(records)} cite a test; the rest cite code: or model:)")
         return 0
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)

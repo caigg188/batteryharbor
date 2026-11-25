@@ -7,10 +7,12 @@ import XCTest
 final class RegistryDecisionTests: XCTestCase {
     private func device(vendor: UInt16, product: UInt16, name: String?, transport: String = "USB",
                         page: UInt16, usage: UInt16, location: UInt32 = 0x00110000,
-                        interface: Int? = 1, descriptor: Data = Data()) -> HIDDeviceInfo {
+                        interface: Int? = 1, descriptor: Data = Data(),
+                        elements: [HIDElementInfo] = []) -> HIDDeviceInfo {
         HIDDeviceInfo(vendorID: vendor, productID: product, product: name, transport: transport,
                       usagePage: page, usage: usage, locationID: location,
-                      interfaceNumber: interface, reportDescriptor: descriptor)
+                      interfaceNumber: interface, reportDescriptor: descriptor,
+                      batteryElements: elements)
     }
 
     /// Descriptors with the shapes the table asks for. Built by hand so the test does not
@@ -168,7 +170,8 @@ final class RegistryDecisionTests: XCTestCase {
                              0x06, 0x06, 0x00, 0x09, 0x20, 0x15, 0x00, 0x25, 0x64,
                              0x75, 0x08, 0x95, 0x01, 0xb1, 0x02, 0xc0])
         cases.append(("standard hid", device(vendor: 0x1234, product: 0x5678, name: "Generic Receiver",
-                                             page: 0xff00, usage: 1, descriptor: standard)))
+                                             page: 0xff00, usage: 1, descriptor: standard,
+                                             elements: [HIDElementInfo(usagePage: 0x0006, usage: 0x0020)])))
         cases.append(("unknown vendor", device(vendor: 0x9999, product: 0x0001, name: "Mystery",
                                                page: 0xff00, usage: 1)))
         return cases

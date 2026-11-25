@@ -426,124 +426,81 @@ public enum StandardBattery {
         public var label: String
         public var reportID: UInt8
         public var logicalMax: Int
+        /// Fields are not required to start at zero; a 0…1000 or a 20…80 range both occur.
+        public var logicalMin: Int
+        /// 8 or 16. The transport reads whole bytes, so this decides the payload size.
+        public var reportSize: Int
         public var isFeature: Bool
 
         public init(usagePage: UInt16, usage: UInt16, label: String, reportID: UInt8,
-                    logicalMax: Int, isFeature: Bool) {
+                    logicalMax: Int, logicalMin: Int = 0, reportSize: Int = 8,
+                    isFeature: Bool) {
             self.usagePage = usagePage; self.usage = usage; self.label = label
-            self.reportID = reportID; self.logicalMax = logicalMax; self.isFeature = isFeature
+            self.reportID = reportID; self.logicalMax = logicalMax
+            self.logicalMin = logicalMin; self.reportSize = reportSize; self.isFeature = isFeature
         }
+
+        /// Bytes this field occupies inside its Feature report.
+        var byteCount: Int { reportSize / 8 }
     }
 
     public static func label(page: UInt16, usage: UInt16) -> String? {
         usages.first { $0.page == page && $0.usage == usage }?.label
     }
 
-    public static func percent(raw: Int, logicalMax: Int) -> Int? {
-        guard (1...255).contains(logicalMax), (0...logicalMax).contains(raw) else { return nil }
-        return Int((Double(raw) / Double(logicalMax) * 100).rounded())
+    /// Maps a raw field value through its declared logical range. A range that does not start
+    /// at zero is honoured rather than rejected, and there is no 8-bit ceiling: a device that
+    /// reports 0…1000 is scaled like any other.
+    public static func percent(raw: Int, logicalMin: Int = 0, logicalMax: Int) -> Int? {
+        guard logicalMax > logicalMin, raw >= logicalMin, raw <= logicalMax else { return nil }
+        let span = Double(logicalMax - logicalMin)
+        return Int(((Double(raw - logicalMin) / span) * 100).rounded())
     }
 
     /// A numbered report includes its ID before the one-byte Feature payload. Do not
     /// treat a truncated response containing only the ID as a battery reading.
     static func read(_ field: Field, from channel: any ReceiverChannel) -> BatteryReading? {
         guard field.isFeature else { return nil }
-        let byteCount = field.reportID == 0 ? 1 : 2
+        // A numbered report carries its ID first; the value follows in little-endian byte order.
+        let idBytes = field.reportID == 0 ? 0 : 1
+        let byteCount = idBytes + field.byteCount
         guard let report = channel.readFeatureReport(reportID: field.reportID, byteCount: byteCount),
-              report.count == byteCount, field.reportID == 0 || report.first == field.reportID,
-              let raw = report.last, let percent = percent(raw: Int(raw), logicalMax: field.logicalMax) else { return nil }
+              report.count == byteCount, field.reportID == 0 || report.first == field.reportID else { return nil }
+        let payload = [UInt8](report.dropFirst(idBytes))
+        guard payload.count == field.byteCount else { return nil }
+        var raw = 0
+        for (index, byte) in payload.enumerated() { raw |= Int(byte) << (8 * index) }
+        guard let percent = percent(raw: raw, logicalMin: field.logicalMin,
+                                    logicalMax: field.logicalMax) else { return nil }
         return BatteryReading(percent: percent)
     }
 
-    /// Only accept one unambiguous battery byte occupying its entire Feature payload.
-    /// A matching usage alone is insufficient if sibling fields share that report.
-    public static func field(in descriptor: Data?) -> Field? {
-        guard let descriptor, !descriptor.isEmpty else { return nil }
-        struct Globals {
-            var page = 0, minimum = 0, maximum = 0, size = 0, count = 0
-            var reportID: UInt8 = 0
+    /// Only accept one unambiguous battery field occupying its entire Feature payload.
+    ///
+    /// macOS has already parsed the report descriptor, so this reads the element tree instead
+    /// of re-implementing item parsing. That also removes two coverage holes the hand-written
+    /// parser had: a field wider than 8 bits, and a logical range that does not start at zero.
+    public static func field(from elements: [HIDElementInfo]) -> Field? {
+        // Prefer the documented order: Battery Strength first, then Relative State of Charge.
+        // More than one candidate means the device is ambiguous about which byte is the level,
+        // and guessing is worse than declining.
+        var candidates: [(Field, Int)] = []
+        for element in elements where element.isFeature {
+            guard let label = label(page: element.usagePage, usage: element.usage),
+                  element.reportCount == 1,
+                  // The payload is one Feature report; a wider field than the report cannot be
+                  // read by the transport this fallback uses.
+                  element.reportSize == 8 || element.reportSize == 16,
+                  element.logicalMaximum > element.logicalMinimum else { continue }
+            let field = Field(usagePage: element.usagePage, usage: element.usage, label: label,
+                              reportID: element.reportID, logicalMax: element.logicalMaximum,
+                              logicalMin: element.logicalMinimum, reportSize: element.reportSize,
+                              isFeature: true)
+            let priority = usages.firstIndex { $0.page == element.usagePage && $0.usage == element.usage } ?? usages.count
+            candidates.append((field, priority))
         }
-        let bytes = [UInt8](descriptor)
-        var index = 0
-        var globals = Globals()
-        var stack: [Globals] = []
-        var localUsage: (page: UInt16, id: UInt16)?
-        var ambiguousUsage = false
-        var collectionDepth = 0
-        var declaresReportID = false
-        var hasUnnumberedReport = false
-        var battery: Field?
-
-        while index < bytes.count {
-            let prefix = bytes[index]; index += 1
-            if prefix == 0xfe { return nil }
-            var length = Int(prefix & 3)
-            if length == 3 { length = 4 }
-            if length > bytes.count - index { return nil }
-            var value = 0
-            for offset in 0..<length { value |= Int(bytes[index + offset]) << (8 * offset) }
-            index += length
-            let type = (prefix >> 2) & 3
-            let tag = prefix >> 4
-
-            if type == 1 {  // Global item
-                switch tag {
-                case 0: globals.page = value
-                case 1: globals.minimum = value   // we support only zero, even for signed fields
-                case 2: globals.maximum = value
-                case 7: globals.size = value
-                case 8:
-                    guard length == 1, (1...255).contains(value) else { return nil }
-                    globals.reportID = UInt8(value)
-                    declaresReportID = true
-                case 9: globals.count = value
-                case 10:
-                    guard stack.count < 16 else { return nil }
-                    stack.append(globals)
-                case 11:
-                    guard let restored = stack.popLast() else { return nil }
-                    globals = restored
-                default: break
-                }
-            } else if type == 2 {  // Local item
-                switch tag {
-                case 0:
-                    let page = length == 4 ? value >> 16 : globals.page
-                    if localUsage != nil || !(0...65535).contains(page) { ambiguousUsage = true }
-                    localUsage = (UInt16(truncatingIfNeeded: page), UInt16(truncatingIfNeeded: value))
-                case 1, 2, 10: ambiguousUsage = true  // ranges and branches are not a single usage
-                default: break
-                }
-            } else if type == 0 {  // Main item
-                switch tag {
-                case 8, 9, 11:  // Input, Output, Feature
-                    guard collectionDepth > 0 else { return nil }
-                    if globals.reportID == 0 { hasUnnumberedReport = true }
-                case 10:  // Collection
-                    guard length == 1, collectionDepth < 16 else { return nil }
-                    collectionDepth += 1
-                case 12:  // End Collection
-                    guard length == 0, collectionDepth > 0 else { return nil }
-                    collectionDepth -= 1
-                default: break
-                }
-                // Feature; Data, Variable, Absolute, not Buffered Bytes.
-                if tag == 11, value & 0x107 == 0x002, !ambiguousUsage,
-                   globals.size == 8, globals.count == 1, globals.minimum == 0,
-                   (1...255).contains(globals.maximum), let usage = localUsage,
-                   let label = label(page: usage.page, usage: usage.id) {
-                    guard battery == nil else { return nil }
-                    battery = Field(usagePage: usage.page, usage: usage.id, label: label,
-                                    reportID: globals.reportID, logicalMax: globals.maximum, isFeature: true)
-                }
-                localUsage = nil
-                ambiguousUsage = false
-            }
-        }
-        guard stack.isEmpty, collectionDepth == 0, !(declaresReportID && hasUnnumberedReport),
-              let battery, HIDReportMatcher.matches(descriptor, reportID: battery.reportID,
-                                                     mainTag: 11, payloadLength: 1) else { return nil }
-        return battery
+        guard candidates.count == 1 else { return nil }
+        return candidates[0].0
     }
 }
 
