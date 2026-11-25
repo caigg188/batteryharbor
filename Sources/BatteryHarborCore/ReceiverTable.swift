@@ -136,8 +136,9 @@ public enum ReceiverTable {
         return false
     }
 
-    /// The device table decides. `legacyProfile` below is the previous hand-written chain,
-    /// kept until the equivalence test proves the registry reproduces it.
+    /// The compiled device table decides; `standardHID` is the fallback for devices that
+    /// declare a standard battery usage instead of a vendor frame. The hand-written if chain
+    /// this replaced was deleted once a 41-device equivalence run matched it exactly.
     public static func profile(for device: HIDDeviceInfo) -> ReceiverProfile? {
         guard device.isUSB else { return nil }
         if let profile = DeviceRegistry.decide(for: device).profile { return profile }

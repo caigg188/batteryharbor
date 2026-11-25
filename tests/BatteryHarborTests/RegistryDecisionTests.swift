@@ -266,6 +266,34 @@ final class RegistryDecisionTests: XCTestCase {
         }
     }
 
+    /// Product-name matching decides whether a rule fires, so its edge cases are pinned here:
+    /// a pattern without `*` must equal the whole string, and a pattern with `*` must anchor
+    /// where it says it does.
+    func testProductGlobSemantics() {
+        let cases: [(pattern: String, text: String, matches: Bool)] = [
+            ("*receiver*", "USB Receiver", true),
+            ("*receiver*", "2.4G RECEIVER", true),
+            ("*receiver*", "Logitech Wireless", false),
+            ("*S99*", "VGN S99 2.4G Dongle", true),
+            ("*S99*", "VGN K99", false),
+            ("MCHOSE K87 V3 2.4G", "mchose k87 v3 2.4g", true),
+            ("MCHOSE K87 V3 2.4G", "MCHOSE K87 V3 2.4G Extra", false),
+            ("MCHOSE K87 V3 2.4G", "MCHOSE K87 V3", false),
+            ("receiver", "my receiver", false),
+            ("*receiver", "USB receiver", true),
+            ("*receiver", "receiver X", false),
+            ("receiver*", "receiver X", true),
+            ("receiver*", "USB receiver", false),
+            ("*", "anything", true),
+            ("a*b*c", "axxbyyc", true),
+            ("a*b*c", "axxcyy", false),
+        ]
+        for item in cases {
+            XCTAssertEqual(MatchSpec.glob(item.pattern, matches: item.text), item.matches,
+                           "glob(\(item.pattern), \(item.text))")
+        }
+    }
+
     /// `decide` explains itself: a rejected rule reports the first unmet requirement, which is
     /// what `--probe decide` prints.
     func testDecisionExplainsWhyADeviceWasRejected() {

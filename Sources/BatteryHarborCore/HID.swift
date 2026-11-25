@@ -47,20 +47,23 @@ public enum HIDEnumerator {
         )
     }
 
-    /// Asks IOKit for the Feature elements that could be a standard battery level. The matching
-    /// dictionary keeps this cheap: a receiver can expose thousands of elements, and rebuilding
-    /// the list every ten seconds must not cost more than a couple of lookups.
+    /// Asks IOKit for the Feature elements that could be a standard battery level.
+    ///
+    /// The filter is the element *type* only, and the usage pages are matched in Swift. An
+    /// interface can expose thousands of elements (8977 on one receiver here) and this runs
+    /// every ten seconds, so asking for features alone keeps it to a handful; asking with an
+    /// array of usage pages would rely on the matching dictionary accepting arrays, which is
+    /// not worth the doubt when the page check is one comparison.
     ///
     /// The device does not need to be open, so this stays inside the rule that the app never
     /// opens an interface it cannot identify.
     static func batteryElements(of device: IOHIDDevice) -> [HIDElementInfo] {
-        let matching: [String: Any] = [
-            kIOHIDElementTypeKey: kIOHIDElementTypeFeature,
-            kIOHIDElementUsagePageKey: StandardBattery.usages.map { NSNumber(value: $0.page) }
-        ]
+        let matching: [String: Any] = [kIOHIDElementTypeKey: kIOHIDElementTypeFeature]
         guard let elements = IOHIDDeviceCopyMatchingElements(device, matching as CFDictionary, 0)
                 as? [IOHIDElement] else { return [] }
-        return elements.compactMap { element in
+        let pages = Set(StandardBattery.usages.map(\.page))
+        return elements.filter { pages.contains(UInt16(truncatingIfNeeded: IOHIDElementGetUsagePage($0))) }
+            .map { element in
             let size = Int(IOHIDElementGetReportSize(element))
             let count = Int(IOHIDElementGetReportCount(element))
             let minimum = IOHIDElementGetLogicalMin(element)

@@ -202,7 +202,16 @@ def validate(records: list[Record]) -> None:
             raise error(record, "duplicate record id")
         seen.add(record.id)
 
-        if not record.match_usb and "MatchProduct" not in record.values:
+        # A wildcard product ID and an explicit one on the same vendor are contradictory:
+        # the record would match everything and nothing at once. Reject it as data.
+        usb = record.match_usb
+        for vid in {v for v, _ in usb}:
+            wildcard = any(p is None for v, p in usb if v == vid)
+            exact = any(p is not None for v, p in usb if v == vid)
+            if wildcard and exact:
+                raise error(record, f"MatchUsb mixes a wildcard and explicit product IDs for "
+                                    f"vendor {vid:04x}; use one or the other")
+        if not usb and "MatchProduct" not in record.values:
             raise error(record, "a rule needs MatchUsb or MatchProduct, or it matches anything")
         verified = record.one("Verified")
         if verified is None:

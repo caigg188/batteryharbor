@@ -95,9 +95,7 @@ public struct MatchSpec: Sendable, Equatable {
         if !vids.isEmpty, !vids.contains(device.vendorID) {
             return "MatchUsb: vendor \(hex4(device.vendorID)) not in \(vids.map(hex4).joined(separator: ","))"
         }
-        if anyPID {
-            if pids.contains(device.productID) { return "MatchUsb: product should not be listed with a wildcard" }
-        } else if !pids.isEmpty, !pids.contains(device.productID) {
+        if !anyPID, !pids.isEmpty, !pids.contains(device.productID) {
             return "MatchUsb: product \(hex4(device.productID)) not in \(pids.map(hex4).joined(separator: ","))"
         }
         if let usagePage, usagePage != device.usagePage {
