@@ -129,8 +129,40 @@ enum DeviceOrder {
         }
     }
 
-    /// Receiver/host connection and the device's own radio are two different things.
-    /// Cached levels are shown as history even when the peripheral's link is confirmed.
+    /// The one status line a device row carries. The read time folds into it rather than
+    /// taking a third line: "上次电量" already sits next to the number on the right, so a
+    /// separate detail line repeated the same fact twice in a 56pt row.
+    static func rowStatus(_ device: UIDevice) -> String? {
+        // A row that is reading normally says nothing. The number beside it is the whole
+        // message, and "已连接"/"已映射" were either self-evident from the section or
+        // already drawn by the mapping badge. Only a row that cannot read earns a line.
+        guard let offline = offlineState(device) else { return nil }
+        guard let updated = device.updated else { return offline.status }
+        return "\(offline.status) · \(clock.string(from: updated)) 读取"
+    }
+
+    /// How old the number beside it is, in as few characters as possible. A healthy row
+    /// carries this instead of a sentence: it is the one thing the percentage cannot say
+    /// by itself, and it stays short enough to sit on a 10pt line.
+    static func freshness(_ device: UIDevice, now: Date = Date()) -> String? {
+        guard let updated = device.updated else { return nil }
+        let seconds = max(0, now.timeIntervalSince(updated))
+        if seconds < 90 { return "刚刚" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
+        if seconds < 86_400 { return "\(Int(seconds / 3600)) 小时前" }
+        if seconds < 7 * 86_400 { return "\(Int(seconds / 86_400)) 天前" }
+        return clock.string(from: updated)
+    }
+
+    /// What used to be the row's third line, moved to the pointer.
+    static func rowHelp(_ device: UIDevice) -> String {
+        if let offline = offlineState(device) {
+            return "当前没有实时读数，显示的是上一次电量。\(offline.detail)。设备重新上线后会自动更新。"
+        }
+        if let detail = device.batteryDetail { return detail }
+        return "\(device.caption)。点刷新按钮可重新读取。"
+    }
+
     static func offlineState(_ device: UIDevice) -> (status: String, detail: String, compact: String)? {
         guard device.kind != .display, device.currentBatteryPercent == nil else { return nil }
         if let batteryDetail = device.batteryDetail {

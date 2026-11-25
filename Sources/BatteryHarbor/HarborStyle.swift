@@ -125,37 +125,16 @@ struct HarborDDCSlider: View {
 /// A small, shared motion vocabulary. macOS animates its own chrome at 0.25s, so the
 /// value changes land there; hover has to be quicker than the rest, and selection moves
 /// keep a short spring so they still feel physical.
+///
+/// There is deliberately no "page transition" token. Switching sections is navigation:
+/// the sidebar pill carries the movement, the page itself arrives at once. Anything
+/// applied to the whole page — a fade, a rise, a lens blur — has to composite two
+/// material-heavy pages at the same time, which is what made the old swap flicker.
 enum HarborMotion {
     static let hover = Animation.easeOut(duration: 0.16)
     static let value = Animation.easeInOut(duration: 0.25)
     static let selection = Animation.spring(response: 0.26, dampingFraction: 0.90)
     static let list = Animation.spring(response: 0.26, dampingFraction: 0.90)
-    /// Whole-page swaps: a gentle rise + fade, never a hard cut.
-    static let page = Animation.spring(response: 0.30, dampingFraction: 0.92)
-}
-
-private struct HarborPageAppear: ViewModifier {
-    let progress: Double
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(progress)
-            .offset(y: (1 - progress) * 14)
-            .blur(radius: (1 - progress) * 2.5)
-    }
-}
-
-extension AnyTransition {
-    /// The M-A page swap: new page rises into place through a short lens blur while
-    /// the outgoing page simply fades. No horizontal slide, which keeps the sidebar
-    /// visually anchored.
-    static var harborPage: AnyTransition {
-        .asymmetric(
-            insertion: .modifier(active: HarborPageAppear(progress: 0),
-                                 identity: HarborPageAppear(progress: 1)),
-            removal: .opacity
-        )
-    }
 }
 
 // MARK: - Aurora
@@ -634,6 +613,48 @@ struct HarborSwitch: View {
     }
 }
 
+/// Detail on demand: a 16pt ⓘ that explains itself in a native popover.
+///
+/// The page-level rule this belongs to: a row says what it is and offers its control. The
+/// reason, the caveat or the tradeoff lives one click away, not as a permanent grey
+/// paragraph under every control. Warnings that need attention never move here — they stay
+/// inline and amber.
+struct HarborInfoButton: View {
+    let title: String
+    let message: String
+    var symbol = "info.circle"
+    var width: CGFloat = 264
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(HarborColor.tertiary)
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(HarborColor.ink)
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(HarborColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(1.5)
+            }
+            .padding(12)
+            .frame(width: width, alignment: .leading)
+        }
+        .accessibilityLabel(title)
+        .accessibilityHint(message)
+    }
+}
+
 // MARK: - Section
 
 struct HarborSectionHeader<Trailing: View>: View {
@@ -981,10 +1002,15 @@ struct HarborSettingsGroup<Content: View>: View {
 
 struct HarborSettingsRow<Trailing: View>: View {
     let title: String
+    /// Only for text a person must read to use the row correctly: a state the control
+    /// cannot show (waiting for approval) or a warning. An explanation of how the setting
+    /// works belongs in `help`, which costs no vertical space.
     var detail: String? = nil
     /// Warnings (a permission that was denied, a login item the system refuses) read in
     /// amber; ordinary explanations stay tertiary.
     var detailTint: Color? = nil
+    /// Detail on demand for a row that needs no permanent second line.
+    var help: String? = nil
     var symbol: String? = nil
     var tint: Color = HarborColor.tertiary
     @ViewBuilder var trailing: () -> Trailing
@@ -1014,7 +1040,8 @@ struct HarborSettingsRow<Trailing: View>: View {
             trailing()
         }
         .padding(.horizontal, 14)
-        .frame(minHeight: HarborType.rowHeight)
+        .frame(minHeight: detail == nil ? 44 : HarborType.rowHeight)
+        .help(help ?? "")
     }
 }
 

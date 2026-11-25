@@ -23,7 +23,6 @@ struct MainWindowView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
     @ObservedObject var router: AppRouter
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -45,9 +44,18 @@ struct MainWindowView: View {
                     } else {
                         headerScrim
                     }
+                    // Sections swap in one transaction: the old page leaves as the new one
+                    // is committed, so no two pages are ever composited together. The
+                    // movement belongs to the sidebar pill, not to the page.
+                    //
+                    // `.identity` is load-bearing, not decoration. `withAnimation` around
+                    // the selection (which is what makes the pill slide) would otherwise
+                    // apply SwiftUI's default cross-fade to the incoming page, and a
+                    // half-faded page lets the wallpaper through: the window visibly
+                    // brightens and dims mid-switch.
                     page
                         .id(pageID)
-                        .transition(reduceMotion ? .opacity : .harborPage)
+                        .transition(.identity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -60,10 +68,8 @@ struct MainWindowView: View {
             // Only device pages depend on the grouping; changing it from Settings keeps
             // the user where they are.
             if router.section == .devices || router.section == .displays {
-                withAnimation(HarborMotion.page) {
-                    router.group = nil
-                    router.section = .overview
-                }
+                router.group = nil
+                router.section = .overview
             }
         }
     }
@@ -299,16 +305,19 @@ struct HarborSidebar: View {
         }
     }
 
+    /// The selection pill is the only thing that travels between sections, so the
+    /// animation wraps the navigation and nothing else: the page itself is swapped in the
+    /// same transaction and is never faded, slid or blurred.
     private func select(_ section: MainSection) {
         guard router.section != section || router.group != nil else { return }
-        withAnimation(HarborMotion.page) {
+        withAnimation(HarborMotion.selection) {
             router.group = nil
             router.section = section
         }
     }
 
     private func select(_ group: DeviceGroup) {
-        withAnimation(HarborMotion.page) {
+        withAnimation(HarborMotion.selection) {
             if group.isDisplay {
                 router.group = nil
                 router.section = .displays
@@ -647,26 +656,26 @@ struct HarborBluetoothFeature {
         switch state {
         case .notDetermined:
             return Self(badge: "尚未授权",
-                        notice: Notice(title: "蓝牙尚未授权", detail: "允许后可读取蓝牙设备电量，不影响 2.4G 电量读取。"),
+                        notice: Notice(title: "蓝牙尚未授权", detail: "用于读取蓝牙设备的电量。"),
                         action: .activate)
         case .denied:
             return Self(badge: "已拒绝", tint: .harborAmberText,
                         notice: Notice(title: "蓝牙授权被拒绝",
-                                       detail: "请在「系统设置 → 隐私与安全性 → 蓝牙」中允许 BatteryHarbor 使用蓝牙。"),
+                                       detail: "在系统设置的「隐私与安全性 → 蓝牙」中允许本应用。"),
                         action: .privacySettings)
         case .restricted:
             return Self(badge: "受系统限制", tint: .harborAmberText,
-                        notice: Notice(title: "蓝牙访问受系统限制", detail: "系统当前不允许读取蓝牙设备电量，2.4G 电量读取不受影响。"))
+                        notice: Notice(title: "蓝牙访问受系统限制", detail: "系统当前不允许读取蓝牙设备电量。"))
         case .poweredOff:
             return Self(badge: "蓝牙已关闭",
-                        notice: Notice(title: "蓝牙已关闭", detail: "在「系统设置 → 蓝牙」中打开蓝牙后，即可重新读取设备电量。"),
+                        notice: Notice(title: "蓝牙已关闭", detail: "打开蓝牙后即可重新读取电量。"),
                         action: .bluetoothSettings)
         case .unsupported:
             return Self(badge: "不可用",
                         notice: Notice(title: "此 Mac 不支持低功耗蓝牙", detail: "无法通过低功耗蓝牙读取设备电量。"))
         case .initializing:
             return Self(badge: "准备中",
-                        notice: Notice(title: "正在准备蓝牙", detail: "正在等待系统准备蓝牙设备电量读取。"))
+                        notice: Notice(title: "正在准备蓝牙", detail: "正在等待系统就绪。"))
         case .ready:
             return Self(badge: "已授权", tint: .harborGreen)
         }
@@ -722,8 +731,8 @@ private struct HarborInputMonitoringNotice: View {
             HarborFeatureNotice(symbol: "exclamationmark.shield", tint: .harborAmberText,
                                 title: denied ? "输入监控授权被拒绝" : "2.4G 电量读取需要输入监控权限",
                                 detail: needsReset
-                                    ? "如果系统设置里已经打开开关，说明那条记录属于另一个版本签名，对这个构建无效。重置后会重新请求一次授权。"
-                                    : "此权限仅用于读取 2.4G 接收器电量，不影响蓝牙电量读取。") {
+                                    ? "系统设置里已打开开关仍未生效？重置后重新请求一次授权。"
+                                    : "仅用于读取 2.4G 接收器电量。") {
                 if needsReset {
                     HarborNextStepButton(title: "重置并重新授权", palette: palette) { store.resetReadAuthorization() }
                 } else if denied {
@@ -746,7 +755,7 @@ private struct HarborMediaKeysNotice: View {
         if store.needsShortcutAuthorization {
             HarborFeatureNotice(symbol: "keyboard", tint: .harborAmberText,
                                 title: "媒体键需要辅助功能权限",
-                                detail: "用于将亮度键和音量键转发到外接显示器。手动滑块不需要此权限。") {
+                                detail: "把亮度键与音量键转发给外接显示器。") {
                 Button("授权快捷键…") { store.authorizeShortcut() }
                     .buttonStyle(HarborPrimaryButtonStyle(tint: palette.selectionFill(for: scheme), height: 27))
             }
@@ -874,10 +883,8 @@ struct HarborDeviceGroupPage: View {
                                      title: "分组已为空",
                                      detail: "设备断开或移除后，这个分组会自动隐藏；回到概览可以查看其他分组。")
                     Button("返回概览") {
-                        withAnimation(HarborMotion.page) {
-                            router.section = .overview
-                            router.group = nil
-                        }
+                        router.section = .overview
+                        router.group = nil
                     }
                         .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 28))
                 }
@@ -918,21 +925,11 @@ struct HarborDeviceGroupPage: View {
         ForEach(DeviceOrder.sorted(store.displays)) { device in
             HarborDisplayCard(store: store, device: device, palette: appearance.palette)
         }
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "info.circle")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(appearance.palette.accent)
-            Text("显示器需要在 OSD 菜单中开启 DDC/CI，并优先直连 HDMI / DisplayPort / USB-C。写入失败或回读不一致时，对应滑块会自动停用。")
-                .font(HarborType.rowDetail)
-                .foregroundStyle(HarborColor.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .harborCard(radius: 14)
+        HarborDDCFootnote(palette: appearance.palette)
     }
 
     private func subtitle(_ group: DeviceGroup) -> String {
-        if group.isDisplay { return "DDC/CI 硬件控制，亮度与音量回读确认" }
+        if group.isDisplay { return "亮度与音量，直接写入显示器" }
         let devices = store.devices(in: group.key)
         let mapped = store.mappedCount(in: devices)
         switch group.key {
@@ -943,13 +940,35 @@ struct HarborDeviceGroupPage: View {
         case .category:
             return "\(group.count) 台\(group.title) · \(mapped) 台映射到系统电量"
         case .display:
-            return "DDC/CI 硬件控制，亮度与音量回读确认"
+            return "亮度与音量，直接写入显示器"
         }
     }
 
     private func isBluetooth(_ key: DeviceGroupKey) -> Bool {
         if case .bluetooth = key { return true }
         return false
+    }
+}
+
+/// One line instead of a paragraph: what to check, with the reasoning one click away.
+/// DDC/CI advice only matters when a control is actually unavailable, and by then the
+/// card itself says which control and why.
+struct HarborDDCFootnote: View {
+    let palette: ThemePalette
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("控制不可用？先在显示器 OSD 中开启 DDC/CI")
+                .font(HarborType.caption)
+                .foregroundStyle(HarborColor.secondary)
+            HarborInfoButton(
+                title: "关于 DDC/CI",
+                message: "显示器需要在自身的 OSD 菜单中开启 DDC/CI 才能接受亮度与音量写入，并优先使用 HDMI、DisplayPort 或 USB-C 直连。\n\n写入失败或回读值与设定值不一致时，对应的滑块会自动停用，避免显示出与实际不符的数值。")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 34)
+        .harborCard(radius: 12)
     }
 }
 
@@ -962,7 +981,7 @@ struct HarborDisplaysPage: View {
     var body: some View {
         HarborScrollSurface {
             VStack(alignment: .leading, spacing: 17) {
-                HarborPageHeader("显示器", "DDC/CI 硬件控制，亮度与音量回读确认") {
+                HarborPageHeader("显示器", "亮度与音量，直接写入显示器") {
                     HarborRescanButton(store: store)
                     HarborRefreshButton(store: store)
                 }
@@ -976,17 +995,7 @@ struct HarborDisplaysPage: View {
                     }
                 }
 
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(appearance.palette.accent)
-                    Text("显示器需要在 OSD 菜单中开启 DDC/CI，并优先直连 HDMI / DisplayPort / USB-C。写入失败或回读不一致时，对应滑块会自动停用。")
-                        .font(HarborType.rowDetail)
-                        .foregroundStyle(HarborColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .harborCard(radius: 14)
+                HarborDDCFootnote(palette: appearance.palette)
             }
             .padding(.horizontal, 26)
             .padding(.top, 18)

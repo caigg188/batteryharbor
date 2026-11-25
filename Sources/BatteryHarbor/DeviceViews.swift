@@ -52,15 +52,15 @@ struct HarborHeroCard: View {
     private var status: (text: String, tint: Color) {
         if coverage.readingCount == 0 { return ("暂无电量读数", HarborColor.secondary) }
         if coverage.isPartial {
-            return ("部分读数 · \(coverage.readingCount)/\(coverage.deviceCount) 台", .harborAmberText)
+            return ("\(coverage.readingCount)/\(coverage.deviceCount) 台有读数", .harborAmberText)
         }
-        if hasLowBattery { return ("有设备电量偏低", .harborAmberText) }
-        return ("当前电量读数已就绪", .harborGreen)
+        if hasLowBattery { return ("\(coverage.deviceCount) 台设备 · 电量偏低", .harborAmberText) }
+        return ("\(coverage.deviceCount) 台设备 · 读数已就绪", .harborGreen)
     }
 
     private var breakdown: String {
         [(store.wireless.count, "2.4G"), (store.bluetooth.count, "蓝牙"), (store.displays.count, "显示器")]
-            .compactMap { count, title in count > 0 ? "\(count) 台\(title)" : nil }
+            .compactMap { count, title in count > 0 ? "\(title) \(count)" : nil }
             .joined(separator: " · ")
     }
 
@@ -93,33 +93,29 @@ struct HarborHeroCard: View {
                 .accessibilityLabel("平均电量")
                 .accessibilityValue(average.map { "\(includesApproximate ? "约" : "")\($0)%" } ?? "暂无读数")
                 Spacer(minLength: 8)
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Circle().fill(status.tint).frame(width: 5.5, height: 5.5)
                         .accessibilityHidden(true)
                     Text(status.text)
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(status.tint)
-                    Text("\(store.all.count) 台设备")
-                        .font(.system(size: 10, weight: .medium).monospacedDigit())
-                        .foregroundStyle(HarborColor.secondary)
                 }
                 .accessibilityElement(children: .combine)
             }
 
-            rail
-            ViewThatFits(in: .horizontal) {
+            // With nothing measured yet, an empty rail and a row of dashes is decoration
+            // pretending to be data. The card says the one true thing and stops.
+            if coverage.readingCount > 0 {
+                rail
                 HStack(spacing: 8) {
                     legendStats
                     Spacer(minLength: 8)
-                    statisticsNote
+                    HarborInfoButton(
+                    title: "电量统计口径",
+                        message: "平均值、最低值与系统映射只统计当前有读数的设备。显示器不计入电量统计；已离线设备显示的是上一次读数，前面标「上次」，也不进入平均。读出值前的 ≈ 表示该数字由设备估算而非直接上报。")
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    legendStats
-                    statisticsNote
-                }
+                .padding(.top, 1)
             }
-            .frame(minHeight: 32, alignment: .topLeading)
-            .padding(.top, 3)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
@@ -168,14 +164,6 @@ struct HarborHeroCard: View {
                     .foregroundStyle(HarborColor.secondary)
             }
         }
-    }
-
-    private var statisticsNote: some View {
-        Text(store.displays.isEmpty ? "只统计当前电量读数" : "显示器不计入电量统计")
-            .font(HarborType.caption)
-            .foregroundStyle(HarborColor.secondary)
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("只统计当前电量读数，不包含显示器或上次电量")
     }
 
     private var legendDot: some View {
@@ -275,11 +263,6 @@ struct HarborDisplayCard: View {
                     Text(device.ddcStatus)
                         .font(.system(size: compact ? 10 : 11))
                         .foregroundStyle(HarborColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !compact && brightnessAvailable && volumeAvailable {
-                    Text("亮度与音量通过 DDC/CI 直接控制")
-                        .font(HarborType.caption).foregroundStyle(HarborColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -540,10 +523,10 @@ private struct HarborBatteryReadout: View {
         let current = device.currentBatteryPercent
         let cached = current == nil && device.percent != nil
         let value = (current ?? device.percent).map(device.batteryText)
-        VStack(alignment: .trailing, spacing: 1) {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
             if cached {
-                Text("上次电量")
-                    .font(HarborType.caption)
+                Text("上次")
+                    .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(HarborColor.secondary)
             }
             Text(value ?? "—")
@@ -554,6 +537,26 @@ private struct HarborBatteryReadout: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(cached ? "上次电量" : "当前电量")
         .accessibilityValue(value ?? "暂无读数")
+    }
+}
+
+/// "刚刚 / 12 分钟前 / 3 小时前", re-evaluated once a minute.
+///
+/// Relative time is the one thing here that can go stale on its own: without the timer a
+/// row that says "刚刚" keeps saying it an hour later, because nothing else in the view
+/// changes until the next refresh.
+struct HarborFreshnessText: View {
+    let device: UIDevice
+    var size: CGFloat = 10
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            Text(DeviceOrder.freshness(device, now: context.date) ?? "")
+                .font(.system(size: size, weight: .regular).monospacedDigit())
+                .foregroundStyle(HarborColor.tertiary)
+                .lineLimit(1)
+        }
+        .accessibilityLabel("更新于 \(DeviceOrder.freshness(device) ?? "未知")")
     }
 }
 
@@ -586,23 +589,21 @@ struct HarborDeviceRow: View {
                     .foregroundStyle(HarborColor.ink).lineLimit(1)
                 if unrecognized {
                     HarborUnsupportedReceiverDetail()
-                } else {
-                    Text(offline?.status ?? (device.batteryDetail != nil
-                                             ? (device.connected ? "系统蓝牙 · 已连接" : "系统蓝牙 · 未连接")
-                                             : (device.status.isEmpty ? (device.connected ? "已连接" : "未连接") : device.status)))
-                        .font(.system(size: 11, weight: offline == nil ? .regular : .medium))
-                        .foregroundStyle(offline == nil ? HarborColor.secondary : Color.harborAmberText)
+                } else if let status = DeviceOrder.rowStatus(device) {
+                    // Only a row that cannot read says why, in amber.
+                    Text(status)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.harborAmberText)
                         .lineLimit(1)
-                    if let offline {
-                        Text(offline.detail).font(HarborType.caption)
-                            .foregroundStyle(HarborColor.tertiary).lineLimit(1)
-                    } else if let detail = device.batteryDetail {
-                        Text(detail).font(HarborType.caption)
-                            .foregroundStyle(HarborColor.tertiary).lineLimit(1)
-                    } else if !device.status.contains("上次读取") && !device.status.contains("更新于") {
-                        Text(device.caption).font(HarborType.caption)
-                            .foregroundStyle(HarborColor.tertiary).lineLimit(1)
-                    }
+                } else if let detail = device.batteryDetail {
+                    // Apple audio devices: left, right and case levels, which no other
+                    // element on the page shows.
+                    Text(detail).font(HarborType.caption)
+                        .foregroundStyle(HarborColor.tertiary).lineLimit(1)
+                } else if device.updated != nil {
+                    // A healthy row still answers "how current is this number?" in the
+                    // shortest form that stays unambiguous.
+                    HarborFreshnessText(device: device)
                 }
             }
             Spacer(minLength: 10)
@@ -623,13 +624,14 @@ struct HarborDeviceRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, unrecognized ? 10 : 0)
-        .frame(minHeight: 68)
+        .frame(minHeight: unrecognized ? 56 : 54)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(palette.accent.opacity(hover ? 0.045 : 0))
                 .padding(.horizontal, 4)
         }
         .onHover { hover = $0 }
+        .help(DeviceOrder.rowHelp(device))
         .contextMenu {
             Button {
                 draftName = device.name
@@ -730,12 +732,13 @@ struct HarborDeviceCard: View {
                         .foregroundStyle(HarborColor.ink).lineLimit(1)
                     if unrecognized {
                         HarborUnsupportedReceiverDetail()
-                    } else {
-                        Text(offline?.status ?? (device.batteryDetail != nil
-                                                 ? (device.connected ? "系统蓝牙 · 已连接" : "系统蓝牙 · 未连接")
-                                                 : (device.status.isEmpty ? (device.connected ? "已连接" : "未连接") : device.status)))
-                            .font(.system(size: 11, weight: offline == nil ? .regular : .medium))
-                            .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
+                    } else if let offline {
+                        // The card keeps state and time on separate lines (the footer holds
+                        // the time), so the header does not repeat the clock the row form
+                        // needs.
+                        Text(offline.status)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.harborAmberText)
                             .lineLimit(1)
                     }
                 }
@@ -754,11 +757,9 @@ struct HarborDeviceCard: View {
                     }
                     HarborLevelBar(percent: current, color: HarborColor.battery(percent: current), height: 3)
                 }
+                .frame(height: 12)
                 HStack(spacing: 6) {
-                    Text(device.batteryDetail ?? offline?.compact ?? device.caption)
-                        .font(HarborType.caption)
-                        .foregroundStyle(offline == nil ? HarborColor.tertiary : Color.harborAmberText)
-                        .lineLimit(1)
+                    cardCaption
                     Spacer(minLength: 6)
                     cardControls
                 }
@@ -770,6 +771,7 @@ struct HarborDeviceCard: View {
         .scaleEffect(hover ? 1.004 : 1)
         .animation(HarborMotion.hover, value: hover)
         .onHover { hover = $0 }
+        .help(DeviceOrder.rowHelp(device))
         .contextMenu {
             Button {
                 draftName = device.name
@@ -798,6 +800,23 @@ struct HarborDeviceCard: View {
             Text(device.isLive
                  ? "删除后可以在页面右上角用「重新扫描」找回。"
                  : "尚未确认该设备在线；之后确认连接时，它会自动出现。")
+        }
+    }
+
+    @ViewBuilder
+    private var cardCaption: some View {
+        if let detail = device.batteryDetail {
+            Text(detail)
+                .font(HarborType.caption)
+                .foregroundStyle(HarborColor.tertiary)
+                .lineLimit(1)
+        } else if device.updated != nil {
+            HarborFreshnessText(device: device, size: 10.5)
+        } else {
+            Text(device.caption)
+                .font(HarborType.caption)
+                .foregroundStyle(HarborColor.tertiary)
+                .lineLimit(1)
         }
     }
 
@@ -845,7 +864,6 @@ struct HarborDeviceCollection: View {
     let layout: DeviceLayout
     var showMapping = true
     var mapping: MappingAffordance = .menu
-    @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Offline devices always sit below the live ones inside the same section.
@@ -872,7 +890,6 @@ struct HarborDeviceCollection: View {
                         }
                         HarborDeviceRow(store: store, device: device, palette: palette,
                                         showMapping: showMapping, mapping: mapping)
-                            .staggeredRow(appeared: appeared, index: index)
                     }
                 }
                 .harborCard()
@@ -881,14 +898,12 @@ struct HarborDeviceCollection: View {
                     ForEach(Array(ordered.enumerated()), id: \.element.id) { index, device in
                         HarborDeviceCard(store: store, device: device, palette: palette,
                                          showMapping: showMapping, mapping: mapping)
-                            .staggeredRow(appeared: appeared, index: index)
                     }
                 }
             }
         }
         .animation(HarborMotion.list, value: ordered.map(\.id))
         .animation(reduceMotion ? nil : HarborMotion.selection, value: layout)
-        .onAppear { appeared = true }
     }
 }
 
@@ -963,29 +978,6 @@ struct HarborEmptyState: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .harborCard()
-    }
-}
-
-private struct HarborStaggeredRow: ViewModifier {
-    let appeared: Bool
-    let index: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        if reduceMotion {
-            content
-        } else {
-            content
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 8)
-                .animation(HarborMotion.selection.delay(Double(index) * 0.035), value: appeared)
-        }
-    }
-}
-
-private extension View {
-    func staggeredRow(appeared: Bool, index: Int) -> some View {
-        modifier(HarborStaggeredRow(appeared: appeared, index: index))
     }
 }
 
