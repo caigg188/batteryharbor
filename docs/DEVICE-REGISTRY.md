@@ -52,6 +52,7 @@ Devices/*.devices  ──scripts/device_registry.py──▶  DeviceRegistry.gen
 | 设备报的是空产品串 | `Name = {product|兜底}` |
 | 特定接口号（Razer 键盘 2／小键盘 3／鼠标 0） | `MatchInterface` |
 | 只接受真实 USB 口 | `MatchLocationNonZero`（只匹配「存在」，不匹配具体值——换端口就变） |
+| 设备直接声明标准电量 | 不进表：`StandardBattery` 兜底读 IOKit 元素树（见下） |
 | 描述符字节签名（YJX） | `MatchDescriptor = 06 ab ff ...` |
 | 需要厂商集合 | `MatchVendorCollection` |
 
@@ -61,6 +62,12 @@ Devices/*.devices  ──scripts/device_registry.py──▶  DeviceRegistry.gen
 
 1. **生成期**：schema、键白名单（未知键报错并提示最接近的名字）、重复 id、歧义、`Verified` 必填、`Peer` 存在性、`{product|…}` 必须带兜底。
 2. **测试期**：`RegistryDecisionTests` 里 41 台设备（含**必须不匹配**的反例：有线鼠标、蓝牙传输、错接口、错产品串）逐台固定 `(kind, name, category, transaction, reportID, payloadLength)`。任何匹配/命名/参数变化都会 diff。
+
+## 标准 HID 兜底（不在表里）
+
+当描述符本身声明了标准电量 usage（`0x0006/0x0020` 或 `0x0085/0x0064`）时，不需要任何记录——`standardHID` 兜底会读 macOS 已经解析好的**元素树**（`IOHIDDeviceCopyMatchingElements`，未打开设备即可调用），而不是自己再解析一遍报告描述符。
+
+这条路径处理两个以前读不出来的情况：**宽于 8 位的字段**（16 位、`0…1000` 量程）和 **逻辑最小值不是 0 的字段**（如 `20…80`）。两者都按声明的量程线性映射；超出量程直接拒绝，不夹取。
 
 ## 诊断
 
@@ -76,5 +83,5 @@ BatteryHarbor --probe explain --record <id>
 
 ## 尚未完成
 
-- **`Verified` 的夹具交叉校验**：目前只强制非空，`--check` 会报告「N/M 条引用了回放夹具」但不会失败。下一步是让 `fixture:` 指向的测试必须存在。
+- **测试覆盖率**：62 条记录里 7 条引用了具体测试，其余引用 `code:` 或 `model:`。下一步是把这些补成可执行用例，让 `--check` 能要求每条记录都有测试。
 - **本地覆盖目录**（`~/Library/Application Support/BatteryHarbor/Devices.d/`）：默认关闭，只允许覆盖参数、不允许换 `Protocol`。用于「等不到发版」的场景。

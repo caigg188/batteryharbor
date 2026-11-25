@@ -51,7 +51,7 @@ Verified               = code:ReceiverTable.modernProfile compx branch
 - **必须同时有 ID 和描述符证据**。只按 VID/PID 会误配到同 ID 的其它型号；`ReportShape` 是「这台设备确实是这个协议」的硬证据。
 - `Name` 里写 `{product|兜底}` 表示用设备产品串、为空则用兜底；写死则永远用你写的。
 - 同一个 VID/PID 的多个变体拆成多条记录，靠 `MatchProduct` 或 `ReportShape` 区分。
-- `Verified` 必填：写清在什么硬件上验过、或引用了哪个回放夹具。**没有真机验证要注明**。
+- `Verified` 必填：`test:<测试函数名>` 会被生成器拿去测试目标里核对，写错就报错；`model:<机型>` / `code:<出处>` 无法自动核对，靠评审。**没有真机验证要注明**。
 - 两条记录能同时命中却又给了不同 `Protocol`，生成器直接报错——这种歧义只能靠特异度撞运气，不接受。
 
 **全新协议**才需要写代码：`Protocols.swift` 加编解码、`ReceiverKind` 加 case（编译器会强制你在两处 dispatch 里补分支），再补一条记录和黄金帧测试。
