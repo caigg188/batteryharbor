@@ -84,53 +84,92 @@ struct HarborAppearancePage: View {
     /// One card, one preview. The page used to draw the same miniature twice — once in the
     /// hero and once beside the palette — which doubled what had to be laid out on every
     /// visit and made the second copy look like a different window.
+    /// One card, one preview. The page used to draw the same miniature twice — once in the
+    /// hero and once beside the palette — which doubled what had to be laid out on every
+    /// visit and made the second copy look like a different window.
+    ///
+    /// The preview is a fixed-size drawing, so the card has two arrangements: beside the
+    /// controls when the window can hold both, above them when it cannot. Without the
+    /// second one the palette ran off the right edge of the default 1000pt window.
+    /// One card, one preview. The page used to draw the same miniature twice — once in the
+    /// hero and once beside the palette — which doubled what had to be laid out on every
+    /// visit and made the second copy look like a different window.
+    ///
+    /// The preview is a fixed-size drawing, so the card has two arrangements: beside the
+    /// controls when the window can hold both, above them when it cannot. Without the
+    /// second one the palette ran off the right edge of the default 1000pt window.
     private var appearanceEditor: some View {
-        HStack(alignment: .top, spacing: 20) {
-            HarborMiniWindow(palette: appearance.palette, scheme: scheme, layout: appearance.layout,
-                             devices: store.all, wash: appearance.wash, image: appearance.backgroundThumbImage,
-                             dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
-                             tone: appearance.backdropTone, width: 430, height: 272)
-            VStack(alignment: .leading, spacing: 13) {
-                HStack(spacing: 5) {
-                    Circle().fill(Color.harborGreen).frame(width: 5, height: 5)
-                    Text("实时预览").font(HarborType.chipSemibold).foregroundStyle(Color.harborGreen)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 20) {
+                editorPreview(380, 240)
+                VStack(alignment: .leading, spacing: 13) {
+                    liveBadge
+                    modeControl
+                    paletteBlock
                     Spacer(minLength: 0)
                 }
-                modeControl
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack(spacing: 5) {
-                        Text("主题色").font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
-                        HarborInfoButton(
-                            title: "主题色与警告色",
-                            message: "改动即时生效，预览与主界面同步刷新。低电琥珀与严重低电红不跟随主题：电量警告的颜色是固定的，不会被主题色盖住。")
-                        Spacer(minLength: 0)
-                    }
-                    swatchRow("预设") {
-                        ForEach(ThemePreset.allCases) { preset in presetSwatch(preset) }
-                    }
-                    swatchRow("自定义") {
-                        ForEach(Array(HarborCuratedColors.all.enumerated()), id: \.offset) { _, hex in
-                            curatedSwatch(hex)
-                        }
-                        customSwatch
-                    }
-                    HStack(spacing: 6) {
-                        Circle().fill(appearance.palette.accent).frame(width: 9, height: 9)
-                        Text(appearance.isCustom ? "自定义" : appearance.preset.name)
-                            .font(HarborType.chipSemibold).foregroundStyle(HarborColor.ink)
-                        Text(appearance.palette.caption)
-                            .font(.system(size: 10, weight: .medium).monospacedDigit())
-                            .foregroundStyle(HarborColor.tertiary)
-                        Spacer(minLength: 0)
-                    }
-                }
-                Spacer(minLength: 0)
             }
-            .frame(minWidth: 300, maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 14) {
+                editorPreview(430, 272)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                HStack(alignment: .top, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 13) {
+                        liveBadge
+                        modeControl
+                    }
+                    paletteBlock
+                    Spacer(minLength: 0)
+                }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .harborCard(radius: 18)
+    }
+
+    private func editorPreview(_ width: CGFloat, _ height: CGFloat) -> some View {
+        HarborMiniWindow(palette: appearance.palette, scheme: scheme, layout: appearance.layout,
+                         devices: store.all, wash: appearance.wash, image: appearance.backgroundThumbImage,
+                         dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
+                         tone: appearance.backdropTone, width: width, height: height)
+    }
+
+    private var liveBadge: some View {
+        HStack(spacing: 5) {
+            Circle().fill(Color.harborGreen).frame(width: 5, height: 5)
+            Text("实时预览").font(HarborType.chipSemibold).foregroundStyle(Color.harborGreen)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var paletteBlock: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 5) {
+                Text("主题色").font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
+                HarborInfoButton(
+                    title: "主题色与警告色",
+                    message: "改动即时生效，预览与主界面同步刷新。低电琥珀与严重低电红不跟随主题：电量警告的颜色是固定的，不会被主题色盖住。")
+                Spacer(minLength: 0)
+            }
+            swatchRow("预设") {
+                ForEach(ThemePreset.allCases) { preset in presetSwatch(preset) }
+            }
+            swatchRow("自定义", spacing: 7) {
+                ForEach(Array(HarborCuratedColors.all.enumerated()), id: \.offset) { _, hex in
+                    curatedSwatch(hex)
+                }
+                customSwatch
+            }
+            HStack(spacing: 6) {
+                Circle().fill(appearance.palette.accent).frame(width: 9, height: 9)
+                Text(appearance.isCustom ? "自定义" : appearance.preset.name)
+                    .font(HarborType.chipSemibold).foregroundStyle(HarborColor.ink)
+                Text(appearance.palette.caption)
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(HarborColor.tertiary)
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     private var modeControl: some View {
@@ -147,14 +186,15 @@ struct HarborAppearancePage: View {
 
     /// A labelled row of swatches: the label is inline so two rows read as two groups
     /// without spending a line on each.
-    private func swatchRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+    private func swatchRow<Content: View>(_ label: String, spacing: CGFloat? = nil,
+                                          @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(label)
                 .font(HarborType.caption)
                 .foregroundStyle(HarborColor.tertiary)
                 .frame(width: 34, alignment: .leading)
                 .padding(.top, label == "预设" ? 8 : 4)
-            HStack(spacing: label == "预设" ? 14 : 8) { content() }
+            HStack(spacing: spacing ?? (label == "预设" ? 14 : 8)) { content() }
             Spacer(minLength: 0)
         }
     }

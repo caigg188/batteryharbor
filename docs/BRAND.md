@@ -218,10 +218,14 @@ iconutil -c icns design/brand/final/AppIcon.iconset -o Assets/AppIcon.icns
 swift design/brand/tools/menubar.swift design/brand/icons/menubar
 cp design/brand/icons/menubar/menu-plain-72.png Assets/MenuBarIcon.png
 
-# README 截图（在图形会话中）
-# $APP --snapshot-demo docs/assets/main-window.png
+# README 截图（在图形会话中；加 --offscreen 可脱离窗口渲染，滑块与玻璃改用静态绘制）
+# $APP --snapshot-demo docs/assets/main-window.png --scene full --size 1000x800
 # $APP --snapshot-panel-demo docs/assets/status-panel.png
-# $APP --theme lagoon --layout cards --snapshot-demo docs/assets/main-window-cards.png
+# $APP --theme lagoon --layout cards --snapshot-demo docs/assets/main-window-cards.png --section devices
+# $APP --snapshot-demo docs/assets/appearance.png --section appearance --size 1000x820
+#
+# themes.png / wallpapers.png 是拼版：先用 --theme / --wash 出四张 920x690（或 1000x800）
+# 的单图，再按 20px 外边距、20px 间隔拼成 2x2（带主题名）与横排（带标题与壁纸名）。
 
 # README 横幅与展示板
 cd design/brand
