@@ -13,12 +13,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Run script with trace (never fail the step)
+      - name: Run select-xcode normally
         run: |
           set +e
-          bash -x ./scripts/select-xcode.sh 26
+          ./scripts/select-xcode.sh 26
           echo "EXIT_CODE=$?"
-          echo "---- file info ----"
-          ls -l ./scripts/select-xcode.sh
-          head -1 ./scripts/select-xcode.sh | od -c | head -2
-          set -e
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR:-<unset>}"

@@ -23,16 +23,24 @@ version_of() {
   case "$v" in
     [0-9]*.[0-9]*|[0-9]*) printf '%s\n' "$v" ;;
     *)
-      DEVELOPER_DIR="$app/Contents/Developer" \
+      # 读完整个输出再取值：awk 里提前 exit 会关闭管道，让 xcodebuild 收到
+    # SIGPIPE 并以 134（SIGABRT）退出，在 set -o pipefail 下会连带脚本失败。
+    DEVELOPER_DIR="$app/Contents/Developer" \
         "$app/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null \
-        | awk '/^Xcode /{print $2; exit}'
+        | awk '/^Xcode /{v=$2} END{if (v) print v}' || true
       ;;
   esac
 }
 
 for app in /Applications/Xcode*.app; do
   [ -d "$app" ] || continue
-  v="$(version_of "$app")"
+  # 跳过无版本号的别名（如 /Applications/Xcode.app）。它只是某个版本化 App 的符号
+  # 链接，解析它要额外 fork xcodebuild；而 runner 镜像会不定期新增/替换这类别名，
+  # 早退的管道还可能导致 xcodebuild 因 SIGPIPE/SIGABRT 让整个脚本以 134 退出。
+  case "$(basename "$app" .app)" in
+    Xcode) continue ;;
+  esac
+  v="$(version_of "$app" 2>/dev/null || true)"
   [ -n "$v" ] || continue
   case "$v" in
     "$want"|"$want".*) ;;
