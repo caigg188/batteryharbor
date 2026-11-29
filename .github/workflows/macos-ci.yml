@@ -2,6 +2,11 @@ name: macOS CI
 
 on:
   pull_request:
+    # 文档/设计稿改动不触发 macOS 矩阵，避免占用排队与运行时间。
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'design/**'
   push:
     branches: [main]
   workflow_dispatch:
@@ -35,7 +40,7 @@ jobs:
             xcode: '26'
             expect-archs: x86_64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 20
     env:
       BATTERYHARBOR_RUN_MACOS_INTEGRATION_TESTS: '0'
     steps:

@@ -1,0 +1,23 @@
+version: 2
+
+# 公开仓库的依赖健康：自动跟进 GitHub Actions 版本与 Swift 依赖。
+# 分组更新，避免每个 action 单独开一个 PR 造成噪音。
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(ci)"
+
+  - package-ecosystem: "swift"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
