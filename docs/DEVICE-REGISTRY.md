@@ -49,7 +49,7 @@ Devices/*.devices  ──scripts/device_registry.py──▶  DeviceRegistry.gen
 |---|---|
 | 同 VID/PID 多型号（`5253:1020`、`320f:5088`） | 拆成多条记录，用 `MatchProduct` / `ReportShape` 区分；无法区分则用族名并在 `Note` 说明 |
 | 跨接口（ASUS OMNI 的电量在 interface 2） | `Peer = <record-id>`，生成期校验引用存在、且与父记录同协议 |
-| 设备报的是空产品串 | `Name = {product|兜底}` |
+| 设备报的是空产品串 | `Name = {product\|兜底}` |
 | 特定接口号（Razer 键盘 2／小键盘 3／鼠标 0） | `MatchInterface` |
 | 只接受真实 USB 口 | `MatchLocationNonZero`（只匹配「存在」，不匹配具体值——换端口就变） |
 | 设备直接声明标准电量 | 不进表：`StandardBattery` 兜底读 IOKit 元素树（见下） |
@@ -83,5 +83,5 @@ BatteryHarbor --probe explain --record <id>
 
 ## 尚未完成
 
-- **测试覆盖率**：62 条记录里 7 条引用了具体测试，其余引用 `code:` 或 `model:`。下一步是把这些补成可执行用例，让 `--check` 能要求每条记录都有测试。
+- **测试覆盖率**：记录数在涨，但引用具体测试的始终是少数（写这份文档时 62 条里 7 条）。其余引用 `code:` 或 `model:`。下一步是把这些补成可执行用例，让 `--check` 能要求每条记录都有测试。哪些真机跑过、哪些只有代码，见 [兼容性与真机实测](COMPATIBILITY.md)。
 - **本地覆盖目录**（`~/Library/Application Support/BatteryHarbor/Devices.d/`）：默认关闭，只允许覆盖参数、不允许换 `Protocol`。用于「等不到发版」的场景。

@@ -62,6 +62,12 @@ jobs:
           # regenerates and fails on drift. No hardware needed.
           ./scripts/device_registry.py --check
           git diff --exit-code Sources/BatteryHarborCore/Registry/DeviceRegistry.generated.swift
+      - name: Check the compatibility document matches the device table
+        run: |
+          # The document is the public answer to "does my device work". It cites record ids
+          # and counts tested devices, so both are verified rather than proofread: a model:
+          # record missing from it, or a headline number that no longer adds up, fails here.
+          ./scripts/compat_doc.py --check
       - name: Test without hardware or permissions
         run: swift test
       - name: Test release candidate checks without mounting disk images

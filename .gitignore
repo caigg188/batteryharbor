@@ -1,4 +1,7 @@
 .DS_Store
+# Python 字节码：scripts/ 是工具，不是包，本地跑一次就会生成
+__pycache__
+*.pyc
 # 目录条目不带尾斜杠：这些路径在项目里是符号链接，指向 /Volumes/MacData 上的中间产物
 /release
 /build.noindex

@@ -50,22 +50,13 @@
 
 ---
 
-## 2. 实机验证状态一览
+## 2. 实机验证状态
 
-| 品牌 / 型号 | 链路 | 协议 | 状态 |
-| --- | --- | --- | --- |
-| Logitech PRO X Wireless | 2.4G（LIGHTSPEED，`046d:c547`） | HID++ `0x1004` | ✅ 实机 94% |
-| Logitech G304 | 2.4G（nano，`046d:c53f`） | HID++ `0x1000` | ✅ 实机 90–99% |
-| ATK A9 Pro | 2.4G（`373b:11d9`） | Compx report 8 | ✅ 实机 85% |
-| VGN S99 | 2.4G（`320f:5088`） | Evision / ATK 帧（63 字节） | ✅ 实机 99–100% |
-| VGN S99 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 98–100% |
-| Keychron K3 Max | 蓝牙 | BLE `0x180F/0x2A19`；180A 设备信息；Telink SPP/OTA | ✅ 实机 60–63%，固件 0.2.2；无厂商控制服务 |
-| Keychron K3 Max | 2.4G（`3434:d031` Keychron Link） | 接收器 `0xB1/0xB2/0xB3`；`0xFF60` Raw HID | ⚠️ 连接正常（slot status=1），无电量、Raw HID 无应答 |
-| PMO80 | 2.4G（`36b0:3002`，PMO HUB） | `0xAA/0x10/0x30/0x11`，32 字节 | ✅ 实机 90% → 89%，充电 0 |
-| PMO80 | 蓝牙 | BLE `0x180F/0x2A19`；180A 设备信息 | ✅ 实机 89% → 88%，标准电池服务 |
-| 小米蓝牙语音遥控器 | 蓝牙 | BLE `0x180F/0x2A19` | ✅ 实机 77% |
-| ATK V75X | 2.4G | ATK 帧（31 字节） | ⚠️ 仅代码 + 测试 |
-| Razer / SteelSeries / ASUS / MCHOSE / AULA / Keychron 2.4G / Endgame / VAXEE / Nordic | 2.4G | 各自 | ⚠️ 仅代码 + 测试 |
+真机结果统一记在 [兼容性与真机实测](COMPATIBILITY.md)，这里不再单独维护一份表——两份表曾经对不上，
+README 还漏掉过两台已经标了 `model:` 的设备。协议细节写得再完整，没上过真机也只能算「仅代码」。
+
+这一节只保留一条判断标准：**代码 + 合成帧测试通过 ≠ 实机可用**。固件版本、地区型号、接收器批次
+都会改变回包；写「已验证」之前，先确认有人真的把那台设备插上过。
 
 ---
 
@@ -334,7 +325,7 @@ PMO HUB 使用同一通道还可做改键、灯光等控制，但本项目只实
 2. 测 2.4G 时确认设备处于目标模式，**并且另一条链路（蓝牙）已断开**。如需核对厂商集合（Usage Page ≥ `0xFF00`）或报告布局，在本地调试，原始描述符和帧不要上传。只使用确认过的只读查询，不发写 Flash / DFU / 恢复出厂命令。
 3. 根据类型化现象，在 [ReceiverReplayFixtures.swift](<../tests/BatteryHarborTests/ReceiverReplayFixtures.swift>) 为相关协议与槽位构造定向合成帧或模拟响应。用模拟接收器和时钟复现读取、失败和重试；报告 JSON 只提供定位线索，不发送到硬件，也不是可自动回放的录制文件。
 4. 解码必须校验长度、序号回显、命令回显、校验和与取值范围，并补拒绝非法帧的测试。按需在 [ReceiverTable.swift](<../Sources/BatteryHarborCore/ReceiverTable.swift>) 加 profile、在 [Protocols.swift](<../Sources/BatteryHarborCore/Protocols.swift>) 加 codec、在引擎加查询分支。
-5. 在获准的测试环境中实机确认，再更新 [真机测试](<../README.md#真机测试>)和 [兼容的接收器协议](<../README.md#兼容的接收器协议>)，如实标注验证程度。
+5. 在获准的测试环境中实机确认，再更新 [兼容性与真机实测](COMPATIBILITY.md)（§3 实测、§4 协议族），如实标注验证程度；改完跑 `./scripts/compat_doc.py --check`。
 
 ---
 

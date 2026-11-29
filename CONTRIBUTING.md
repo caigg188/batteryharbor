@@ -4,7 +4,7 @@
 
 ## 最有用的贡献：真机测试
 
-不需要写代码。用 [真机测试报告模板](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml) 提交实测结果，或用 [Bug 报告模板](https://github.com/caigg188/batteryharbor/issues/new?template=bug_report.yml) 说明异常。**每份只报一种连接或功能**；维护者会把实测结果补进 [真机测试](<README.md#真机测试>)表。
+不需要写代码。用 [真机测试报告模板](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml) 提交实测结果，或用 [Bug 报告模板](https://github.com/caigg188/batteryharbor/issues/new?template=bug_report.yml) 说明异常。**每份只报一种连接或功能**；维护者复核后会把结果补进 [兼容性与真机实测](docs/COMPATIBILITY.md)，并回写设备表的 `Verified = model:`。那份文档由 `scripts/compat_doc.py` 校验，不会和代码漂移。
 
 - **USB 接收器（2.4G）**：先断开该设备的蓝牙，说明是接收器未连接、外设离线／休眠，还是已连接却读不到电量。可按 [USB 接收器支持报告](<README.md#usb-接收器支持报告>) 使用 `list` → `preview` → `export`，只选目标 VID:PID。没有报告时，写明已知 VID:PID、输入监控状态和实测现象即可。
 
@@ -19,7 +19,7 @@
 1. 先在 [docs/PROTOCOL-REFERENCE.md](docs/PROTOCOL-REFERENCE.md) 看该协议族是否已有记录，再决定是补参数还是新增解码器。
 2. **设备识别是数据**：`Devices/*.devices` 里一条记录就是一条匹配规则，改完跑 `./scripts/device_registry.py` 重新生成。解码器仍在 [Protocols.swift](<Sources/BatteryHarborCore/Protocols.swift>)。
 3. **必须补测试**：根据报告里的协议、报告 ID／长度和类型化现象，在 [ReceiverReplayFixtures.swift](<tests/BatteryHarborTests/ReceiverReplayFixtures.swift>) 构造定向合成帧或模拟响应。例如把无应答模拟为超时，把长度异常模拟为指定报告 ID 的短帧。涉及查询、重试或缓存时，用模拟接收器和时钟跑实际引擎，不访问宿主设备。导出的 JSON 只用于分析，不会发到硬件，也不能自动回放。
-4. 在 [兼容的接收器协议](<README.md#兼容的接收器协议>)表里登记；**没有实机验证的要注明**，别把「代码支持」写成「已验证」。
+4. 在 [兼容性与真机实测](docs/COMPATIBILITY.md) 里登记：实机过的进 §3，只有代码的进 §4 的协议族行；README 的协议表只留一句摘要。改完跑 `./scripts/compat_doc.py --check`。**没有实机验证的要注明**，别把「代码支持」写成「已验证」。
 
 ### 加一款设备
 
@@ -74,6 +74,9 @@ cd batteryharbor
 swift test                      # 默认不操作真实外设或系统电源源
 ./build.sh                      # release 构建 + 组装 .app + 签名；无证书时用临时签名
 open build.noindex/BatteryHarbor.app
+
+./scripts/device_registry.py --check   # 设备表已生成、无漂移
+./scripts/compat_doc.py --check        # 兼容文档与设备表一致
 ```
 
 macOS CI 在三个 runner 上跑同一套步骤：`macos-26`（arm64）、`macos-15`（最老的托管系统，顺带覆盖材质回退的快照）和 `macos-26-intel`（x86_64）。Xcode 由 [scripts/select-xcode.sh](scripts/select-xcode.sh) 按大版本挑选，**不要在 workflow 里写死 `.app` 路径**——镜像换补丁版就会失效。每个 runner 都跑默认测试、用 `CODE_SIGN_IDENTITY=- ./build.sh` 构建临时签名应用、校验包内版本与资源，并通过静态门禁确认架构切片和 macOS 26 符号仍是弱链接（硬链接会让旧系统启动即崩）。

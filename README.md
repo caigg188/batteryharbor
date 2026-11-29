@@ -8,15 +8,23 @@
 2.4G 与蓝牙外设的电量、外接显示器的 DDC 控制，都在一个菜单栏应用里。</p>
 
 <p align="center">
+  <a href="https://github.com/caigg188/batteryharbor/actions/workflows/macos-ci.yml"><img src="https://github.com/caigg188/batteryharbor/actions/workflows/macos-ci.yml/badge.svg" alt="macOS CI"></a>
   <a href="https://github.com/caigg188/batteryharbor"><img src="https://img.shields.io/badge/GitHub-batteryharbor-181717?logo=github" alt="GitHub"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
-  <img src="https://img.shields.io/badge/version-0.9.0--preview-yellow" alt="0.9.0 preview">
+  <a href="https://github.com/caigg188/batteryharbor/releases"><img src="https://img.shields.io/github/v/release/caigg188/batteryharbor?include_prereleases&label=release&color=yellow" alt="release"></a>
+  <a href="docs/COMPATIBILITY.md"><img src="https://img.shields.io/badge/compatibility-matrix-blue" alt="兼容性"></a>
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
 > **0.9.0 preview** · 菜单栏应用，不常驻 Dock。协议与界面仍在调整，欢迎带着实测数据提 issue。
+
+三条硬约束，写进代码也写进 review：
+
+- **只读**：只发查询帧，不写设备、不改 DPI、灯效或固件。
+- **本地**：无账号、无遥测、无后台服务，设备状态不出这台 Mac。
+- **诚实**：读不到就显示未知，不把「没读到」写成「未充电」；代码支持也不写成实测可用。
 
 ## 一眼看全
 
@@ -30,10 +38,13 @@
 
 ## 目录
 
-[能做什么](#能做什么) · [菜单栏面板](#菜单栏面板) · [主题与外观](#主题与外观) · [安装](#安装) · [权限](#权限) · [真机测试](#真机测试) · [兼容的接收器协议](#兼容的接收器协议) · [命令行](#命令行) · [已知限制](#已知限制) · [开发](#开发) · [参与贡献](#参与贡献)
+[能做什么](#能做什么) · [菜单栏面板](#菜单栏面板) · [主题与外观](#主题与外观) · [安装](#安装) · [权限](#权限) · [兼容与实测](docs/COMPATIBILITY.md) · [支持的协议](#兼容的接收器协议) · [命令行](#命令行) · [已知限制](#已知限制) · [开发](#开发) · [参与贡献](#参与贡献)
 
-不看代码只想知道「我的设备行不行」→ [真机测试](#真机测试) 与 [兼容的接收器协议](#兼容的接收器协议)；
-只想知道「装完能不能跑」→ [安装](#安装) 与 [已知限制](#已知限制)。
+三条捷径：
+
+- 只想知道「我的设备行不行」→ [兼容性与真机实测](docs/COMPATIBILITY.md)，按 VID:PID 或型号查，包括已知盲区。
+- 只想知道「装完能不能跑」→ [安装](#安装) 与 [已知限制](#已知限制)。
+- 已经装了、想让它认你的设备 → [提一份真机测试](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml)，不需要写代码。
 
 ## 能做什么
 
@@ -105,7 +116,11 @@
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-0.9.0-preview.dmg`，拖进 Applications。预览版使用本机开发证书签名、未公证，首次打开需在 **系统设置 → 隐私与安全性** 点「仍要打开」。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.0-preview.dmg`），拖进 Applications。预览版是**临时签名（ad-hoc）、未公证**，首次打开需在 **系统设置 → 隐私与安全性** 点「仍要打开」。
+
+> 临时签名每次构建都会变，所以**升级后 2.4G 可能读不到电量**——「输入监控」的授权记录绑在上一次的签名上。这时在「通用设置 → 权限 → 输入监控」点一次「重置并重新授权…」即可，见[权限](#权限)。
+
+> 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 
 ### 从源码构建
 
@@ -178,32 +193,22 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 ## 真机测试
 
-下表是开发机上真正接过的设备，**没列出的型号都没有实机验证**。
+**13 组实测、10 台设备**——每台的 VID:PID、读到的数值、条件，以及哪些协议族还从没上过真机，都在 [兼容性与真机实测](docs/COMPATIBILITY.md)。
 
-| 设备 | 2.4G | 蓝牙 | 电量读取 | 实测记录 |
-| --- | :---: | :---: | :---: | --- |
-| Logitech PRO X Wireless（GPX） | ✅ | — | ✅ | LIGHTSPEED 接收器，HID++ `0x1004` |
-| Logitech G304 | ✅ | — | ✅ | nano 接收器，HID++ `0x1000` |
-| ATK A9 Pro | ✅ | — | ✅ | Compx report 8 |
-| VGN S99 | ✅ | ✅ | ✅ | 2.4G：Evision 63 字节帧；蓝牙：BLE `0x180F / 0x2A19` |
-| Keychron K3 Max | ✅ | ✅ | ✅ | BLE `0x180F / 0x2A19`；2.4G 原厂固件不报电量 |
-| PMO80 | ✅ | ✅ | ✅ | 2.4G：PMO HUB `0x30`；蓝牙：BLE `0x180F / 0x2A19` |
-| 小米蓝牙语音遥控器 | — | ✅ | ✅ | 归类为「遥控器」 |
+已上过真机的：Logitech PRO X Wireless / G304 / MX Master 3S、ATK A9 Pro、VGN S99、Keychron K3 Max、PMO80、MCHOSE K87 V3、小米蓝牙语音遥控器，以及 Dell S2725QS 显示器（DDC 亮度与音量）。
 
-显示器单独测试：Dell S2725QS（HDMI / DisplayPort，DDC），亮度与音量可读写。
-
-**没列出的型号都欢迎实测补充**，提交方式见[参与贡献](#参与贡献)。
+**没列出的型号都没有实机验证**——代码支持不等于能用。你的设备不在里面也没关系：[提一份实测](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml)，10 分钟，不需要写代码；读不到的结果同样有用，它能让下一个人不用再试一遍。
 
 ## 兼容的接收器协议
 
-**「支持」指代码里有对应解码器，不等于真机验证过**；真机结果见上一节。
+**「支持」指代码里有对应解码器，不等于真机验证过**；真机结果见 [兼容性与真机实测](docs/COMPATIBILITY.md)。
 
 | 协议组 | 支持的设备 |
 | --- | --- |
 | Logitech HID++ 2.0 | LIGHTSPEED / Unifying / Bolt；PRO X Wireless、G304、G502、MX Keys、MX Master 等 |
 | Compx | ATK / VXE、Pulsar、VGN Dragonfly、Teevolution、Corsair SABRE v2 PRO、Hitscan Hyperlight |
 | Evision 平台 | VGN S99、ATK V75X，及共用 `0x320F` 的 CIDOO / IQUNIX / Ajazz / EPOMAKER |
-| Razer HyperSpeed | 黑寡妇 V3/V4、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4 Pro、蝰蛇 V3/V4 等 14 款 |
+| Razer HyperSpeed | 黑寡妇 V3/V4、噬魂金蝎 V2 Pro、毒蝰 V2/V3/V4、蝰蛇 V3/V4、巴塞利斯 V3、眼镜蛇 Pro |
 | SteelSeries | Aerox 3 / 5 / 9 Wireless、Prime 系列 |
 | Keychron | Link dongle（K3 Max 实测仅状态，无电量）、Ultra-Link 8K |
 | PMO / WOBKEY | PMO80（`36b0:3002`，PMO HUB `0xAA/0x10/0x30/0x11`） |
@@ -223,9 +228,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 **同品牌不等于全系兼容**：ATK V75X 的 31 字节帧、VGN Dragonfly / VXE R1 等目前只有代码 + 测试，没有实机。
 
-**还没覆盖**：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream、HyperX，以及各厂 2.4G 手柄与飞行摇杆。
-
-**蓝牙盲区**：BT Classic 键鼠、不暴露 `0x180F` 的游戏外设、已配对但未连接的设备。
+**还没覆盖**：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream、HyperX，以及各厂 2.4G 手柄与飞行摇杆。蓝牙盲区是 BT Classic 键鼠、不暴露 `0x180F` 的游戏外设、已配对但未连接的设备。完整清单见[盲区表](docs/COMPATIBILITY.md#5-已知不支持与盲区)。
 
 ## 命令行
 
@@ -316,7 +319,9 @@ Sources/BatteryHarbor/            进程外壳与 SwiftUI：菜单栏、主窗�
 tests/BatteryHarborTests/         默认测试与显式开启的宿主集成测试
 Assets/                           应用图标、菜单栏图标、设备字形
 Sources/BatteryHarbor/Resources/  内置壁纸（SwiftPM 资源，打包时拷入 Contents/Resources）
-docs/                             品牌规范、协议参考、截图
+Devices/                          设备表：一条记录 = 一条匹配规则
+scripts/                          设备表生成与校验、兼容文档校验、发布候选
+docs/                             兼容性与实测、协议参考、设备表设计、品牌规范、截图
 ```
 
 约定：Core 不包含界面，协议与策略可脱离硬件测试；设备回复必须校验长度、ID、序号 / 校验和与取值范围；DDC 写入必须回读确认；不加网络请求、遥测、账号系统或后台服务。
@@ -325,11 +330,16 @@ docs/                             品牌规范、协议参考、截图
 
 ## 参与贡献
 
-欢迎贡献，尤其是真机测试数据：
+最需要的不是代码，是**实测数据**——一台没测过的设备就是一份有价值的报告。
 
-- **补真机测试**：用 [真机测试报告](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml)，每份只选一项：USB 接收器电量、蓝牙电量、DDC 亮度或 DDC 音量。结果用于更新[真机测试](#真机测试)表；**没列出的型号都欢迎补。**
-- **补兼容协议**：QMK 系 2.4G 键盘、Corsair Slipstream、HyperX、2.4G 手柄等还没覆盖。请描述现象；涉及 USB 接收器时，可附上核对过的[单接收器报告](#usb-接收器支持报告)，无需附全设备日志或原始帧。
-- **改代码 / 改文档**：流程与约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，提交前跑 `swift test`。
+| 想做的事 | 从哪开始 | 需要准备什么 |
+| --- | --- | --- |
+| 报告我的设备能不能读 | [真机测试报告](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml) | 型号、macOS 版本、一条现象；约 10 分钟 |
+| 报告 bug | [Bug 报告](https://github.com/caigg188/batteryharbor/issues/new?template=bug_report.yml) | 版本、复现步骤、授权状态 |
+| 让某个型号被识别 | [CONTRIBUTING.md](CONTRIBUTING.md#补兼容协议) | 已有协议的型号，通常 4–8 行记录 |
+| 改代码 / 改文档 | [CONTRIBUTING.md](CONTRIBUTING.md) | `swift test` 通过 |
+
+真机结果会进 [兼容性与真机实测](docs/COMPATIBILITY.md)，并由 CI 校验它和设备表一致——「表里说实测过、文档里没写」这种漂移会被构建拦住。读不到的结果同样收：它能让下一个人不用再试一遍。
 
 参与本项目即表示同意 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 
