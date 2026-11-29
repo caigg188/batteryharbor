@@ -10,23 +10,15 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
-      - name: List Xcode apps
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run script with trace (never fail the step)
         run: |
-          echo "== /Applications/Xcode* =="
-          ls -ld /Applications/Xcode*.app || true
-          echo "== xcode-select =="
-          xcode-select -p || true
-      - name: Probe each Xcode without crashing the step
-        run: |
-          for app in /Applications/Xcode*.app; do
-            echo "--- $app"
-            if [ -d "$app" ]; then
-              DEVELOPER_DIR="$app/Contents/Developer" \
-                "$app/Contents/Developer/usr/bin/xcodebuild" -version 2>&1 || echo "  <exit=$?> >"
-            fi
-          done
-          exit 0
-      - name: Default xcodebuild
-        run: |
-          xcodebuild -version || echo "default xcodebuild failed: $?"
-          swift --version || true
+          set +e
+          bash -x ./scripts/select-xcode.sh 26
+          echo "EXIT_CODE=$?"
+          echo "---- file info ----"
+          ls -l ./scripts/select-xcode.sh
+          head -1 ./scripts/select-xcode.sh | od -c | head -2
+          set -e
