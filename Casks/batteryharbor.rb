@@ -1,6 +1,6 @@
 cask "batteryharbor" do
   version "0.9.0-preview"
-  sha256 "620ccba7e0a104301e4436b5737de2b304fbfe0cea84309addbc11a4809cf599"
+  sha256 "af18225275381327d3d956a5ea66e8f969e65704dae1b0336c61a10af1612f9a"
 
   url "https://github.com/caigg188/batteryharbor/releases/download/v#{version}/BatteryHarbor-#{version}.dmg"
   name "BatteryHarbor"
@@ -17,14 +17,13 @@ cask "batteryharbor" do
   ]
 
   caveats <<~EOS
-    This build is ad-hoc signed and not notarized, so the first launch needs
-      System Settings → Privacy & Security → "Open Anyway".
+    This build is signed with a self-signed certificate and is not notarized, so the
+    first launch needs System Settings → Privacy & Security → "Open Anyway".
     To skip the check entirely (only for a build you trust):
       xattr -dr com.apple.quarantine "/Applications/BatteryHarbor.app"
 
-    The signature changes with every build and the Input Monitoring grant is tied
-    to it. If 2.4 GHz readings stop working after an upgrade, open
-    General settings → Permissions → Input Monitoring and press
-    "Reset and re-authorize…" once.
+    The signing identity is fixed, so upgrades keep the Input Monitoring grant.
+    Coming from the earlier ad-hoc build, re-authorize once under
+    General settings → Permissions → Input Monitoring.
   EOS
 end

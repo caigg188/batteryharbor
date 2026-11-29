@@ -9,7 +9,7 @@ brew tap caigg188/batteryharbor https://github.com/caigg188/batteryharbor
 brew install --cask batteryharbor
 ```
 
-第一次打开仍要在 **系统设置 → 隐私与安全性** 点「仍要打开」——当前是临时签名、未公证，Homebrew 不会改变这一点。不想看这个弹窗的话，装的时候加 `--no-quarantine`：
+第一次打开仍要在 **系统设置 → 隐私与安全性** 点「仍要打开」——当前用自签名证书签名、未公证，Homebrew 不会改变这一点。不想看这个弹窗的话，装的时候加 `--no-quarantine`：
 
 ```sh
 brew install --cask --no-quarantine batteryharbor
@@ -25,7 +25,7 @@ brew uninstall --cask batteryharbor   # 只删应用
 brew uninstall --zap --cask batteryharbor   # 连偏好和壁纸缓存一起删
 ```
 
-升级后如果 2.4G 读不到电量，不是 cask 的问题：临时签名每次构建都会变，而「输入监控」的授权记录绑在上一次的签名上。在应用里「通用设置 → 权限 → 输入监控 → 重置并重新授权…」点一次即可。
+签名身份现在是固定的，正常升级不会再丢授权。只有从早先那一版临时签名升级过来时，需要重新授权一次：应用里「通用设置 → 权限 → 输入监控 → 重置并重新授权…」。
 
 ## 从本地文件安装
 
@@ -37,7 +37,7 @@ brew install --cask ./Casks/batteryharbor.rb
 
 ## 为什么还没提交到 Homebrew/homebrew-cask
 
-上游对新 cask 的审核要求应用用 Developer ID 签名并公证；临时签名的包会被 `brew audit` 拒掉。拿到 Developer ID 之后按这个顺序做：
+上游对新 cask 的审核要求应用用 Developer ID 签名并公证；自签名或临时签名的包会被 `brew audit` 拒掉。拿到 Developer ID 之后按这个顺序做：
 
 1. 用 Developer ID 签名、公证（notarize）、装订（staple）DMG，见 [RELEASE-CANDIDATE.md](RELEASE-CANDIDATE.md) 与仓库 README 的分发说明；
 2. 把 `version` 和 `sha256` 换成这次发布的；

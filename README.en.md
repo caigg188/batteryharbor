@@ -118,7 +118,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.0-preview.dmg`) and drag it into Applications. The preview is **ad-hoc signed and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it).
+Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.0-preview.dmg`) and drag it into Applications. The preview is **signed with a self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates no longer drop the permission.
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 
@@ -167,7 +167,7 @@ macOS does not let any program — including a shell command — tick Input Moni
 /Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --reset-input-monitoring  # removes only this app's record
 ```
 
-If you have to re-authorize after every update, the cause is the signature, not the permission: an ad-hoc signature changes on every build and macOS identifies apps by signature. A self-signed certificate pins that identity — see [docs/SIGNING.md](docs/SIGNING.md) (Chinese).
+The published build is signed with a fixed certificate, so updates keep the grant. A build from source is ad-hoc signed unless you sign it yourself, and an ad-hoc signature changes on every build — see [docs/SIGNING.md](docs/SIGNING.md) (Chinese).
 
 ### Build from source
 
@@ -207,7 +207,7 @@ Release candidates are for verification only. They are **not** the published pre
 CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 ```
 
-Only after verification does the script atomically add a candidate directory under `release`, containing a DMG of the same name and a `SHA256SUMS`. It never overwrites an existing directory or preview DMG. `RELEASE_OUTPUT_DIR` takes an absolute output path. Candidates are ad-hoc signed, never touch the keychain or Apple credentials, and do not notarize, tag or create a GitHub release.
+Only after verification does the script atomically add a candidate directory under `release`, containing a DMG of the same name and a `SHA256SUMS`. It never overwrites an existing directory or preview DMG. `RELEASE_OUTPUT_DIR` takes an absolute output path. Candidates are ad-hoc signed by default, or signed with a self-signed certificate when `RELEASE_SIGN_IDENTITY` is set — that is how the published build is signed. Neither mode notarizes, tags or creates a GitHub release, and neither touches Apple credentials.
 
 The [macOS Release Candidate](<.github/workflows/release-candidate.yml>) workflow runs manually on `main` only and stores a temporary Actions artifact stamped with the commit SHA. Real distribution needs separate approval: Developer ID signing with Hardened Runtime, notarization, stapling, checksums recomputed over the final bytes, and the actual release. See the [release candidate guide](<docs/RELEASE-CANDIDATE.md>).
 
@@ -236,7 +236,7 @@ Permission state can be inspected without prompting:
 | Bluetooth | Scanning BLE batteries | Reading the Battery Service |
 | Login item | Turning on "launch at login" | `SMAppService` registration |
 
-> macOS ties the Input Monitoring record to **the code signature that asked for it**. An ad-hoc build gets a new signature every time it is rebuilt: the switch in System Settings stays on, yet the app is still denied. Fix it under General settings → Permissions → Input Monitoring with **Reset and re-authorize…**, or run `BatteryHarbor --reset-input-monitoring` — it only removes this app's own record. `./build.sh` prefers an Apple Development certificate when one exists, precisely so the grant survives rebuilds.
+> macOS ties the Input Monitoring record to **the code signature that asked for it**. The published build uses a fixed certificate, so updates are fine; an **ad-hoc** build (CI, and `./build.sh` without a certificate) gets a new signature every time it is rebuilt: the switch in System Settings stays on, yet the app is still denied. Fix it under General settings → Permissions → Input Monitoring with **Reset and re-authorize…**, or run `BatteryHarbor --reset-input-monitoring` — it only removes this app's own record. `./build.sh` prefers an Apple Development certificate when one exists, precisely so the grant survives rebuilds.
 
 ## Hardware compatibility
 

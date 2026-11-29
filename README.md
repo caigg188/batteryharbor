@@ -118,7 +118,7 @@
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.0-preview.dmg`），拖进 Applications。预览版是**临时签名（ad-hoc）、未公证**的，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.0-preview.dmg`），拖进 Applications。预览版用**自签名证书签名、未公证**，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。签名身份是固定的，以后升级不会再丢权限。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 
@@ -167,7 +167,7 @@ brew install --cask --no-quarantine batteryharbor
 /Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --reset-input-monitoring  # 只删本应用自己的那条记录
 ```
 
-如果每次升级都要重新授权，那是签名的问题，不是权限的问题：临时签名每次都变，系统按签名认人。换成自签名证书可以让签名身份固定下来，见 [docs/SIGNING.md](docs/SIGNING.md)。
+官方发布的包用固定证书签名，升级不会丢授权。如果你装的是从源码构建的临时签名版本，那每次构建签名都会变，系统按签名认人——换成证书签名即可，见 [docs/SIGNING.md](docs/SIGNING.md)。
 
 ### 从源码构建
 
@@ -207,7 +207,7 @@ xattr -cr /Applications/BatteryHarbor.app
 CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 ```
 
-校验完成后，脚本才在 `release` 下原子新增候选目录，内含同名 DMG 和 `SHA256SUMS`，不会覆盖同名目录或既有预览 DMG。可用 `RELEASE_OUTPUT_DIR` 指定绝对输出路径。候选只使用临时签名，不读取钥匙串或 Apple 凭据，也不做公证、创建 tag 或 GitHub Release。
+校验完成后，脚本才在 `release` 下原子新增候选目录，内含同名 DMG 和 `SHA256SUMS`，不会覆盖同名目录或既有预览 DMG。可用 `RELEASE_OUTPUT_DIR` 指定绝对输出路径。候选默认用临时签名；设置 `RELEASE_SIGN_IDENTITY` 时改用本机钥匙串里的自签名证书（正式发布就是这么签的）。两种模式都不做公证、不创建 tag 或 GitHub Release，也不接触 Apple 凭据。
 
 [macOS Release Candidate](<.github/workflows/release-candidate.yml>) 工作流只在 `main` 手动运行，只保存带 commit SHA 的临时 Actions artifact。正式分发须单独审批，包括 Developer ID 签名（启用 Hardened Runtime）、公证、装订（staple）、按最终字节重算校验和及正式发布。操作与验证细节见[发布候选指南](<docs/RELEASE-CANDIDATE.md>)。
 
@@ -236,7 +236,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 | 蓝牙 | 扫描 BLE 电量 | 读取 Battery Service |
 | 登录项 | 打开「登录时启动」 | `SMAppService` 注册 |
 
-> 系统把「输入监控」记录绑在**索取授权的那份代码签名**上。用临时签名构建的版本只要重新构建，签名就变了：系统设置里的开关还是打开的，应用却依然被拒绝。这时在「通用设置 → 权限 → 输入监控」点「**重置并重新授权…**」，或运行 `BatteryHarbor --reset-input-monitoring`——它只删除本应用自己的那条记录，再重新授权一次即可。`./build.sh` 在本机存在 Apple Development 证书时会优先用它签名，就是为了让这份授权跨构建保留。
+> 系统把「输入监控」记录绑在**索取授权的那份代码签名**上。官方发布包用固定证书签名，升级不受影响；但**临时签名**的构建（CI、以及没有证书时的 `./build.sh`）每次重新构建签名都会变：系统设置里的开关还是打开的，应用却依然被拒绝。这时在「通用设置 → 权限 → 输入监控」点「**重置并重新授权…**」，或运行 `BatteryHarbor --reset-input-monitoring`——它只删除本应用自己的那条记录，再重新授权一次即可。`./build.sh` 在本机存在 Apple Development 证书时会优先用它签名，就是为了让这份授权跨构建保留。
 
 ## 真机测试
 
