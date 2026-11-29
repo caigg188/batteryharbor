@@ -3,6 +3,8 @@ name: macOS CI
 on:
   pull_request:
     # 文档/设计稿改动不触发 macOS 矩阵，避免占用排队与运行时间。
+    # 注意：main 的分支保护故意没有强制状态检查——paths-ignore 会让纯文档 PR 永远等不到
+    # 检查而无法合并。要改成强制检查，得先给纯文档 PR 补一个总会运行的轻量 job。
     paths-ignore:
       - '**.md'
       - 'docs/**'
