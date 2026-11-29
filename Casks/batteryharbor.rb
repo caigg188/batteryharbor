@@ -1,6 +1,6 @@
 cask "batteryharbor" do
   version "0.9.0-preview"
-  sha256 "af18225275381327d3d956a5ea66e8f969e65704dae1b0336c61a10af1612f9a"
+  sha256 "7dbf65291558afb77ead8f15b039acb5f3d26a5f312a7ccf746d7fa34d18eba9"
 
   url "https://github.com/caigg188/batteryharbor/releases/download/v#{version}/BatteryHarbor-#{version}.dmg"
   name "BatteryHarbor"
