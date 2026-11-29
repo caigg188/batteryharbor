@@ -38,11 +38,15 @@ STATS = {
     "records": re.compile(r"\*\*(\d+)\*\*\s*条识别规则"),
     "protocols": re.compile(r"\*\*(\d+)\*\*\s*个协议族"),
 }
-# The README repeats the two headline numbers a visitor reads first. Optional: if the
+# The READMEs repeat the two headline numbers a visitor reads first. Optional: if the
 # sentence is gone, nothing to check.
 README_STATS = {
     "reports": re.compile(r"(\d+)\s*组实测"),
     "devices": re.compile(r"(\d+)\s*台设备"),
+}
+README_EN_STATS = {
+    "reports": re.compile(r"\*\*(\d+)\*\*\s+test reports"),
+    "devices": re.compile(r"\*\*(\d+)\*\*\s+devices"),
 }
 
 
@@ -54,9 +58,14 @@ def load_records() -> list:
     return records
 
 
-def readme() -> str | None:
-    path = ROOT / "README.md"
-    return path.read_text(encoding="utf-8") if path.is_file() else None
+def readmes() -> list[tuple[str, str, dict]]:
+    """(label, text, patterns) for every README that repeats the headline numbers."""
+    found = []
+    for name, patterns in (("README.md", README_STATS), ("README.en.md", README_EN_STATS)):
+        path = ROOT / name
+        if path.is_file():
+            found.append((name, path.read_text(encoding="utf-8"), patterns))
+    return found
 
 
 def section(text: str, number: int) -> str:
@@ -104,7 +113,7 @@ def cited(text: str) -> list[str]:
     return RECORD_ID.findall(text)
 
 
-def check(doc: str, records: list, readme: str | None = None) -> list[str]:
+def check(doc: str, records: list, readmes: list = ()) -> list[str]:
     problems: list[str] = []
     by_id = {record.id: record for record in records}
     protocols = {record.protocol for record in records}
@@ -193,12 +202,12 @@ def check(doc: str, records: list, readme: str | None = None) -> list[str]:
                 f"the stats line says {match.group(1)} for {key}, but the repository has {actual_stats[key]}"
             )
 
-    if readme is not None:
-        for key, pattern in README_STATS.items():
-            match = pattern.search(readme)
+    for name, text, patterns in readmes:
+        for key, pattern in patterns.items():
+            match = pattern.search(text)
             if match is not None and int(match.group(1)) != actual_stats[key]:
                 problems.append(
-                    f"README says {match.group(1)} for {key}, but the repository has {actual_stats[key]}"
+                    f"{name} says {match.group(1)} for {key}, but the repository has {actual_stats[key]}"
                 )
 
     return problems
@@ -218,7 +227,7 @@ def main() -> int:
         print(f"Devices/ is invalid: {failure}", file=sys.stderr)
         return 1
 
-    problems = check(DOC.read_text(encoding="utf-8"), records, readme())
+    problems = check(DOC.read_text(encoding="utf-8"), records, readmes())
     if problems:
         for problem in problems:
             print(f"error: {problem}", file=sys.stderr)

@@ -7,6 +7,8 @@
 <p align="center"><strong>Every battery, one harbor.</strong><br>
 2.4G 与蓝牙外设的电量、外接显示器的 DDC 控制，都在一个菜单栏应用里。</p>
 
+<p align="center"><sub><a href="README.en.md">English</a> · 简体中文</sub></p>
+
 <p align="center">
   <a href="https://github.com/caigg188/batteryharbor/actions/workflows/macos-ci.yml"><img src="https://github.com/caigg188/batteryharbor/actions/workflows/macos-ci.yml/badge.svg" alt="macOS CI"></a>
   <a href="https://github.com/caigg188/batteryharbor"><img src="https://img.shields.io/badge/GitHub-batteryharbor-181717?logo=github" alt="GitHub"></a>
@@ -29,9 +31,9 @@
 ## 一眼看全
 
 <p align="center">
-  <img src="./docs/assets/main-window.png" width="900" alt="BatteryHarbor 主界面：概览、显示器 DDC、2.4G 与蓝牙外设电量">
+  <img src="./docs/assets/demo.gif" width="820" alt="BatteryHarbor 主界面：概览、卡片布局与四套主题">
   <br>
-  <sub>应用渲染图 · 模拟数据</sub>
+  <sub>16 秒演示 · 应用离屏渲染 · 模拟数据（列表 → 卡片 → 四套主题）</sub>
 </p>
 
 左侧工作台，右侧一页看完所有设备：接入台数与平均电量、按分组列出的设备电量、显示器亮度与音量。
@@ -121,6 +123,15 @@
 > 临时签名每次构建都会变，所以**升级后 2.4G 可能读不到电量**——「输入监控」的授权记录绑在上一次的签名上。这时在「通用设置 → 权限 → 输入监控」点一次「重置并重新授权…」即可，见[权限](#权限)。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
+
+### 用 Homebrew
+
+```sh
+brew tap caigg188/batteryharbor https://github.com/caigg188/batteryharbor
+brew install --cask batteryharbor
+```
+
+cask 就在本仓库的 `Casks/batteryharbor.rb`，所以不需要单独的 tap 仓库。升级、卸载（含 `--zap`）和提交到 Homebrew 上游的条件见 [docs/HOMEBREW.md](docs/HOMEBREW.md)。
 
 ### 从源码构建
 

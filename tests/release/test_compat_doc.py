@@ -24,6 +24,7 @@ class CompatibilityDocumentTests(unittest.TestCase):
         (self.tmp / "docs").mkdir()
         shutil.copy(ROOT / "docs" / "COMPATIBILITY.md", self.tmp / "docs" / "COMPATIBILITY.md")
         shutil.copy(ROOT / "README.md", self.tmp / "README.md")
+        shutil.copy(ROOT / "README.en.md", self.tmp / "README.en.md")
         (self.tmp / "scripts").mkdir()
         shutil.copy(CHECKER, self.tmp / "scripts" / "compat_doc.py")
         shutil.copy(ROOT / "scripts" / "device_registry.py", self.tmp / "scripts" / "device_registry.py")
@@ -81,6 +82,15 @@ class CompatibilityDocumentTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the stats line says 61", result.stderr)
 
+    def test_a_stale_english_readme_number_fails(self):
+        target = self.tmp / "README.en.md"
+        text = target.read_text(encoding="utf-8")
+        self.assertIn("**13** test reports", text, "the English README no longer repeats the count")
+        target.write_text(text.replace("**13** test reports", "**12** test reports", 1), encoding="utf-8")
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("README.en.md says 12", result.stderr)
+
     def test_a_stale_readme_number_fails(self):
         target = self.tmp / "README.md"
         text = target.read_text(encoding="utf-8")
@@ -88,7 +98,7 @@ class CompatibilityDocumentTests(unittest.TestCase):
         target.write_text(text.replace("13 组实测", "12 组实测", 1), encoding="utf-8")
         result = self.check()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("README says 12", result.stderr)
+        self.assertIn("README.md says 12", result.stderr)
 
 
 if __name__ == "__main__":
