@@ -19,6 +19,8 @@ cask "batteryharbor" do
   caveats <<~EOS
     This build is ad-hoc signed and not notarized, so the first launch needs
       System Settings → Privacy & Security → "Open Anyway".
+    To skip the check entirely (only for a build you trust):
+      xattr -dr com.apple.quarantine "/Applications/BatteryHarbor.app"
 
     The signature changes with every build and the Input Monitoring grant is tied
     to it. If 2.4 GHz readings stop working after an upgrade, open

@@ -118,9 +118,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.0-preview.dmg`) and drag it into Applications. The preview is **ad-hoc signed and not notarized**, so the first launch needs **System Settings → Privacy & Security → Open Anyway**.
-
-> The ad-hoc signature changes with every build, and the Input Monitoring grant is tied to the signature that asked for it. **After an update, 2.4 GHz reads may stop working** — open General settings → Permissions → Input Monitoring and press "Reset and re-authorize…" once. See [Permissions](#permissions).
+Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.0-preview.dmg`) and drag it into Applications. The preview is **ad-hoc signed and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it).
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 
@@ -132,6 +130,44 @@ brew install --cask batteryharbor
 ```
 
 The cask lives in this repository (`Casks/batteryharbor.rb`), so there is no separate tap repository. Upgrading, uninstalling (including `--zap`) and what upstream submission still needs are covered in [docs/HOMEBREW.md](docs/HOMEBREW.md) (Chinese).
+
+### If macOS refuses to open it
+
+The preview is not notarized by Apple, so macOS blocks the first launch. Pick one of three ways out.
+
+**Through the UI**
+
+1. Double-click BatteryHarbor and dismiss the dialog;
+2. Open **System Settings → Privacy & Security** and scroll down to Security;
+3. When "BatteryHarbor was blocked" appears, press **Open Anyway** and authenticate;
+4. Double-click again and press **Open** in the dialog.
+
+**From the command line** (faster)
+
+```sh
+# Move the app into /Applications first, then:
+xattr -dr com.apple.quarantine /Applications/BatteryHarbor.app
+open /Applications/BatteryHarbor.app
+```
+
+The quarantine flag on the downloaded DMG is copied along with the app; removing it stops macOS from checking the bundle. **Only do this for a build you downloaded yourself and trust** — it skips the system's malware check.
+
+**With Homebrew**
+
+```sh
+brew install --cask --no-quarantine batteryharbor
+```
+
+### Permissions cannot be granted from the command line
+
+macOS does not let any program — including a shell command — tick Input Monitoring or Bluetooth for the user; that has to happen once in System Settings. The command line can only inspect and reset:
+
+```sh
+/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --diagnose-permissions   # 0 granted / 1 denied / 2 undetermined
+/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --reset-input-monitoring  # removes only this app's record
+```
+
+If you have to re-authorize after every update, the cause is the signature, not the permission: an ad-hoc signature changes on every build and macOS identifies apps by signature. A self-signed certificate pins that identity — see [docs/SIGNING.md](docs/SIGNING.md) (Chinese).
 
 ### Build from source
 

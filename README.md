@@ -118,9 +118,7 @@
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.0-preview.dmg`），拖进 Applications。预览版是**临时签名（ad-hoc）、未公证**，首次打开需在 **系统设置 → 隐私与安全性** 点「仍要打开」。
-
-> 临时签名每次构建都会变，所以**升级后 2.4G 可能读不到电量**——「输入监控」的授权记录绑在上一次的签名上。这时在「通用设置 → 权限 → 输入监控」点一次「重置并重新授权…」即可，见[权限](#权限)。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.0-preview.dmg`），拖进 Applications。预览版是**临时签名（ad-hoc）、未公证**的，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 
@@ -132,6 +130,44 @@ brew install --cask batteryharbor
 ```
 
 cask 就在本仓库的 `Casks/batteryharbor.rb`，所以不需要单独的 tap 仓库。升级、卸载（含 `--zap`）和提交到 Homebrew 上游的条件见 [docs/HOMEBREW.md](docs/HOMEBREW.md)。
+
+### 打不开、提示「无法验证开发者」怎么办
+
+预览版没有经过 Apple 公证，macOS 会拦第一次。三条路，任选一条。
+
+**图形界面**
+
+1. 双击 BatteryHarbor，弹窗点「完成」；
+2. 打开 **系统设置 → 隐私与安全性**，往下滚到「安全性」；
+3. 看到「已阻止使用 BatteryHarbor」时点 **仍要打开**，输入密码；
+4. 再双击一次，弹窗里点 **打开**。
+
+**命令行**（更快）
+
+```sh
+# 先把 app 拖进 /Applications，再执行
+xattr -dr com.apple.quarantine /Applications/BatteryHarbor.app
+open /Applications/BatteryHarbor.app
+```
+
+下载的 DMG 带的隔离标记会跟着 app 一起复制过去，删掉它系统就不再拦。**只对你自己下载、确认过来源的包这么做**——这一步等于跳过系统的恶意软件检查。
+
+**Homebrew**
+
+```sh
+brew install --cask --no-quarantine batteryharbor
+```
+
+### 权限只能点一次，命令行给不了
+
+输入监控、蓝牙这类授权，macOS 不允许任何程序（包括命令行）替用户勾选，只能在系统设置里点一次。命令行能做的是查看和重置：
+
+```sh
+/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --diagnose-permissions   # 0 已授予 / 1 被拒 / 2 未确定
+/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --reset-input-monitoring  # 只删本应用自己的那条记录
+```
+
+如果每次升级都要重新授权，那是签名的问题，不是权限的问题：临时签名每次都变，系统按签名认人。换成自签名证书可以让签名身份固定下来，见 [docs/SIGNING.md](docs/SIGNING.md)。
 
 ### 从源码构建
 

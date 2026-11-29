@@ -9,7 +9,13 @@ brew tap caigg188/batteryharbor https://github.com/caigg188/batteryharbor
 brew install --cask batteryharbor
 ```
 
-第一次打开仍要在 **系统设置 → 隐私与安全性** 点「仍要打开」——当前是临时签名、未公证，Homebrew 不会改变这一点。
+第一次打开仍要在 **系统设置 → 隐私与安全性** 点「仍要打开」——当前是临时签名、未公证，Homebrew 不会改变这一点。不想看这个弹窗的话，装的时候加 `--no-quarantine`：
+
+```sh
+brew install --cask --no-quarantine batteryharbor
+```
+
+（等于安装后手动执行 `xattr -dr com.apple.quarantine /Applications/BatteryHarbor.app`，会跳过系统的恶意软件检查，只对信任的包这么做。）
 
 升级与卸载：
 
