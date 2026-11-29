@@ -34,7 +34,14 @@ designated => identifier "io.github.caigg188.batteryharbor" and certificate leaf
 1. 打开「钥匙串访问」→ 菜单 **证书助理 → 创建证书…**
 2. 名称填 `BatteryHarbor Self-Signed`
 3. 身份类型选 **自签名根证书**，证书类型选 **代码签名**
-4. 创建后，在「我的证书」里找到它，双击 → 展开「信任」→ 设为 **始终信任**
+4. **把「有效期」改大**（例如 3650 天）。证书助理默认只给 365 天，到期后签不了新版本，身份也就跟着变了——等于每年要用户重新授权一次
+5. 创建后，在「我的证书」里找到它，双击 → 展开「信任」→ 设为 **始终信任**
+
+建好之后确认一下有效期：
+
+```sh
+security find-certificate -c "BatteryHarbor Self-Signed" -p | openssl x509 -noout -dates
+```
 
 ### 命令行
 
