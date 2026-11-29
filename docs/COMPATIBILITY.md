@@ -204,6 +204,8 @@ CI 在 macOS 的「Check the compatibility document matches the device table」�
 
 这不是形式主义：README 曾经漏掉两台已经标了 `model:` 的设备，两份文档各写一套真机表，靠人眼对齐迟早出错。
 
+> 只改 `**.md` 的 PR 不会触发 macOS 矩阵（workflow 的 `paths-ignore`），所以纯文档改动请在本地先跑一次 `--check`，别等 CI。
+
 ## 9. 两处记载需要统一
 
 - **`046d:c547`（PRO X Wireless 的 LIGHTSPEED 接收器）** 不在 `logitech.known` 的 ID 列表里，靠 `logitech.named` 的产品名规则（`*receiver*`）命中。`RegistryDecisionTests` 已经把这条路径固定下来，所以这是**有意的**，不是漏配——`named` 规则不要求 HID++ 短报文，代价是它依赖产品串含 `receiver`；某地区固件改名就会退回「未识别」。
