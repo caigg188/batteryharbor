@@ -56,8 +56,11 @@ print "→ swift build (unsigned release, ${arch_flags[*]:-native})"
 binary="$( cd "${project_dir}" && swift build -c release "${arch_flags[@]}" --show-bin-path "${swift_flags[@]}" )/BatteryHarbor"
 
 if [[ "${RELEASE:-0}" == 1 ]]; then
-  # A single-arch candidate must never be published as a universal one.
-  built_archs="$(lipo -archs "${binary}")"
+  # A single-arch candidate must never be published as a universal one. `lipo -archs`
+  # lists slices in whatever order the objects were linked, so compare a sorted set --
+  # "x86_64 arm64" is just as universal as "arm64 x86_64".
+  built_archs="$(lipo -archs "${binary}" | tr ' ' '\n' | sort | tr '\n' ' ')"
+  built_archs="${built_archs% }"
   if [[ "${built_archs}" != "arm64 x86_64" ]]; then
     print -u2 "Expected a universal (arm64 x86_64) binary, got: ${built_archs}"
     exit 1
