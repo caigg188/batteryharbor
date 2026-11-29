@@ -94,8 +94,10 @@ class _OfflineRun:
     def significant_events(self) -> list[str]:
         return [event for event in self.events if event != "verify staged app"]
 
-    def verify_bundle(self, bundle: Path, *, require_ad_hoc: bool = False) -> rc.BundleInfo:
+    def verify_bundle(self, bundle: Path, *, require_ad_hoc: bool = False,
+                      signing_identity: str | None = None) -> rc.BundleInfo:
         self.test.assertIs(require_ad_hoc, True)
+        self.test.assertIsNone(signing_identity)
         bundle = self._workspace_path(bundle)
         self.test.assertTrue((bundle / _EXECUTABLE).is_file())
         if bundle == self.bundle:

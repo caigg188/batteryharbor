@@ -6,10 +6,22 @@
 set -eu
 project_dir="${0:A:h}"
 
+# RELEASE=1 builds candidates, and a candidate is published as-is. It may be signed ad hoc
+# (the default, and what CI does) or with a self-signed certificate: a certificate keeps the
+# designated requirement stable across builds, so the Input Monitoring grant survives an
+# update. Apple-issued identities are refused on purpose -- shipping one without
+# notarization is worse than ad hoc, and this path does not notarize.
+release_identity="${RELEASE_SIGN_IDENTITY:--}"
 if [[ "${RELEASE:-0}" == 1 && "${CODE_SIGN_IDENTITY:--}" != '-' ]]; then
-  print -u2 'RELEASE=1 only creates ad hoc candidates; no real signing identity is allowed.'
+  print -u2 'RELEASE=1 signs with RELEASE_SIGN_IDENTITY (ad hoc by default); use CODE_SIGN_IDENTITY for local builds.'
   exit 1
 fi
+case "${release_identity}" in
+  "Developer ID Application"*|"Apple Development"*)
+    print -u2 'RELEASE_SIGN_IDENTITY must be a self-signed certificate; Apple-issued identities need notarization.'
+    exit 1
+    ;;
+esac
 
 sdk_version=$(xcrun --sdk macosx --show-sdk-version) || {
   print -u2 'Cannot find the macOS SDK; select Xcode 26 or newer with xcode-select or DEVELOPER_DIR.'
@@ -143,7 +155,7 @@ PY
 # across rebuilds, so prefer the Apple Development certificate over ad-hoc.
 signing_identity="${CODE_SIGN_IDENTITY:-}"
 if [[ "${RELEASE:-0}" == 1 ]]; then
-  signing_identity='-'
+  signing_identity="${release_identity}"
 elif [[ -z "${signing_identity}" ]]; then
   signing_identity=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)
 fi
@@ -151,7 +163,7 @@ fi
 print "Signing with: ${signing_identity}"
 if [[ "${signing_identity}" == "-" && "${RELEASE:-0}" != 1 ]]; then
   print "Warning: ad-hoc signature — each build gets a new one, so an existing Input Monitoring grant will not apply to it."
-  print "         Install an Apple Development signed build to keep the grant: see CONTRIBUTING.md (本机签名与输入监控授权)."
+  print "         Sign with a certificate instead: CODE_SIGN_IDENTITY=\"<name>\" ./build.sh (see docs/SIGNING.md)."
 fi
 codesign --force --sign "${signing_identity}" --identifier io.github.caigg188.batteryharbor "${bundle}"
 codesign --verify --strict --verbose=2 "${bundle}"
@@ -160,6 +172,9 @@ if [[ "${RELEASE:-0}" == 1 ]]; then
   candidate_args=(package "${bundle}"
     "--output-dir=${RELEASE_OUTPUT_DIR:-${project_dir}/release}"
     "--staging-dir=${output_dir}")
+  if [[ "${signing_identity}" != '-' ]]; then
+    candidate_args+=("--signing-identity=${signing_identity}")
+  fi
   # Some hdiutil hosts require a specific scratch volume. Respect an explicit path
   # (or TMPDIR) and do not silently fall back to a different disk.
   image_scratch="${RELEASE_IMAGE_TMPDIR:-${TMPDIR:-}}"

@@ -66,7 +66,8 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False) -> BundleInfo:
+def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False,
+                  signing_identity: str | None = None) -> BundleInfo:
     plist = bundle / "Contents/Info.plist"
     binary = bundle / EXECUTABLE
     with plist.open("rb") as stream:
@@ -94,12 +95,19 @@ def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False) -> BundleInfo:
     architectures = tuple(sorted(command("/usr/bin/xcrun", "lipo", "-archs", binary, capture=True).split()))
     if not architectures or not set(architectures) <= {"arm64", "x86_64"} or len(set(architectures)) != len(architectures):
         raise ReleaseError("Expected an arm64 and/or x86_64 macOS executable")
+    if require_ad_hoc and signing_identity is not None:
+        raise ReleaseError("require_ad_hoc and signing_identity are mutually exclusive")
     for arch in architectures:
-        if require_ad_hoc:
+        if require_ad_hoc or signing_identity is not None:
             signature = command("/usr/bin/codesign", "--display", "--verbose=2", "--arch", arch, bundle,
                                 capture=True, include_stderr=True)
-            if "Signature=adhoc" not in signature.splitlines():
+            lines = signature.splitlines()
+            if require_ad_hoc and "Signature=adhoc" not in lines:
                 raise ReleaseError(f"Slice {arch} must be signed ad hoc, not with a certificate")
+            # A certificate-signed candidate keeps the same designated requirement across
+            # rebuilds, which is what keeps the Input Monitoring grant alive on upgrade.
+            if signing_identity is not None and f"Authority={signing_identity}" not in lines:
+                raise ReleaseError(f"Slice {arch} must be signed with {signing_identity!r}")
         build_info = command("/usr/bin/xcrun", "vtool", "-arch", arch, "-show-build", binary, capture=True)
         if re.findall(r"(?m)^\s*platform\s+(\S+)\s*$", build_info) != ["MACOS"] or \
                 re.findall(r"(?m)^\s*minos\s+(\S+)\s*$", build_info) != [MINIMUM]:
@@ -154,7 +162,8 @@ def recover_disk(image: Path) -> str | None:
     return disk_for(matches[0]) if matches else None
 
 
-def verify_mounted_image(image: Path, bundle: Path, info: BundleInfo, staging_dir: Path) -> None:
+def verify_mounted_image(image: Path, bundle: Path, info: BundleInfo, staging_dir: Path,
+                         signing_identity: str | None = None) -> None:
     # Both the image and the mountpoint belong to this invocation.
     mount = Path(tempfile.mkdtemp(prefix="batteryharbor-mount.", dir=staging_dir))
     disk = None
@@ -172,7 +181,8 @@ def verify_mounted_image(image: Path, bundle: Path, info: BundleInfo, staging_di
             raise ReleaseError("The image must contain the Applications shortcut")
         if sha256(mounted_app / EXECUTABLE) != sha256(bundle / EXECUTABLE):
             raise ReleaseError("The executable in the mounted image differs from the original")
-        if verify_bundle(mounted_app, require_ad_hoc=True) != info:
+        if verify_bundle(mounted_app, require_ad_hoc=signing_identity is None,
+                         signing_identity=signing_identity) != info:
             raise ReleaseError("The mounted app metadata differs from the original")
     finally:
         if disk is None:
@@ -236,9 +246,10 @@ def create_image(source: Path, scratch: Path, info: BundleInfo) -> Path:
     raise AssertionError("unreachable")
 
 
-def package_candidate(bundle: Path, output_dir: Path, staging_dir: Path, image_temp_dir: Path | None = None) -> Path:
+def package_candidate(bundle: Path, output_dir: Path, staging_dir: Path, image_temp_dir: Path | None = None,
+                      signing_identity: str | None = None) -> Path:
     bundle = bundle.resolve(strict=True)
-    info = verify_bundle(bundle, require_ad_hoc=True)
+    info = verify_bundle(bundle, require_ad_hoc=signing_identity is None, signing_identity=signing_identity)
     output_dir.mkdir(parents=True, exist_ok=True)
     staging_dir.mkdir(parents=True, exist_ok=True)
     output_dir, staging_dir = output_dir.resolve(), staging_dir.resolve()
@@ -253,7 +264,8 @@ def package_candidate(bundle: Path, output_dir: Path, staging_dir: Path, image_t
             source = Path(source_path)
             staged_app = source / APP_NAME
             command("/usr/bin/ditto", bundle, staged_app)
-            if verify_bundle(staged_app, require_ad_hoc=True) != info:
+            if verify_bundle(staged_app, require_ad_hoc=signing_identity is None,
+                             signing_identity=signing_identity) != info:
                 raise ReleaseError("The staged app metadata differs from the original")
             (source / "Applications").symlink_to("/Applications")
             temp_image = create_image(source, Path(scratch), info)
@@ -261,7 +273,7 @@ def package_candidate(bundle: Path, output_dir: Path, staging_dir: Path, image_t
             image = pending / temp_image.name
             shutil.copyfile(temp_image, image)
             command("/usr/bin/hdiutil", "verify", image)
-            verify_mounted_image(image, bundle, info, staging_dir)
+            verify_mounted_image(image, bundle, info, staging_dir, signing_identity)
         checksum = sha256(image)
         (pending / "SHA256SUMS").write_text(f"{checksum}  {image.name}\n", encoding="ascii")
         command("/usr/bin/shasum", "-a", "256", "-c", "SHA256SUMS", cwd=pending)
@@ -279,20 +291,27 @@ def main() -> int:
     verify = actions.add_parser("verify-app", help="verify a local app without launching its GUI")
     verify.add_argument("bundle", type=Path)
     verify.add_argument("--require-ad-hoc", action="store_true")
+    verify.add_argument("--signing-identity", help="certificate common name the app must be signed with")
     package = actions.add_parser("package", help="stage, verify and publish an immutable local candidate directory")
     package.add_argument("bundle", type=Path)
     package.add_argument("--output-dir", required=True, type=Path)
     package.add_argument("--staging-dir", required=True, type=Path)
     package.add_argument("--image-temp-dir", type=Path)
+    package.add_argument("--signing-identity",
+                         help="certificate common name; omit for an ad-hoc candidate")
     args = parser.parse_args()
     try:
         if args.action == "verify-app":
-            info = verify_bundle(args.bundle.resolve(strict=True), require_ad_hoc=args.require_ad_hoc)
+            info = verify_bundle(args.bundle.resolve(strict=True), require_ad_hoc=args.require_ad_hoc,
+                                 signing_identity=args.signing_identity)
             print(f"Verified app {info.version} ({info.build}), macOS {MINIMUM}+, {', '.join(info.architectures)}")
         else:
             signal.signal(signal.SIGTERM, interrupt)
-            candidate = package_candidate(args.bundle, args.output_dir, args.staging_dir, args.image_temp_dir)
-            print(f"Verified ad hoc release candidate: {candidate}")
+            candidate = package_candidate(args.bundle, args.output_dir, args.staging_dir, args.image_temp_dir,
+                                          args.signing_identity)
+            signed = ("ad hoc" if args.signing_identity is None
+                      else f"by {args.signing_identity}")
+            print(f"Verified {signed} release candidate: {candidate}")
     except KeyboardInterrupt:
         print("BatteryHarbor: candidate operation interrupted", file=sys.stderr)
         return 130

@@ -102,6 +102,8 @@ build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --diagnose-permissi
 
 `tccutil reset` 只作用于本 bundle id，不需要 `sudo`，也不会碰其他应用的授权。应用会在把用户送去设置面板、回来仍然是「已拒绝」之后才提示这一步，见 `InputMonitoringRepair`。
 
+**想让授权跨版本保留**，就得让签名身份固定下来：临时签名没有身份，系统只能按二进制哈希认人，所以每次发版都会失效。用自签名证书签发布包可以解决，做法和取舍见 [docs/SIGNING.md](docs/SIGNING.md)。
+
 只在了解影响、允许访问外设和系统电池菜单的测试机上，显式运行宿主集成测试：
 
 ```sh
