@@ -165,7 +165,13 @@ if [[ "${signing_identity}" == "-" && "${RELEASE:-0}" != 1 ]]; then
   print "Warning: ad-hoc signature — each build gets a new one, so an existing Input Monitoring grant will not apply to it."
   print "         Sign with a certificate instead: CODE_SIGN_IDENTITY=\"<name>\" ./build.sh (see docs/SIGNING.md)."
 fi
-codesign --force --sign "${signing_identity}" --identifier io.github.caigg188.batteryharbor "${bundle}"
+# Name the keychain explicitly when a certificate is used: without it codesign can fail
+# with errSecInternalComponent even though `security find-identity` lists the identity.
+signing_args=(--sign "${signing_identity}")
+if [[ "${signing_identity}" != '-' ]]; then
+  signing_args+=(--keychain "${HOME}/Library/Keychains/login.keychain-db")
+fi
+codesign --force "${signing_args[@]}" --identifier io.github.caigg188.batteryharbor "${bundle}"
 codesign --verify --strict --verbose=2 "${bundle}"
 
 if [[ "${RELEASE:-0}" == 1 ]]; then
