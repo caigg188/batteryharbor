@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.1 preview** · 菜单栏应用，不常驻 Dock。协议与界面仍在调整，欢迎带着实测数据提 issue。
+> **0.9.2 preview** · 菜单栏应用，不常驻 Dock。协议与界面仍在调整，欢迎带着实测数据提 issue。
 
 三条硬约束，写进代码也写进 review：
 
@@ -120,7 +120,7 @@
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.1-preview.dmg`），拖进 Applications。预览版用**自签名证书签名、未公证**，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。签名身份是固定的，以后升级不会再丢权限。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.2-preview.dmg`），拖进 Applications。预览版用**自签名证书签名、未公证**，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。签名身份是固定的，以后升级不会再丢权限。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 

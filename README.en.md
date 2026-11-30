@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.1 preview** · menu bar app, never in the Dock. Protocols and UI are still moving; issues with real hardware data are very welcome.
+> **0.9.2 preview** · menu bar app, never in the Dock. Protocols and UI are still moving; issues with real hardware data are very welcome.
 
 Three hard rules, enforced in code and in review:
 
@@ -118,7 +118,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.1-preview.dmg`) and drag it into Applications. The preview is **signed with a self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates no longer drop the permission.
+Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.2-preview.dmg`) and drag it into Applications. The preview is **signed with a self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates no longer drop the permission.
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 

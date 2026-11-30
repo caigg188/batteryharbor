@@ -27,7 +27,7 @@ enum UpdateConfiguration {
     }
 
     static var userAgent: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.1"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.2"
         let os = ProcessInfo.processInfo.operatingSystemVersionString
         return "BatteryHarbor/\(version) (\(os))"
     }
@@ -404,7 +404,7 @@ final class UpdateStore: ObservableObject {
     private var promptedBuild: Int?
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.2"
     }
     var currentBuild: Int {
         Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 29

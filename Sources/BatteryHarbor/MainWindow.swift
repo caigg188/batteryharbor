@@ -1,7 +1,7 @@
 import SwiftUI
 import BatteryHarborCore
 
-let harborAppVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.1"
+let harborAppVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.2"
 
 // MARK: - Root
 
