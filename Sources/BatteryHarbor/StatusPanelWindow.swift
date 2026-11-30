@@ -14,6 +14,7 @@ final class HarborPanel: NSPanel {
 final class StatusPanelController: NSWindowController, NSWindowDelegate {
     private let panelWindow: HarborPanel
     private let store: DeviceStore
+    private let windowActivity: HarborWindowActivity
 
     private var outsideMonitor: Any?
     private var localMonitor: Any?
@@ -40,11 +41,13 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
          openWindow: @escaping () -> Void, openSettings: @escaping () -> Void,
          quit: @escaping () -> Void) {
         self.store = store
+        self.windowActivity = windowActivity
 
-        let content = StatusPanel(store: store, appearance: appearance,
-                                  openWindow: openWindow, openSettings: openSettings, quit: quit)
-            .environmentObject(appearance)
-            .environment(\.harborAnimationsEnabled, windowActivity.animationsEnabled)
+        let content = HarborAnimationGate(activity: windowActivity) {
+            StatusPanel(store: store, appearance: appearance,
+                        openWindow: openWindow, openSettings: openSettings, quit: quit)
+                .environmentObject(appearance)
+        }
         let hosting = NSHostingView(rootView: content)
         // The surrounding window owns the viewport; the scroll view takes the remaining
         // height after the fixed chrome, without imposing its document's intrinsic size.
@@ -71,6 +74,7 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
         self.panelWindow = panel
         super.init(window: panel)
         panel.delegate = self
+        windowActivity.track(panel)
 
         store.objectWillChange.sink { [weak self] _ in self?.scheduleResize() }
             .store(in: &observations)
@@ -243,6 +247,7 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
         panelWindow.alphaValue = animate ? 0 : 1
         panelWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak self] in self?.windowActivity.update() }
         guard sessionIsOpen else { return }
 
         if animate {
@@ -291,6 +296,7 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
         anchorButton = nil
         // Leave the outgoing list intact while it fades; never persist the override.
         store.setPanelOfflineRecordsVisible(false)
+        DispatchQueue.main.async { [weak self] in self?.windowActivity.update() }
     }
 
     // MARK: monitors

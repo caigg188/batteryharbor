@@ -452,31 +452,35 @@ private struct HarborBackdropSidebar: View {
 
 /// Four tiny live bars in the watch card; they stand still when Reduce Motion is on or when
 /// the window is not visible (an occluded window keeps its views alive, so `onDisappear` is
-/// not enough to stop the work).
+/// not enough to stop the work). The animation itself lives in `AmbientAnimationViews.swift`
+/// as a `CALayer` animation: a SwiftUI `repeatForever` here rebuilt the whole window's display
+/// list on every frame and cost ~30% CPU on an M4.
 private struct HarborWatchBars: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.harborAnimationsEnabled) private var animationsEnabled
-    @State private var active = false
+    @Environment(\.harborOffscreen) private var offscreen
     private let heights: [CGFloat] = [5, 9, 6, 11]
 
     private var animating: Bool { !reduceMotion && animationsEnabled }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(0..<4, id: \.self) { index in
-                Capsule()
-                    .fill(Color.harborGreen.opacity(0.55 + Double(index) * 0.10))
-                    .frame(width: 2, height: heights[index])
-                    .scaleEffect(y: animating && active ? 1 : 0.55, anchor: .bottom)
-                    .animation(animating ?
-                                .easeInOut(duration: 0.9).repeatForever(autoreverses: true)
-                                .delay(Double(index) * 0.10) : nil, value: active)
+        if offscreen {
+            // ImageRenderer cannot capture NSViewRepresentable; the README/CI snapshot path
+            // gets a static SwiftUI drawing of the same four bars.
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<4, id: \.self) { index in
+                    Capsule()
+                        .fill(Color.harborGreen.opacity(0.55 + Double(index) * 0.10))
+                        .frame(width: 2, height: heights[index])
+                }
             }
+            .frame(width: 14, height: 11, alignment: .bottom)
+            .accessibilityHidden(true)
+        } else {
+            HarborWatchBarsLayer(animating: animating)
+                .frame(width: 14, height: 11)
+                .accessibilityHidden(true)
         }
-        .frame(height: 11, alignment: .bottom)
-        .accessibilityHidden(true)
-        .onAppear { active = true }
-        .onChange(of: animating) { _, on in active = on }
     }
 }
 
