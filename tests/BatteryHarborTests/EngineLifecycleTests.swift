@@ -73,6 +73,11 @@ final class EngineLifecycleTests: XCTestCase {
         defer { engine.stop() }
         XCTAssertTrue(wait(5) { engine.isRunning }, "the engine must be usable after the stress")
         let before = engine.scanCount
+        // `scanCount` only advances when the HID list is enumerated, and enumeration is
+        // throttled to once every 10 seconds. The final start() may legitimately be a no-op
+        // because a stress start already left the loop running, so force the next pass
+        // instead of waiting for the enumerate timer.
+        engine.kick()
         XCTAssertTrue(wait(5) { engine.scanCount > before }, "and must still scan")
     }
 }
