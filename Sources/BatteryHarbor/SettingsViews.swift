@@ -681,7 +681,6 @@ struct HarborGeneralPage: View {
                 HarborPageHeader("通用设置", "后台刷新、通知、启动与权限") {
                     HarborRefreshButton(store: store)
                 }
-                updateSection
                 groupingSection
 
                 HarborSettingsSectionLabel(title: "菜单栏面板")
@@ -733,6 +732,7 @@ struct HarborGeneralPage: View {
                 }
 
                 permissionsSection
+                updateSection
                 aboutSection
             }
             .padding(.horizontal, 26)
