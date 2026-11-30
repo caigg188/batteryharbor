@@ -143,8 +143,8 @@ CALayer 原型同样运行时采样：`NSHostingView.layout` 只剩 3 次偶发�
 **是什么**：把这次 A/B 测试固化成可重复的脚本/检查，例如：
 
 1. 启动应用 `--show-window`；
-2. 等 5 秒，用 `ps -o time=` 差分计算 6 秒 CPU，断言主窗口空闲 < 2%；
-3. 关闭窗口后再测 6 秒，断言 < 1%；
+2. 等 5 秒，用 `ps -o time=` 差分计算 6 秒 CPU（脚本默认阈值 8%，可用 `BH_PERF_CPU_THRESHOLD` 覆盖）；
+3. 最小化窗口后再测 3 秒，断言 < 2%；
 4. 可选：加一个含多台充电设备的 DemoData 场景，测 `HarborChargeBolt`。
 
 **有多大必要**：
@@ -156,7 +156,7 @@ CALayer 原型同样运行时采样：`NSHostingView.layout` 只剩 3 次偶发�
 
 本次已落地：
 
-- [`scripts/perf_window_cpu.sh`](../../scripts/perf_window_cpu.sh)：启动打包后的 `BatteryHarbor.app`，测主窗口空闲 6 秒 CPU（默认阈值 8%），再最小化窗口测 3 秒（阈值 2%）；支持 `BH_PERF_CPU_THRESHOLD` / `BH_PERF_SAMPLE_SECONDS` 覆盖。脚本对旧 SwiftUI 实现会返回非零（实测基线 13.2% FAIL），对 CALayer 原型返回 PASS（实测 0.7%）。
+- [`scripts/perf_window_cpu.sh`](../../scripts/perf_window_cpu.sh)：启动打包后的 `BatteryHarbor.app`，测主窗口空闲 6 秒 CPU（默认阈值 8%），再最小化窗口测 3 秒（阈值 2%）；支持 `BH_PERF_CPU_THRESHOLD` / `BH_PERF_SAMPLE_SECONDS` 覆盖。脚本对旧 SwiftUI 实现会返回非零（实测基线 13.2% FAIL），对 CALayer 原型返回 PASS（实测 0.7%），合并后的 main 构建实测 0.3% / 最小化 1.3%。
 - [`AmbientAnimationTests.swift`](../../tests/BatteryHarborTests/AmbientAnimationTests.swift)：确定性单元测试，断言四根小条在动画开启时正好有 4 个 layer animation、关闭时为 0；闪电同理（1 个/0 个）。不依赖窗口服务器，每次 `swift test` 都跑。
 
 ## 5. 变更文件
