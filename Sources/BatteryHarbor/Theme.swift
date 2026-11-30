@@ -451,6 +451,17 @@ enum BackgroundWash: String, CaseIterable, Identifiable {
     var artworkName: String { "wallpaper-\(rawValue)" }
     var thumbnailName: String { "wallpaper-\(rawValue)-thumb" }
 
+    /// A representative mid-tone, used behind the artwork so a rebuilt backdrop never
+    /// flashes the near-white canvas.
+    var fallbackColor: Color {
+        switch self {
+        case .dawn: return Color(hex: 0xBFD3E8)
+        case .deepSea: return Color(hex: 0x072437)
+        case .dune: return Color(hex: 0xDCB185)
+        case .polar: return Color(hex: 0x0B1230)
+        }
+    }
+
     /// The base field: four stops along one axis. Everything else is light on top of it.
     var baseGradient: LinearGradient {
         switch self {
@@ -733,6 +744,20 @@ final class AppearanceStore: ObservableObject {
 
     /// True when the background is dark enough that page chrome has to switch to white ink.
     var needsLightInk: Bool { backdropTone.needsLightInk }
+
+    /// The window's base color. With a wallpaper this is the photo's average tone, so a
+    /// rebuilt backdrop never flashes the near-white `canvas` between frames; without one
+    /// it stays the normal canvas.
+    var backdropFallbackColor: Color {
+        guard hasBackground else { return HarborColor.canvas }
+        if let background {
+            return Color(nsColor: background.averageColor.harborDimmed(by: backgroundDim))
+        }
+        if let wash {
+            return wash.fallbackColor
+        }
+        return HarborColor.canvas
+    }
 
     func setMode(_ mode: AppearanceMode) {
         guard self.mode != mode else { return }

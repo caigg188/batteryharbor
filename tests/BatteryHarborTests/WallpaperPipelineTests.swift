@@ -99,7 +99,18 @@ final class WallpaperPipelineTests: XCTestCase {
         let url = try writeImage(width: 2400, height: 1600)
         let prepared = try XCTUnwrap(WallpaperPipeline.prepareImmediately(url: url))
         let fromProxy = HarborLuminance.sample(prepared.proxy)
-        XCTAssertEqual(prepared.luminance, fromProxy, accuracy: 0.05)
+        XCTAssertEqual(prepared.luminance, fromProxy.luminance, accuracy: 0.05)
+    }
+
+    /// SwiftUI compares `Image` by the `NSImage` instance it wraps. Rebuilding the wrapper
+    /// on every read made the window reload the wallpaper on any body pass, which is the
+    /// white flash this cache exists to prevent.
+    func testNSImageWrappersAreCached() throws {
+        let url = try writeImage(width: 1200, height: 800)
+        let prepared = try XCTUnwrap(WallpaperPipeline.prepareImmediately(url: url))
+        XCTAssertTrue(prepared.proxyImage === prepared.proxyImage)
+        XCTAssertTrue(prepared.thumbImage === prepared.thumbImage)
+        XCTAssertFalse(prepared.proxyImage === prepared.thumbImage)
     }
 
     @MainActor

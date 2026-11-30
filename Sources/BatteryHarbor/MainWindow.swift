@@ -1,7 +1,7 @@
 import SwiftUI
 import BatteryHarborCore
 
-let harborAppVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.0"
+let harborAppVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.1"
 
 // MARK: - Root
 
@@ -15,7 +15,7 @@ struct RootView: View {
             .environmentObject(appearance)
             .frame(minWidth: 920, minHeight: 640)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(HarborColor.canvas)
+            .background(appearance.backdropFallbackColor)
     }
 }
 
@@ -26,16 +26,10 @@ struct MainWindowView: View {
 
     var body: some View {
         ZStack {
-            if let background = appearance.backgroundImage {
-                HarborCustomBackground(image: background,
-                                       blur: appearance.backgroundBlur,
-                                       dim: appearance.backgroundDim,
-                                       palette: appearance.palette)
-            } else if let wash = appearance.wash {
-                HarborWashBackground(wash: wash,
-                                     blur: appearance.backgroundBlur,
-                                     dim: appearance.backgroundDim)
-            }
+            // Its own view, so a router change re-evaluates the page but not the photo.
+            // The window body reads `appearance` for the scrim and ink; without this
+            // boundary every section switch also re-ran the background subtree.
+            HarborWindowBackdrop(appearance: appearance)
             HStack(spacing: 0) {
                 HarborSidebar(store: store, appearance: appearance, router: router)
                 ZStack {
@@ -60,7 +54,7 @@ struct MainWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(HarborColor.canvas)
+        .background(appearance.backdropFallbackColor)
         .environment(\.harborOnBackdrop, appearance.hasBackground)
         .environment(\.harborInk, inkSet)
         .ignoresSafeArea(.container, edges: .top)
@@ -80,12 +74,10 @@ struct MainWindowView: View {
         return appearance.backdropTone == .dark ? .onDarkBackdrop : .onLightBackdrop
     }
 
-    private var pageID: String {
-        if router.section == .devices {
-            return "devices-\(router.group.map { String(describing: $0) } ?? "all")"
-        }
-        return router.section.rawValue
-    }
+    /// Section switches get a fresh page. Group switches inside the device page update it in
+    /// place: rebuilding that page recreated every glass card and scroll view, and that
+    /// rebuild is what let the wallpaper show a white frame mid-switch.
+    private var pageID: String { router.section.rawValue }
 
     /// A soft wash behind the page title, in the direction of the ink it carries. Photos vary
     /// wildly in brightness; this is what guarantees the header reads on any of them.
@@ -115,6 +107,27 @@ struct MainWindowView: View {
             HarborAppearancePage(store: store, appearance: appearance)
         case .general:
             HarborGeneralPage(store: store, appearance: appearance)
+        }
+    }
+}
+
+/// The photo or built-in wash behind the window. Kept separate from `MainWindowView` so
+/// navigation only invalidates the page; the backdrop's body depends on `appearance` alone.
+private struct HarborWindowBackdrop: View {
+    @ObservedObject var appearance: AppearanceStore
+
+    var body: some View {
+        Group {
+            if let background = appearance.backgroundImage {
+                HarborCustomBackground(image: background,
+                                       blur: appearance.backgroundBlur,
+                                       dim: appearance.backgroundDim,
+                                       palette: appearance.palette)
+            } else if let wash = appearance.wash {
+                HarborWashBackground(wash: wash,
+                                     blur: appearance.backgroundBlur,
+                                     dim: appearance.backgroundDim)
+            }
         }
     }
 }

@@ -42,8 +42,16 @@ struct HarborHeroCard: View {
     @ObservedObject var store: DeviceStore
     let palette: ThemePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The hovered rail segment, by device id rather than index: a refresh can insert or
+    /// drop a device while the pointer is still on the rail.
+    @State private var hoveredDeviceID: String?
 
     private var coverage: BatteryCoverage { store.batteryCoverage }
+    private var devices: [UIDevice] { store.wireless + store.bluetooth }
+    private var hoveredDevice: UIDevice? {
+        guard let hoveredDeviceID else { return nil }
+        return devices.first { $0.id == hoveredDeviceID }
+    }
     // The panel's configurable charge reminder does not change the overview.
     private var hasLowBattery: Bool { coverage.lowest.map { $0 < 20 } ?? false }
     private var includesApproximate: Bool {
@@ -107,44 +115,151 @@ struct HarborHeroCard: View {
             // pretending to be data. The card says the one true thing and stops.
             if coverage.readingCount > 0 {
                 rail
-                HStack(spacing: 8) {
-                    legendStats
-                    Spacer(minLength: 8)
-                    HarborInfoButton(
-                    title: "电量统计口径",
-                        message: "平均值、最低值与系统映射只统计当前有读数的设备。显示器不计入电量统计；已离线设备显示的是上一次读数，前面标「上次」，也不进入平均。读出值前的 ≈ 表示该数字由设备估算而非直接上报。")
-                }
-                .padding(.top, 1)
+                hoverArea
+                    .padding(.top, 1)
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
         .harborGlass(radius: 20, tint: .white, tintOpacity: 0.44, shadow: 0.10)
+        // Safety net: a pointer that leaves the card in one jump (or while the window
+        // activates) can skip a segment's exit event and leave its badge up.
+        .onHover { hovering in
+            if !hovering { hoveredDeviceID = nil }
+        }
+        .onDisappear { hoveredDeviceID = nil }
         .accessibilityElement(children: .contain)
     }
 
+    /// The full 22 pt row is the target, not the 7 pt bar. A tooltip on a 7 pt strip was
+    /// almost impossible to trigger; the hovered segment now lifts and names itself in the
+    /// row below, which is also where the legend sits when nothing is hovered.
     private var rail: some View {
-        let devices = store.wireless + store.bluetooth
-        return HStack(spacing: 2) {
+        HStack(spacing: 2) {
             if devices.isEmpty {
-                railSegment(percent: nil)
+                railSegment(nil)
             } else {
                 ForEach(devices) { device in
-                    railSegment(percent: device.currentBatteryPercent)
-                        .help("\(device.name) · \(device.currentBatteryPercent.map { "\($0)%" } ?? "暂无当前读数")")
+                    railSegment(device)
                 }
             }
         }
         .frame(height: 22, alignment: .bottom)
-        .accessibilityHidden(true) // The figures and device rows supply the same data without hover.
+        .animation(reduceMotion ? nil : HarborMotion.hover, value: hoveredDeviceID)
     }
 
-    private func railSegment(percent: Int?) -> some View {
+    private func railSegment(_ device: UIDevice?) -> some View {
+        let percent = device?.currentBatteryPercent
         let tint = percent.map { HarborColor.battery(percent: $0) } ?? HarborColor.hairlineStrong
+        let hovered = device.map { $0.id == hoveredDeviceID } ?? false
         return RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-            .fill(LinearGradient(colors: [tint.opacity(0.72), tint], startPoint: .leading, endPoint: .trailing))
-            .frame(height: 7)
+            .fill(LinearGradient(colors: [tint.opacity(hovered ? 0.90 : 0.72), tint],
+                                 startPoint: .leading, endPoint: .trailing))
+            .frame(height: hovered ? 10 : 7)
+            .shadow(color: tint.opacity(hovered ? 0.38 : 0), radius: hovered ? 5 : 0, y: 1)
             .frame(maxWidth: .infinity)
+            .frame(height: 22, alignment: .bottom)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                guard let device else { return }
+                if hovering {
+                    hoveredDeviceID = device.id
+                } else if hoveredDeviceID == device.id {
+                    hoveredDeviceID = nil
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel(device?.name ?? "设备电量")
+            .accessibilityValue(percent.map { "\($0)%" } ?? "暂无当前读数")
+    }
+
+    /// Fixed height so swapping the legend for a badge never moves the card.
+    private var hoverArea: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                if let hoveredDevice,
+                   let index = devices.firstIndex(where: { $0.id == hoveredDevice.id }) {
+                    let badgeWidth = min(230, geo.size.width)
+                    let center = segmentCenter(index: index, width: geo.size.width, count: devices.count)
+                    let x = badgeX(center: center, width: geo.size.width, badgeWidth: badgeWidth)
+                    hoverBadge(hoveredDevice,
+                               badgeWidth: badgeWidth,
+                               caretX: min(max(8, center - x), badgeWidth - 8))
+                        .offset(x: x)
+                        .transition(.opacity)
+                } else {
+                    HStack(spacing: 8) {
+                        legendStats
+                        Spacer(minLength: 8)
+                        HarborInfoButton(
+                            title: "电量统计口径",
+                            message: "平均值、最低值与系统映射只统计当前有读数的设备。显示器不计入电量统计；已离线设备显示的是上一次读数，前面标「上次」，也不进入平均。读出值前的 ≈ 表示该数字由设备估算而非直接上报。")
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+        }
+        .frame(height: 24)
+        .animation(reduceMotion ? nil : HarborMotion.hover, value: hoveredDeviceID)
+    }
+
+    private func segmentCenter(index: Int, width: CGFloat, count: Int) -> CGFloat {
+        let gap: CGFloat = 2
+        let segment = (width - gap * CGFloat(max(count - 1, 0))) / CGFloat(max(count, 1))
+        return CGFloat(index) * (segment + gap) + segment / 2
+    }
+
+    private func badgeX(center: CGFloat, width: CGFloat, badgeWidth: CGFloat) -> CGFloat {
+        min(max(0, center - badgeWidth / 2), max(0, width - badgeWidth))
+    }
+
+    private func hoverBadge(_ device: UIDevice, badgeWidth: CGFloat, caretX: CGFloat) -> some View {
+        let tint = device.currentBatteryPercent.map { HarborColor.battery(percent: $0) }
+            ?? device.percent.map { HarborColor.battery(percent: $0) }
+            ?? HarborColor.tertiary
+        return HStack(spacing: 7) {
+            ZStack {
+                Circle().fill(tint.opacity(0.14)).frame(width: 20, height: 20)
+                DeviceGlyph(device: device, size: 10, tint: tint)
+            }
+            Text(device.name)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(HarborColor.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Text(readingText(device))
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .tracking(-0.2)
+                .foregroundStyle(tint)
+                .fixedSize()
+            Text(DeviceCategoryCatalog.title(device.category))
+                .font(.system(size: 8))
+                .foregroundStyle(HarborColor.tertiary)
+                .fixedSize()
+        }
+        .padding(.horizontal, 8)
+        .frame(width: badgeWidth, height: 24, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(HarborColor.surface.opacity(0.96)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(HarborColor.hairline, lineWidth: 1))
+        .overlay(alignment: .topLeading) {
+            HarborTooltipCaret()
+                .fill(HarborColor.surface.opacity(0.96))
+                .frame(width: 9, height: 5)
+                .offset(x: caretX - 4.5, y: -4)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+        .accessibilityHidden(true)
+    }
+
+    private func readingText(_ device: UIDevice) -> String {
+        let prefix = device.approximate ? "≈" : ""
+        if let current = device.currentBatteryPercent { return "\(prefix)\(current)%" }
+        if let last = device.percent { return "上次 \(prefix)\(last)%" }
+        return "暂无读数"
     }
 
     private var legendStats: some View {
@@ -178,6 +293,18 @@ struct HarborHeroCard: View {
         }
         .accessibilityElement(children: .combine)
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// The little upward point that ties the hover badge to its rail segment.
+private struct HarborTooltipCaret: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 

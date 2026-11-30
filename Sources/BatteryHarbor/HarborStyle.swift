@@ -84,9 +84,37 @@ struct HarborScrollSurface<Content: View>: View {
                     .clipped()
             }
         } else {
-            ScrollView(content: content)
+            ScrollView {
+                content()
+                    .background(HarborScrollViewConfigurator())
+            }
         }
     }
+}
+
+/// SwiftUI's macOS `ScrollView` is an `NSScrollView`, and an `NSScrollView` draws its opaque
+/// `controlBackgroundColor` until SwiftUI clears it. During a page swap that first frame can
+/// surface as a white band over the wallpaper; clear the flag as soon as the host joins the
+/// hierarchy. Zero-sized and invisible: it exists only to reach the ancestor scroll view.
+private struct HarborScrollViewConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in
+            guard let view else { return }
+            var ancestor = view.superview
+            while let current = ancestor {
+                if let scroll = current as? NSScrollView {
+                    scroll.drawsBackground = false
+                    scroll.backgroundColor = .clear
+                    break
+                }
+                ancestor = current.superview
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 /// Interactive on macOS; a read-only drawing of the confirmed value in demo PNGs.
