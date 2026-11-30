@@ -125,7 +125,7 @@ body:
     attributes:
       label: BatteryHarbor 版本
       description: 菜单栏面板底部，或 `--version` 的输出
-      placeholder: 0.9.0
+      placeholder: 0.9.1
     validations:
       required: true
 

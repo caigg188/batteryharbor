@@ -49,7 +49,7 @@ brew install --cask ./Casks/batteryharbor.rb
 ## 每次发版要改两行
 
 ```ruby
-version "0.9.0-preview"   # 与 tag 去掉前缀 v 后一致
+version "0.9.1-preview"   # 与 tag 去掉前缀 v 后一致
 sha256 "…"                # shasum -a 256 BatteryHarbor-<version>.dmg
 ```
 
