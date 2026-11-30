@@ -15,6 +15,8 @@ Sign a manifest after editing it:
 swift scripts/sign_update_manifest.swift updates/preview.json /secure/path/preview.ed25519
 ```
 
+For a release, `scripts/update_update_manifest.py` updates the size/hash/URL fields and signs in one step; see `docs/RELEASE.md`.
+
 The release pipeline must publish a ZIP whose size and SHA-256 match the `download`
 object in the manifest, then replace the channel JSON and signature. A placeholder
 manifest for the current build is committed so a fresh build can verify the feed

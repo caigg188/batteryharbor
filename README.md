@@ -211,7 +211,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 校验完成后，脚本才在 `release` 下原子新增候选目录，内含同名 DMG 和 `SHA256SUMS`，不会覆盖同名目录或既有预览 DMG。可用 `RELEASE_OUTPUT_DIR` 指定绝对输出路径。候选默认用临时签名；设置 `RELEASE_SIGN_IDENTITY` 时改用本机钥匙串里的自签名证书（正式发布就是这么签的）。两种模式都不做公证、不创建 tag 或 GitHub Release，也不接触 Apple 凭据。
 
-[macOS Release Candidate](<.github/workflows/release-candidate.yml>) 工作流只在 `main` 手动运行，只保存带 commit SHA 的临时 Actions artifact。正式分发须单独审批，包括 Developer ID 签名（启用 Hardened Runtime）、公证、装订（staple）、按最终字节重算校验和及正式发布。操作与验证细节见[发布候选指南](<docs/RELEASE-CANDIDATE.md>)。
+[macOS Release Candidate](<.github/workflows/release-candidate.yml>) 工作流只在 `main` 手动运行，只保存带 commit SHA 的临时 Actions artifact。正式分发须单独审批，包括 Developer ID 签名（启用 Hardened Runtime）、公证、装订（staple）、按最终字节重算校验和及正式发布。操作与验证细节见[发布候选指南](<docs/RELEASE-CANDIDATE.md>)，正式发布、更新清单、Homebrew 与 GitHub Release 的完整流程见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 第一次启动
 
