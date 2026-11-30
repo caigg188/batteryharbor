@@ -207,6 +207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Drives `.harborAnimationsEnabled`; ambient animations stop when nothing is on screen.
     private let windowActivity = HarborWindowActivity()
     private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth)
+    /// Lives only in the real app bundle; demo and headless paths never construct it.
+    private lazy var chargeReminder = ChargeReminderService()
     private var statusItem: NSStatusItem!
     private var window: NSWindow?
     private var panelController: StatusPanelController!
@@ -245,6 +247,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             quit: { NSApp.terminate(nil) }
         )
+
+        chargeReminder.configure()
+        chargeReminder.onOpen = { [weak self] in
+            self?.panelController.hide()
+            self?.showWindow(section: .overview)
+        }
+        store.attachNotificationService(chargeReminder)
 
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateTooltip() }
@@ -440,6 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         displays.refreshMediaKeyAuthorization()
         store.reload()
+        store.refreshNotificationPermission()
     }
 
     // MARK: status panel
@@ -579,6 +589,11 @@ if arguments.contains("--snapshot-demo") {
     let size = snapshotSize()
     let scene = DemoData.Scene(rawValue: argument(after: "--scene", fallback: "full")) ?? .full
     let store = DeviceStore(demo: scene)
+    if arguments.contains("--notifications") {
+        store.applyNotificationPreviewState(enabled: true, permission: .authorized)
+    } else if arguments.contains("--notifications-denied") {
+        store.applyNotificationPreviewState(enabled: true, permission: .denied)
+    }
     if let inputAccess = Int(argument(after: "--input-access", fallback: "")) {
         store.inputAccess = inputAccess
         store.needsReadAuthorization = store.inputMonitoringState != .granted

@@ -227,6 +227,10 @@ final class DeviceStore: ObservableObject {
     /// The bundle itself cannot be registered as a login item (typically: not in /Applications).
     @Published var autoStartUnavailable = false
     @Published var chargeReminderThreshold = 20
+    /// User intent for macOS notifications; permission is tracked separately because the
+    /// system can deny or revoke it without changing this preference.
+    @Published private(set) var notificationsEnabled = false
+    @Published private(set) var notificationPermission: SystemNotificationPermission = .notDetermined
     @Published var panelScope: PanelDeviceScope = .all
     @Published private(set) var panelShowsOfflineRecords = false
     var effectivePanelScope: PanelDeviceScope { panelShowsOfflineRecords ? .all : panelScope }
@@ -236,6 +240,8 @@ final class DeviceStore: ObservableObject {
     private let bluetoothBattery: BluetoothBattery?
     private let appleBattery = AppleBatteryScanner()
     private let isDemo: Bool
+    /// Attached by `AppDelegate` only in the real app bundle; nil in demo/headless modes.
+    private var chargeReminderService: ChargeReminderService?
     private var timer: Timer?
     private var appleCancellable: AnyCancellable?
     /// When the app last sent the user to the Input Monitoring pane.
@@ -307,9 +313,13 @@ final class DeviceStore: ObservableObject {
         assign(\.autoStartNeedsApproval, LoginItem.needsApproval)
         assign(\.autoStartUnavailable, LoginItem.isUnavailable)
         assign(\.chargeReminderThreshold, Preferences.chargeReminderThreshold)
+        assign(\.notificationsEnabled, Preferences.systemNotificationsEnabled)
         let savedScope = PanelDeviceScope(rawValue: Preferences.panelScope) ?? .all
         if panelScope != savedScope { setPanelOfflineRecordsVisible(false) }
         assign(\.panelScope, savedScope)
+        // A cheap policy check; the service returns immediately when notifications are off
+        // or unauthorized. Hardware polling remains owned by BatteryEngine/BluetoothBattery.
+        chargeReminderService?.evaluate(devices: all, threshold: chargeReminderThreshold)
     }
 
     // MARK: raw device snapshots
@@ -443,6 +453,7 @@ final class DeviceStore: ObservableObject {
 
     func deleteDevice(_ device: UIDevice) {
         guard !isDemo else { return }
+        chargeReminderService?.forget(deviceID: device.id)
         let state = DeviceDeletionPolicy.state(isOnline: device.isLive)
         var deleted = Preferences.deletedDevices
         deleted[device.id] = state == .untilRescan
@@ -550,6 +561,70 @@ final class DeviceStore: ObservableObject {
         if !isDemo { Preferences.chargeReminderThreshold = value }
         chargeReminderThreshold = value
     }
+
+    // MARK: system notifications
+
+    /// Called once by AppDelegate after the app bundle has finished launching.
+    func attachNotificationService(_ service: ChargeReminderService) {
+        chargeReminderService = service
+        service.onPermissionChange = { [weak self] permission in
+            self?.notificationPermission = permission
+        }
+        notificationPermission = service.permission
+        refreshNotificationPermission()
+    }
+
+    func setSystemNotificationsEnabled(_ enabled: Bool) {
+        notificationsEnabled = enabled
+        guard !isDemo else { return }
+        Preferences.systemNotificationsEnabled = enabled
+        guard enabled, let service = chargeReminderService else { return }
+        Task { @MainActor [weak self] in
+            let permission = await service.requestAuthorizationIfNeeded()
+            self?.notificationPermission = permission
+        }
+    }
+
+    func requestNotificationPermission() {
+        guard let service = chargeReminderService else { return }
+        Task { @MainActor [weak self] in
+            self?.notificationPermission = await service.requestAuthorizationIfNeeded()
+        }
+    }
+
+    func refreshNotificationPermission() {
+        guard let service = chargeReminderService else { return }
+        Task { @MainActor [weak self] in
+            self?.notificationPermission = await service.refreshPermission()
+        }
+    }
+
+    func sendTestNotification() {
+        guard let service = chargeReminderService else { return }
+        Task { @MainActor in await service.sendTestNotification() }
+    }
+
+    func openNotificationSettings() {
+        // Ventura+ addresses the System Settings extension; the legacy pane URL remains a
+        // fallback for macOS versions that still route it.
+        let candidates = [
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+            "x-apple.systempreferences:com.apple.preference.notifications"
+        ]
+        for candidate in candidates {
+            guard let url = URL(string: candidate) else { continue }
+            if NSWorkspace.shared.open(url) { return }
+        }
+    }
+
+    /// Snapshot-only hook: demo stores have no `ChargeReminderService`, so the settings
+    /// screenshots can still show the enabled/authorized state without touching a real
+    /// notification permission.
+    func applyNotificationPreviewState(enabled: Bool, permission: SystemNotificationPermission) {
+        notificationsEnabled = enabled
+        notificationPermission = permission
+    }
+
     func setPanelScope(_ scope: PanelDeviceScope) {
         if !isDemo { Preferences.panelScope = scope.rawValue }
         panelScope = scope
