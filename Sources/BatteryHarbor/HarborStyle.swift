@@ -771,27 +771,29 @@ struct HarborChargeBolt: View {
     /// is not a field of pulsing lights.
     private var breathing: Bool { charge == .charging }
 
-    @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.harborAnimationsEnabled) private var animationsEnabled
+    @Environment(\.harborOffscreen) private var offscreen
 
     private var animating: Bool { breathing && !reduceMotion && animationsEnabled }
 
     var body: some View {
-        // The live path keeps the glow radius fixed and breathes opacity and scale, so the
-        // shadow is rasterised once instead of every frame. `BoltShape(progress:)` remains the
-        // exact-phase reference the snapshots and the README renders use.
+        // The live path is a CALayer animation in AmbientAnimationViews.swift. The SwiftUI
+        // `repeatForever` this replaces invalidated the entire hosting view every frame; even
+        // a row of charging devices kept the window rendering non-stop.
         Group {
-            if animating || !breathing {
-                HarborBoltGlow(size: size, progress: animating ? (pulse ? 1 : 0) : 0)
-            } else {
+            if offscreen {
+                // ImageRenderer cannot capture NSViewRepresentable. Keep the static SwiftUI
+                // bolt (same glow as before) for README/CI snapshots.
+                HarborBoltGlow(size: size, progress: 0)
+            } else if animating {
+                HarborBoltPulse(size: size)
+            } else if breathing {
                 BoltShape(progress: 0, size: size)
+            } else {
+                HarborBoltGlow(size: size, progress: 0)
             }
         }
-        .animation(animating ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true) : nil,
-                   value: pulse)
-        .onAppear { pulse = animating }
-        .onChange(of: animating) { _, on in pulse = on }
         .help(charge == .charging ? "正在充电" : "已充满")
     }
 }

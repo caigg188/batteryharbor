@@ -402,9 +402,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.center()
             window.setContentSize(NSSize(width: 1000, height: 800))
             window.setFrameAutosaveName("BatteryHarborMainWindow")
-            let root = RootView(store: store, appearance: appearance, router: router)
-                .environmentObject(appearance)
-                .environment(\.harborAnimationsEnabled, windowActivity.animationsEnabled)
+            let root = HarborAnimationGate(activity: windowActivity) {
+                RootView(store: store, appearance: appearance, router: router)
+                    .environmentObject(appearance)
+            }
             let hosting = NSHostingView(rootView: root)
             hosting.wantsLayer = true
             hosting.layer?.cornerRadius = Self.mainWindowCornerRadius
@@ -420,9 +421,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.invalidateShadow()
             window.delegate = self
             self.window = window
+            windowActivity.track(window)
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // Ordering in can settle occlusion state one run-loop later.
+        DispatchQueue.main.async { [weak self] in self?.windowActivity.update() }
     }
 
     @objc func quit() { NSApp.terminate(nil) }
@@ -481,6 +485,7 @@ extension AppDelegate: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         panelController?.hide()
         NSApp.setActivationPolicy(.accessory)
+        DispatchQueue.main.async { [weak self] in self?.windowActivity.update() }
     }
 }
 
