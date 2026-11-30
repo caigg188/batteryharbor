@@ -531,10 +531,11 @@ final class UpdateStore: ObservableObject {
                 guard let url = URL(string: download.url) else {
                     throw UpdateError.downloadFailed("下载地址无效。")
                 }
+                let store = self
                 let file = try await UpdateDownloader.download(from: url, expectedSize: download.size) { received, total in
-                    Task { @MainActor [weak self] in
-                        self?.receivedBytes = received
-                        if total > 0 { self?.expectedBytes = total }
+                    Task { @MainActor in
+                        store.receivedBytes = received
+                        if total > 0 { store.expectedBytes = total }
                     }
                 }
                 self.phase = .verifying
