@@ -1172,7 +1172,7 @@ enum HarborProject {
     static let repoName = "batteryharbor"
     static let repoURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)")!
     static let releasesURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases")!
-    static let websiteURL = URL(string: "https://batteryharbor.cai2.ai.com/")!
+    static let websiteURL = URL(string: "https://batteryharbor.cai2ai.com/")!
     static let compatibilityURL: URL = {
         var destination = URLComponents(url: repoURL, resolvingAgainstBaseURL: false)!
         destination.fragment = "兼容的接收器协议"
