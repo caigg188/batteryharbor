@@ -1121,6 +1121,22 @@ struct HarborGeneralPage: View {
                 Spacer(minLength: 10)
                 HarborStatusChip(text: "本地", tint: appearance.palette.textColor(for: scheme),
                                  symbol: "lock.shield")
+                Button {
+                    NSWorkspace.shared.open(HarborProject.websiteURL)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("官网").font(HarborType.chip)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .opacity(0.75)
+                    }
+                }
+                .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme),
+                                                      height: 26))
+                .help("在浏览器中打开 batteryharbor.cai2ai.com")
+                .accessibilityLabel("打开 BatteryHarbor 官网")
                 Button("更新日志") { NSWorkspace.shared.open(HarborProject.releasesURL) }
                     .buttonStyle(HarborGlassButtonStyle(height: 26))
                 Button {
@@ -1156,6 +1172,7 @@ enum HarborProject {
     static let repoName = "batteryharbor"
     static let repoURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)")!
     static let releasesURL = URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases")!
+    static let websiteURL = URL(string: "https://batteryharbor.cai2.ai.com/")!
     static let compatibilityURL: URL = {
         var destination = URLComponents(url: repoURL, resolvingAgainstBaseURL: false)!
         destination.fragment = "兼容的接收器协议"
