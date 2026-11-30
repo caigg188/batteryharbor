@@ -3,7 +3,7 @@
 - 报告对象：BatteryHarbor 0.9.1（build 29）
 - 分析环境：macOS 27.2.1（26B131），Apple M4，Xcode 26 / Swift 6.4.2
 - 结论：**可以做，建议做**；技术上没有架构性阻碍，P0 预估 2–3 人日
-- 实现状态：P0 已实现（分支 `feat/system-notifications`）；设置页渲染图见 [settings-notifications.png](../assets/settings-notifications.png)
+- 实现状态：P0 已实现并合并到 `main`；设置页渲染图见 [settings-notifications.png](../assets/settings-notifications.png)
 - 验证方式：源码路径核对 + 本机最小 `.app` 探针实测通知注册与投递链路
 
 ## 1. 结论摘要

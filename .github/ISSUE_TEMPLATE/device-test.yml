@@ -36,7 +36,7 @@ body:
     attributes:
       label: 设备型号
       description: 填厂商型号；显示器填显示器型号。不要填自定义设备名、序列号或 UUID。
-      placeholder: Logitech G304 / Keychron K3 Max / Dell S2725QS
+      placeholder: Logitech G304 / Keychron K3 Max / VX2457-2K-PRO
     validations:
       required: true
 

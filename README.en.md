@@ -40,7 +40,7 @@ A workbench on the left, every device on one page on the right: device count and
 
 ## Contents
 
-[What it does](#what-it-does) · [Menu bar panel](#menu-bar-panel) · [Themes](#themes-and-appearance) · [Install](#install) · [Permissions](#permissions) · [Compatibility](docs/COMPATIBILITY.md) · [Supported protocols](#supported-receiver-protocols) · [Command line](#command-line) · [Limitations](#known-limitations) · [Development](#development) · [Contributing](#contributing)
+[What it does](#what-it-does) · [Menu bar panel](#menu-bar-panel) · [Notifications and runtime estimates](#notifications-and-runtime-estimates) · [Performance and footprint](#performance-and-footprint) · [Themes](#themes-and-appearance) · [Install](#install) · [Permissions](#permissions) · [Compatibility](docs/COMPATIBILITY.md) · [Supported protocols](#supported-receiver-protocols) · [Command line](#command-line) · [Limitations](#known-limitations) · [Development](#development) · [Contributing](#contributing)
 
 Three shortcuts:
 
@@ -56,6 +56,7 @@ Three shortcuts:
 - **Bluetooth peripherals** — BLE Battery Service `0x180F / 0x2A19`; left / right / case levels for AirPods and Beats come from `system_profiler`. Shown, never mapped.
 - **Estimated runtime** — the menu panel, device list and cards show remaining connected-use hours. Supported Bluetooth devices supply their own estimate. Other devices learn locally from recent discharge. Estimates appear once enough evidence is available and are hidden while offline or charging. The left and right earbuds learn independently. The case keeps its own percentage.
 - **System battery mapping** — each 2.4 GHz row carries a status badge; the context menu toggles it, publishing the reading to the macOS accessory power list.
+- **Low-battery notifications** — when a device drops below the charge-reminder threshold, BatteryHarbor sends a local notification through Notification Center. Toggle it, inspect permission and send a test notification under General → System Notifications. Each device is reminded at most once every 24 hours.
 - **Unrecognised receivers still show up** — a placeholder row appears, and [`--receiver-support`](#usb-receiver-support-report) produces a metadata report for a single receiver that can be attached to an issue.
 - **Refresh** — 30 min / 1 h / 2 h / 3 h, per device, per group (displays / 2.4 GHz / Bluetooth) or all. Failed 2.4 GHz queries back off from 60 to 120 seconds. Each round allows up to two seconds of query wait; unfinished Logitech probes continue next round, while synchronous calls already inside the driver are not bounded by it.
 - **Device management** — rename or delete from the context menu. Deleting an online device allows a rescan; deleting an offline one only comes back on a real reconnect.
@@ -89,6 +90,30 @@ Three shortcuts:
 </p>
 
 The top shows online / total and a charge reminder (threshold 10 / 15 / 20 / 25 / 30). Device rows show when they were last read, and display rows embed brightness and volume sliders. Rows are not clickable; only "Open main window" leaves the panel.
+
+## Notifications and runtime estimates
+
+**Low-battery notifications** — when a device drops below the charge-reminder threshold, BatteryHarbor sends a local notification through macOS Notification Center. The switch lives under General → System Notifications; the first enable asks for permission, and a test notification can be sent from the same row. Only online devices with a current reading and no charging indication are notified; each device is reminded at most once every 24 hours. Monitoring stops when the app quits, and notifications obey macOS Notification and Focus settings.
+
+<p align="center">
+  <img src="./docs/assets/settings-notifications.png" width="720" alt="BatteryHarbor system notification settings">
+  <br>
+  <sub>General → System Notifications · rendered by the app</sub>
+</p>
+
+**Estimated runtime** — the menu bar panel, device list and cards show remaining connected-use hours. Supported Bluetooth devices use their own estimate; other devices learn from recent local discharge. Estimates are hidden when there is not enough evidence, the device is offline or it is charging. See [the runtime estimate notes](docs/analysis/peripheral-runtime-estimate.md) (Chinese) for the model and limits.
+
+## Performance and footprint
+
+BatteryHarbor is designed as a quiet menu bar utility: the HARBOR WATCH bars and charging bolt use Core Animation and stop drawing when the window is closed, minimized or occluded.
+
+Measured on a release build (Apple M4, macOS 27.2.1):
+
+- Menu bar only, no main window: about 0.1–0.3% CPU and ~70 MB resident memory
+- Main window visible and idle: about 0.3% CPU
+- Main window minimized: about 1.3% CPU
+
+Re-run locally with [scripts/perf_window_cpu.sh](scripts/perf_window_cpu.sh); numbers vary with Mac, window size and device count.
 
 ## Themes and appearance
 
@@ -235,6 +260,7 @@ Permission state can be inspected without prompting:
 | Input Monitoring | First read of a 2.4 GHz receiver | Opening the HID interface and receiving vendor replies |
 | Accessibility / Device control | Display media-key mapping | Installing a `CGEvent` tap and forwarding brightness / volume / mute |
 | Bluetooth | Scanning BLE batteries | Reading the Battery Service |
+| Notifications | Turning on low-battery notifications | Delivering local alerts through Notification Center |
 | Login item | Turning on "launch at login" | `SMAppService` registration |
 
 > macOS ties the Input Monitoring record to **the code signature that asked for it**. The published build uses a fixed certificate, so updates are fine; an **ad-hoc** build (CI, and `./build.sh` without a certificate) gets a new signature every time it is rebuilt: the switch in System Settings stays on, yet the app is still denied. Fix it under General settings → Permissions → Input Monitoring with **Reset and re-authorize…**, or run `BatteryHarbor --reset-input-monitoring` — it only removes this app's own record. `./build.sh` prefers an Apple Development certificate when one exists, precisely so the grant survives rebuilds.
@@ -243,7 +269,7 @@ Permission state can be inspected without prompting:
 
 **13** test reports across **10** devices have been run on real hardware. The full matrix — receiver IDs, readings, conditions, and the protocol families that have never seen a real device — lives in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) (Chinese).
 
-Tested so far: Logitech PRO X Wireless / G304 / MX Master 3S, ATK A9 Pro, VGN S99, Keychron K3 Max, PMO80, MCHOSE K87 V3, Xiaomi Bluetooth voice remote, and a Dell S2725QS display (DDC brightness and volume).
+Tested so far: Logitech PRO X Wireless / G304 / MX Master 3S, ATK A9 Pro, VGN S99, Keychron K3 Max, PMO80, MCHOSE K87 V3, Xiaomi Bluetooth voice remote, and a VX2457-2K-PRO display (DDC brightness and volume).
 
 **Anything not listed has not been verified on hardware** — code support is not the same as working. That includes your device, most likely, and it is easy to change: [file a report](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml), ten minutes, no code. A "cannot read it" result is just as useful as a success — it saves the next person the same experiment.
 
@@ -346,6 +372,7 @@ To watch raw HID frames locally: `BB_DEBUG=1 "$APP" --dump 5 2>hid.log`. Current
 - **macOS 14 has not been run on hardware.** Both Mach-O slices target 14.0 and CI covers macOS 15 and 26, but 14.0 is only covered by the deployment target and the weak-linking gate.
 - **Bluetooth is read-only** — it does not participate in system battery mapping and does not fake a charging state.
 - **The Keychron K3 Max only reports battery over BLE** — its 2.4 GHz receiver confirms the link, but the stock firmware has no battery report.
+- **Low-battery notifications depend on the refresh interval and a running app** — BatteryHarbor stops monitoring after you quit; 2.4 GHz alerts can lag by one automatic refresh cycle, and Notification or Focus settings can suppress them.
 - **Disconnect Bluetooth before testing 2.4 GHz** — while the same device keeps a Bluetooth link, the vendor channel often answers with error frames only.
 
 ## Development

@@ -1,7 +1,7 @@
 # Issue #4 完整方案：保留呼吸效果，改用 CALayer 并联动窗口可见性
 
 - 目标：保持 `HARBOR WATCH` 四小条和充电闪电的呼吸效果不变，同时把常驻 CPU、后台无意义动画和内存抖动压到最低。
-- 对应实现分支：`fix/ambient-animation-calayer`
+- 实现状态：已实现并合并到 `main`（原分支 `fix/ambient-animation-calayer`）
 - 验证环境：macOS 27.2.1，Apple M4，BatteryHarbor 0.9.1（build 29）
 
 ## 1. 方案结论
@@ -117,6 +117,7 @@ CALayer 原型同样运行时采样：`NSHostingView.layout` 只剩 3 次偶发�
 
 - 基线 debug：RSS 约 126–137 MB（多次测量）。
 - CALayer 原型：RSS 约 128–137 MB（多次测量）。
+- 发布构建（release）：菜单栏常驻、无主窗口时 RSS 约 50–75 MB；主窗口打开或设备数量增加时会上升。
 - 结论：动画方式改变不增加可感知内存；每个窗口只增加 4 个 2×11pt `CALayer`，每个充电设备只增加 1 个 `NSImageView` + `CALayer`。真正的内存大头仍是 SwiftUI 的窗口视图树，本次方案没有引入新的图片缓存或每帧临时对象。
 
 ### 3.3 视觉一致性
