@@ -7,7 +7,10 @@ struct HarborAppMark: View {
     private static let icon: NSImage? = {
         if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let image = NSImage(contentsOf: url) { return image }
-        #if DEBUG
+        // Local `swift build` runs and snapshot renders do not have a bundle resource,
+        // so fall back to the checked-in master next to the source tree. This also keeps
+        // development screenshots on the real white-squircle/black-glyph icon instead of
+        // the old blue placeholder.
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -15,7 +18,6 @@ struct HarborAppMark: View {
         if let image = NSImage(contentsOf: root.appendingPathComponent("Assets/AppIcon.icns")) {
             return image
         }
-        #endif
         return nil
     }()
 
@@ -26,10 +28,10 @@ struct HarborAppMark: View {
                 .accessibilityHidden(true)
         } else {
             RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .fill(Color(hex: 0x0B1220))
+                .fill(Color.white)
                 .overlay(Image(systemName: "battery.75percent")
                     .font(.system(size: size * 0.5, weight: .bold))
-                    .foregroundStyle(Color(hex: 0x6E9BFF)))
+                    .foregroundStyle(Color(hex: 0x050505)))
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
         }
