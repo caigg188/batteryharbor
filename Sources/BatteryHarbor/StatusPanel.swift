@@ -615,8 +615,9 @@ private struct PanelMiniSlider: View {
     var onSet: (Double) -> Void
 
     // Keep arrow repeats and dragging responsive while the engine coalesces writes and
-    // verifies the hardware readback. Fall back to the engine if it reports a different value.
-    @State private var requestedValue: Double?
+    // verifies the hardware readback. The shared state follows the mouse immediately and
+    // only falls back to the measured value when the write is confirmed or times out.
+    @StateObject private var sliderState = DDCSliderState()
     private let trackWidth: CGFloat = 42
     private let trackHeight: CGFloat = 14
 
@@ -624,12 +625,18 @@ private struct PanelMiniSlider: View {
         Group {
             if let value {
                 let measured = "\(Int(value.rounded()))%"
-                let pending = requestedValue != nil
+                let pending = sliderState.isPending
                 column(pending ? "确认中…" : measured, available: true) {
-                    HarborDDCSlider(value: Binding(get: { requestedValue ?? value }, set: { adjusted in
-                        requestedValue = adjusted
-                        onSet(adjusted)
-                    }), label: name, tint: tint, mini: true)
+                    HarborDDCSlider(value: Binding(
+                        get: { sliderState.displayed(measured: value) ?? value },
+                        set: { adjusted in
+                            sliderState.userChanged(to: adjusted)
+                            onSet(adjusted)
+                        }),
+                        label: name, tint: tint, mini: true,
+                        onEditingChanged: { editing in
+                            if editing { sliderState.beginEditing() } else { sliderState.endEditing() }
+                        })
                     .accessibilityLabel(name)
                     .accessibilityValue(pending ? "目标待确认，上次实测 \(measured)" : measured)
                 }
@@ -646,11 +653,8 @@ private struct PanelMiniSlider: View {
                 .help(unavailableReason)
             }
         }
-        .onChange(of: value) { _, _ in requestedValue = nil }
-        .task(id: requestedValue) {
-            guard requestedValue != nil else { return }
-            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
-            requestedValue = nil
+        .onChange(of: value) { _, newValue in
+            sliderState.synchronize(with: newValue)
         }
     }
 

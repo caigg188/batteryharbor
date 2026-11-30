@@ -316,6 +316,12 @@ struct HarborDisplayCard: View {
     let palette: ThemePalette
     var compact = false
 
+    /// DDC writes are asynchronous; these keep the two controls visually ahead of the
+    /// measured read-back instead of binding directly to a value that updates on a 1 Hz
+    /// store refresh.
+    @StateObject private var brightnessSlider = DDCSliderState()
+    @StateObject private var volumeSlider = DDCSliderState()
+
     private enum Control {
         case brightness, volume
 
@@ -405,9 +411,18 @@ struct HarborDisplayCard: View {
         }
     }
 
+    private func sliderState(_ control: Control) -> DDCSliderState {
+        switch control {
+        case .brightness: return brightnessSlider
+        case .volume: return volumeSlider
+        }
+    }
+
     private func slider(_ control: Control, width: CGFloat? = nil) -> some View {
-        let value = controlValue(control)
-        let percentage = value.map { String(format: "%.0f%%", $0) } ?? "—"
+        let measured = controlValue(control)
+        let state = sliderState(control)
+        let displayed = measured.map { state.displayed(measured: $0) ?? $0 }
+        let percentage = displayed.map { String(format: "%.0f%%", $0) } ?? "—"
         let hint = control == .brightness ? device.brightnessHint : device.volumeHint
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
@@ -417,10 +432,17 @@ struct HarborDisplayCard: View {
                     .frame(width: 13)
                     .accessibilityHidden(true)
                 Group {
-                    if let value {
-                        HarborDDCSlider(value: Binding(get: { value },
-                                                       set: { store.setDisplay(device, code: control.code, percent: $0) }),
-                                        label: control.label, tint: palette.accent)
+                    if let measured {
+                        HarborDDCSlider(value: Binding(
+                            get: { state.displayed(measured: measured) ?? measured },
+                            set: { adjusted in
+                                state.userChanged(to: adjusted)
+                                store.setDisplay(device, code: control.code, percent: adjusted)
+                            }),
+                            label: control.label, tint: palette.accent,
+                            onEditingChanged: { editing in
+                                if editing { state.beginEditing() } else { state.endEditing() }
+                            })
                             .accessibilityLabel("\(device.name)的\(control.label)")
                             .accessibilityValue(percentage)
                     } else {
@@ -438,7 +460,7 @@ struct HarborDisplayCard: View {
                     .frame(width: 30, alignment: .trailing)
                     .accessibilityHidden(true)
             }
-            if value == nil {
+            if measured == nil {
                 let reason = hint ?? (device.scanning ? "等待本次读数"
                                       : device.connected ? "未取得有效 DDC 读数" : "连接后可重新读取")
                 Text("\(control.label)不可用：\(reason)")
@@ -449,6 +471,9 @@ struct HarborDisplayCard: View {
             }
         }
         .frame(width: width.map { $0 + 59 })
+        .onChange(of: measured) { _, newValue in
+            state.synchronize(with: newValue)
+        }
     }
 }
 

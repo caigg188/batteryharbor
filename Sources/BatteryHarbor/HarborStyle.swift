@@ -117,6 +117,78 @@ private struct HarborScrollViewConfigurator: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
+/// Holds the value a DDC slider is showing while the hardware is still catching up.
+///
+/// DDC writes are serial and verified with a read-back, so the measured value can be a
+/// second behind the mouse. Binding a slider directly to the measured value makes the
+/// thumb jump back to that stale number every time the store publishes. This state keeps
+/// the requested value on screen immediately, follows any measured confirmation, and
+/// clears itself after a short grace period if the display never confirms.
+@MainActor
+final class DDCSliderState: ObservableObject {
+    @Published private(set) var requestedValue: Double?
+    private(set) var isEditing = false
+    private var settleTask: Task<Void, Never>?
+    private let settleDelay: Duration
+
+    init(settleDelay: Duration = .seconds(2)) {
+        self.settleDelay = settleDelay
+    }
+
+    var isPending: Bool { requestedValue != nil }
+
+    func displayed(measured: Double?) -> Double? {
+        requestedValue ?? measured
+    }
+
+    func userChanged(to value: Double) {
+        requestedValue = value
+        if !isEditing { scheduleSettle() }
+    }
+
+    func beginEditing() {
+        isEditing = true
+        settleTask?.cancel()
+        settleTask = nil
+    }
+
+    func endEditing() {
+        guard isEditing else { return }
+        isEditing = false
+        scheduleSettle()
+    }
+
+    /// A measured value wins only when it confirms the request or the control goes away.
+    /// Stale readings that arrive while the user is still dragging must not move the thumb.
+    func synchronize(with measured: Double?) {
+        guard let requestedValue else { return }
+        guard let measured else { clear(); return }
+        // A matching reading is a real confirmation even while the drag is still active;
+        // clearing to the same value cannot move the thumb. A different reading is stale
+        // until the user lets go, so it must not pull the thumb backwards.
+        if abs(measured - requestedValue) <= 0.75 {
+            clear()
+        }
+    }
+
+    private func scheduleSettle() {
+        settleTask?.cancel()
+        let delay = settleDelay
+        settleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, !self.isEditing else { return }
+            self.requestedValue = nil
+            self.settleTask = nil
+        }
+    }
+
+    private func clear() {
+        settleTask?.cancel()
+        settleTask = nil
+        requestedValue = nil
+    }
+}
+
 /// Interactive on macOS; a read-only drawing of the confirmed value in demo PNGs.
 struct HarborDDCSlider: View {
     @Environment(\.harborOffscreen) private var offscreen
@@ -124,6 +196,7 @@ struct HarborDDCSlider: View {
     let label: String
     let tint: Color
     var mini = false
+    var onEditingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
         if offscreen {
@@ -142,7 +215,7 @@ struct HarborDDCSlider: View {
             }
             .frame(height: mini ? 14 : 18)
         } else {
-            Slider(value: $value, in: 0...100) { Text(label) }
+            Slider(value: $value, in: 0...100, onEditingChanged: onEditingChanged) { Text(label) }
                 .labelsHidden()
                 .controlSize(mini ? .mini : .small)
                 .tint(tint)
