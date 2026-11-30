@@ -17,6 +17,8 @@ public enum Preferences {
     public static let deviceLayoutKey = "DeviceLayoutStyle"
     public static let deviceGroupingKey = "DeviceGroupingStyle"
     public static let chargeThresholdKey = "ChargeReminderThreshold"
+    public static let systemNotificationsEnabledKey = "SystemNotificationsEnabled"
+    public static let chargeReminderStateKey = "ChargeReminderState"
     public static let panelScopeKey = "PanelDeviceScope"
     /// Legacy key; migrated into `deletedDevices` on launch.
     public static let hiddenDevicesKey = "HiddenDeviceIDs"
@@ -71,6 +73,12 @@ public enum Preferences {
             return value == 0 ? 20 : value
         }
         set { UserDefaults.standard.set(newValue, forKey: chargeThresholdKey) }
+    }
+    /// Whether the user wants low-battery alerts. This is intent, not permission: macOS may
+    /// still refuse the notification and the settings page says so separately.
+    public static var systemNotificationsEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: systemNotificationsEnabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: systemNotificationsEnabledKey) }
     }
     public static var panelScope: String {
         get { UserDefaults.standard.string(forKey: panelScopeKey) ?? "all" }

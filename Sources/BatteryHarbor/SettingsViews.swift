@@ -677,7 +677,7 @@ struct HarborGeneralPage: View {
     var body: some View {
         HarborScrollSurface {
             VStack(alignment: .leading, spacing: HarborType.sectionGap) {
-                HarborPageHeader("通用设置", "后台刷新、启动与权限") {
+                HarborPageHeader("通用设置", "后台刷新、通知、启动与权限") {
                     HarborRefreshButton(store: store)
                 }
                 groupingSection
@@ -685,7 +685,7 @@ struct HarborGeneralPage: View {
                 HarborSettingsSectionLabel(title: "菜单栏面板")
                 HarborSettingsGroup {
                     HarborSettingsRow(title: "充电提醒阈值",
-                                      help: "有当前电量读数的在线设备低于这个值时，会计入菜单栏面板的「需要充电」。没有读数的设备不参与判断。") {
+                                      help: "有当前电量读数的在线设备低于这个值时，会计入菜单栏面板的「需要充电」，也用于系统通知。没有读数的设备不参与判断。") {
                         HarborPopup(items: [10, 15, 20, 25, 30],
                                     selection: Binding(get: { store.chargeReminderThreshold },
                                                        set: { store.setChargeReminderThreshold($0) }),
@@ -702,6 +702,8 @@ struct HarborGeneralPage: View {
                                         height: 24)
                     }
                 }
+
+                notificationsSection
 
                 HarborSettingsSectionLabel(title: "刷新与启动")
                 HarborSettingsGroup {
@@ -752,6 +754,97 @@ struct HarborGeneralPage: View {
 
     private var autoStartNeedsAttention: Bool {
         store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart)
+    }
+
+    // MARK: system notifications
+
+    private var notificationsSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HarborSettingsSectionLabel(title: "系统通知")
+            HarborSettingsGroup {
+                HarborSettingsRow(title: "低电量通知",
+                                  detail: notificationSwitchDetail,
+                                  detailTint: notificationSwitchDetailTint,
+                                  help: "设备低于充电提醒阈值时发送 macOS 系统通知。同一设备默认每 24 小时最多提醒一次；通知受系统通知设置和专注模式影响。") {
+                    HarborSwitch(isOn: Binding(get: { store.notificationsEnabled },
+                                               set: { store.setSystemNotificationsEnabled($0) }),
+                                 tint: appearance.palette.accent, label: "低电量通知")
+                }
+                HarborSettingsDivider()
+                notificationPermissionRow
+            }
+        }
+    }
+
+    /// The switch expresses intent, like the login-item switch: a denied permission is
+    /// shown as an amber explanation instead of silently flipping the user's choice back.
+    private var notificationSwitchDetail: String {
+        guard store.notificationsEnabled else { return "已关闭" }
+        switch store.notificationPermission {
+        case .authorized:
+            return "低于 \(store.chargeReminderThreshold)% 时提醒在线设备"
+        case .denied:
+            return "系统通知权限被拒绝"
+        case .notDetermined:
+            return "等待系统授权"
+        case .provisional:
+            return "临时通知 · 仅显示在通知中心"
+        case .unknown:
+            return "正在检查通知权限…"
+        }
+    }
+
+    private var notificationSwitchDetailTint: Color? {
+        store.notificationsEnabled && store.notificationPermission == .denied ? .harborAmberText : nil
+    }
+
+    private var notificationPermissionRow: some View {
+        let permission = store.notificationPermission
+        let badge: (text: String, tint: Color, symbol: String)
+        switch permission {
+        case .authorized:
+            badge = ("已允许", .harborGreen, "bell.fill")
+        case .denied:
+            badge = ("已拒绝", .harborAmberText, "bell.slash.fill")
+        case .notDetermined:
+            badge = ("尚未请求", HarborColor.secondary, "bell")
+        case .provisional:
+            badge = ("临时允许", HarborColor.secondary, "bell.badge")
+        case .unknown:
+            badge = ("检查中", HarborColor.secondary, "bell")
+        }
+        return permissionRow(title: "通知权限", detail: notificationPermissionDetail,
+                             help: "macOS 通知权限。BatteryHarbor 只能在你允许后发送通知；如果曾经拒绝，需要到系统设置中打开。",
+                             symbol: badge.symbol, status: badge.text, tint: badge.tint) {
+            switch permission {
+            case .authorized, .provisional:
+                Button("发送测试通知") { store.sendTestNotification() }
+                    .buttonStyle(HarborGlassButtonStyle(height: 26))
+            case .denied:
+                HarborNextStepButton(title: "打开通知设置", palette: appearance.palette) {
+                    store.openNotificationSettings()
+                }
+            case .notDetermined:
+                Button("请求权限…") { store.requestNotificationPermission() }
+                    .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme),
+                                                           height: 26))
+            case .unknown:
+                EmptyView()
+            }
+        }
+    }
+
+    private var notificationPermissionDetail: String? {
+        switch store.notificationPermission {
+        case .denied:
+            return "在系统设置 → 通知中允许 BatteryHarbor"
+        case .notDetermined:
+            return "开启低电量通知时会请求系统权限"
+        case .provisional:
+            return "临时通知不会弹出横幅"
+        case .authorized, .unknown:
+            return nil
+        }
     }
 
     // MARK: grouping (05-C)
