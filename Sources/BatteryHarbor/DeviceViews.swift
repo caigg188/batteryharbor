@@ -694,6 +694,71 @@ private struct HarborBatteryReadout: View {
     }
 }
 
+/// A single outline leaves both chambers legible at caption size.
+private struct RuntimeHourglass: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + rect.width * x / 8, y: rect.minY + rect.height * y / 9)
+        }
+
+        var outline = Path()
+        outline.move(to: point(0.75, 0.5))
+        outline.addLine(to: point(7.25, 0.5))
+        outline.addCurve(to: point(4.7, 4.5), control1: point(7.25, 2.6), control2: point(4.7, 3.4))
+        outline.addCurve(to: point(7.25, 8.5), control1: point(4.7, 5.6), control2: point(7.25, 6.4))
+        outline.addLine(to: point(0.75, 8.5))
+        outline.addCurve(to: point(3.3, 4.5), control1: point(0.75, 6.4), control2: point(3.3, 5.6))
+        outline.addCurve(to: point(0.75, 0.5), control1: point(3.3, 3.4), control2: point(0.75, 2.6))
+        outline.closeSubpath()
+        return outline
+    }
+}
+
+/// Both windows share the device’s secondary line. Keep ear/case
+/// percentages visible when the entire caption cannot fit in a compact row.
+struct HarborRuntimeCaption: View {
+    let device: UIDevice
+    let label: String
+    enum Age { case relative, timestamp, hidden }
+    var age: Age = .relative
+
+    private var estimate: some View {
+        HStack(spacing: 4) {
+            RuntimeHourglass()
+                .stroke(style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+                .frame(width: 8, height: 9)
+                .accessibilityHidden(true)
+            Text(label).monospacedDigit()
+        }
+        .foregroundStyle(HarborColor.secondary)
+        .fixedSize()
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            if let detail = device.batteryDetail, device.earbuds != nil {
+                HStack(spacing: 5) { Text(detail); Text("·"); estimate }.fixedSize()
+                Text(detail).lineLimit(1)
+            } else {
+                if age != .hidden {
+                    HStack(spacing: 5) {
+                        estimate
+                        Text("·")
+                        if age == .relative { HarborFreshnessText(device: device) }
+                        else { Text(device.caption) }
+                    }.fixedSize()
+                }
+                estimate
+            }
+        }
+        .font(.system(size: 10.5))
+        .foregroundStyle(HarborColor.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([device.earbuds == nil ? nil : device.batteryDetail, device.runtime?.detail,
+                             age == .hidden ? nil : device.caption].compactMap { $0 }.joined(separator: " "))
+    }
+}
+
 /// "刚刚 / 12 分钟前 / 3 小时前", re-evaluated once a minute.
 ///
 /// Relative time is the one thing here that can go stale on its own: without the timer a
@@ -749,6 +814,8 @@ struct HarborDeviceRow: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.harborAmberText)
                         .lineLimit(1)
+                } else if let label = device.runtime?.label {
+                    HarborRuntimeCaption(device: device, label: label)
                 } else if let detail = device.batteryDetail {
                     // Apple audio devices: left, right and case levels, which no other
                     // element on the page shows.
@@ -959,7 +1026,9 @@ struct HarborDeviceCard: View {
 
     @ViewBuilder
     private var cardCaption: some View {
-        if let detail = device.batteryDetail {
+        if let label = device.runtime?.label {
+            HarborRuntimeCaption(device: device, label: label, age: .hidden)
+        } else if let detail = device.batteryDetail {
             Text(detail)
                 .font(HarborType.caption)
                 .foregroundStyle(HarborColor.tertiary)

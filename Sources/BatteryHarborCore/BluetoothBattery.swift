@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import Combine
 import IOKit.hid
 
 /// The scanning feature can be unavailable independently of a peripheral's link or cache.
@@ -48,6 +49,8 @@ public struct BluetoothRow: Identifiable, Equatable, Sendable {
     public var connected: Bool
     public var fresh: Bool
     public var status: String
+    public var reportedTime: BatteryTimeStatus?
+    public var singleBattery = true
     public var isBluetooth: Bool { true }
 }
 
@@ -78,6 +81,12 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 
     private let service = CBUUID(string: "180F")
     private let battery = CBUUID(string: "2A19")
+    private let timeStatus = CBUUID(string: "2BEE")
+    private var timeCharacteristics: [UUID: CBCharacteristic] = [:]
+    private var reportedTimes: [UUID: BatteryTimeStatus] = [:]
+    private let changes = PassthroughSubject<[BluetoothRow], Never>()
+    public var rowChanges: AnyPublisher<[BluetoothRow], Never> { changes.eraseToAnyPublisher() }
+
     private let model = CBUUID(string: "2A24")
     private let genericAccess = CBUUID(string: "180A")
     /// CLI-only GATT inventory: discover every service and read every readable characteristic.
@@ -169,6 +178,8 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     private func clearConnections() {
         peripherals.removeAll()
         batteryCharacteristic.removeAll()
+        timeCharacteristics.removeAll()
+        reportedTimes.removeAll()
         lastRead.removeAll()
         sampledThisConnection.removeAll()
     }
@@ -176,6 +187,8 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     private func forgetConnection(_ identifier: UUID) {
         peripherals.removeValue(forKey: identifier)
         batteryCharacteristic.removeValue(forKey: identifier)
+        timeCharacteristics.removeValue(forKey: identifier)
+        reportedTimes.removeValue(forKey: identifier)
         lastRead.removeValue(forKey: identifier)
         sampledThisConnection.remove(identifier)
     }
@@ -248,13 +261,25 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
                 entry["name"] = name
                 entry["category"] = category(forProduct: name)
             }
-            guard let row = Self.row(identity: identity, entry: entry, linked: peripheral != nil,
+            guard var row = Self.row(identity: identity, entry: entry, linked: peripheral != nil,
                                      sampled: peripheral.map { sampledThisConnection.contains($0.identifier) } ?? false,
                                      now: now) else { continue }
+            if let peripheral {
+                row.singleBattery = peripheral.services?.filter { $0.uuid == service }.count == 1
+                if row.singleBattery, row.fresh, let time = reportedTimes[peripheral.identifier],
+                   time.isFresh(at: Date(timeIntervalSince1970: now)) {
+                    row.reportedTime = time
+                    if time.charging { row.sample?.charging = true }
+                }
+            }
             result.append(row)
         }
         result.sort { $0.name < $1.name }
-        lock.lock(); rows = result; lock.unlock()
+        lock.lock()
+        let changed = rows != result
+        rows = result
+        lock.unlock()
+        if changed { changes.send(result) }
     }
 
     /// One cached entry plus the live link state becomes one row. Pure so the status rules can
@@ -354,6 +379,16 @@ extension BluetoothBattery: CBCentralManagerDelegate {
 }
 
 extension BluetoothBattery: CBPeripheralDelegate {
+    public func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard isCurrent(peripheral), invalidatedServices.contains(where: { $0.uuid == service }) else { return }
+        batteryCharacteristic.removeValue(forKey: peripheral.identifier)
+        timeCharacteristics.removeValue(forKey: peripheral.identifier)
+        reportedTimes.removeValue(forKey: peripheral.identifier)
+        sampledThisConnection.remove(peripheral.identifier)
+        publish()
+        peripheral.discoverServices([service, genericAccess])
+    }
+
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, isCurrent(peripheral) else { return }
         for service in peripheral.services ?? [] {
@@ -380,10 +415,18 @@ extension BluetoothBattery: CBPeripheralDelegate {
                     peripheral.readValue(for: characteristic)
                 }
             }
-            if characteristic.uuid == battery {
+            if characteristic.uuid == battery, service.uuid == self.service {
                 batteryCharacteristic[peripheral.identifier] = characteristic
                 peripheral.readValue(for: characteristic)
                 if characteristic.properties.contains(.notify) {
+                    peripheral.setNotifyValue(true, for: characteristic)
+                }
+            } else if characteristic.uuid == timeStatus, service.uuid == self.service,
+                      timeCharacteristics[peripheral.identifier] !== characteristic,
+                      peripheral.services?.filter({ $0.uuid == self.service }).count == 1 {
+                timeCharacteristics[peripheral.identifier] = characteristic
+                if !debugGATT, characteristic.properties.contains(.read) { peripheral.readValue(for: characteristic) }
+                if !debugGATT, !characteristic.properties.intersection([.notify, .indicate]).isEmpty {
                     peripheral.setNotifyValue(true, for: characteristic)
                 }
             } else if characteristic.uuid == model, characteristic.properties.contains(.read) {
@@ -403,6 +446,13 @@ extension BluetoothBattery: CBPeripheralDelegate {
                 print("  value [\(peripheral.name ?? "-")] \(characteristic.uuid.uuidString) len=\(data.count) [\(hex)]")
             }
         }
+        if characteristic.uuid == timeStatus {
+            guard timeCharacteristics[peripheral.identifier] === characteristic else { return }
+            reportedTimes[peripheral.identifier] = error == nil
+                ? characteristic.value.flatMap { BatteryTimeStatus(data: $0, at: Date()) } : nil
+            publish()
+            return
+        }
         guard error == nil, let value = characteristic.value, !value.isEmpty else { return }
         let identity = "bt:" + peripheral.identifier.uuidString
         lock.lock()
@@ -410,9 +460,17 @@ extension BluetoothBattery: CBPeripheralDelegate {
         lock.unlock()
 
         if characteristic.uuid == battery {
+            guard characteristic.service?.uuid == service,
+                  peripheral.services?.contains(where: { $0 === characteristic.service }) == true else { return }
+            if peripheral.services?.filter({ $0.uuid == service }).count == 1,
+               batteryCharacteristic[peripheral.identifier] !== characteristic { return }
             let percent = Int(value[value.startIndex])
             guard percent <= 100 else { return }
             entry["name"] = entry["name"] ?? (peripheral.name ?? "蓝牙设备")
+            if let previous = entry["percent"] as? Int, percent > previous,
+               reportedTimes[peripheral.identifier]?.charging == false {
+                reportedTimes.removeValue(forKey: peripheral.identifier)
+            }
             entry["percent"] = percent
             entry["charging"] = false
             entry["full"] = percent == 100

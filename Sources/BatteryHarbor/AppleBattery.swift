@@ -7,6 +7,7 @@ import Combine
 @MainActor
 final class AppleBatteryScanner: ObservableObject {
     @Published private(set) var devices: [UIDevice] = []
+    static let interval: TimeInterval = 120
     private var timer: Timer?
     private var inFlight = false
     private var generation = 0
@@ -16,7 +17,7 @@ final class AppleBatteryScanner: ObservableObject {
         refresh()
         // `system_profiler` is a subprocess, so it runs on a slow cadence: Apple audio levels
         // move by a few percent an hour, and the BLE path covers everything else.
-        let timer = Timer(timeInterval: 120, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -35,6 +36,7 @@ final class AppleBatteryScanner: ObservableObject {
         guard !inFlight else { return }
         inFlight = true
         let attempt = generation
+        let started = Date()
         Task.detached(priority: .utility) {
             let data = Self.profilerData()
             await MainActor.run {
@@ -43,7 +45,7 @@ final class AppleBatteryScanner: ObservableObject {
                     if self.timer != nil { self.refresh() }
                     return
                 }
-                self.devices = Self.parse(data)
+                self.devices = Self.parse(data, at: started)
             }
         }
     }
@@ -68,10 +70,11 @@ final class AppleBatteryScanner: ObservableObject {
     private static func percent(_ raw: Any?) -> Int? {
         guard let string = raw as? String else { return nil }
         let digits = string.filter(\.isNumber)
-        return Int(digits)
+        guard let value = Int(digits), (0...100).contains(value) else { return nil }
+        return value
     }
 
-    private static func parse(_ data: Data?) -> [UIDevice] {
+    static func parse(_ data: Data?, at stamp: Date = Date()) -> [UIDevice] {
         guard let data,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sections = root["SPBluetoothDataType"] as? [[String: Any]] else {
@@ -97,10 +100,11 @@ final class AppleBatteryScanner: ObservableObject {
                         if let caseLevel { parts.append("盒 \(caseLevel)%") }
                         if parts.isEmpty, let main { parts.append("\(main)%") }
                         let headline = values.min() ?? main ?? 0
-                        let address = info["device_address"] as? String ?? name
+                        let address = (info["device_address"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                         let connected = key == "device_connected"
-                        result["apple:" + address] = UIDevice(
-                            id: "apple:" + address,
+                        let id = "apple:" + (address ?? name)
+                        result[id] = UIDevice(
+                            id: id,
                             kind: .bluetooth,
                             name: name,
                             category: "Headset",
@@ -112,13 +116,15 @@ final class AppleBatteryScanner: ObservableObject {
                             connected: connected,
                             mapped: false,
                             selectable: false,
-                            updated: Date(),
+                            updated: stamp,
                             brightness: nil,
                             volume: nil,
                             brightnessEnabled: false,
                             volumeEnabled: false,
                             scanning: false,
-                            batteryDetail: parts.joined(separator: " · ")
+                            batteryDetail: parts.joined(separator: " · "),
+                            earbuds: values.isEmpty ? nil : EarbudLevels(left: left, right: right),
+                            runtimeEligible: address != nil
                         )
                     }
                 }

@@ -285,6 +285,7 @@ final class ProtocolTests: XCTestCase {
         var frame = [UInt8](repeating: 0, count: 64)
         frame[0] = 0xd2; frame[1] = 4
         let decoded = SteelSeries.decode(Data(frame))
+        XCTAssertEqual(decoded?.percentStep, 5)
         expect(decoded?.percent == 15 && decoded?.approximate == true, "Aerox documented D2 04 is 15 percent")
         frame[1] = 0x80 | 21
         let charging = SteelSeries.decode(Data(frame))
@@ -508,6 +509,7 @@ final class ProtocolTests: XCTestCase {
     func testVAXEEDecoding() {
         var frame = [UInt8](repeating: 0, count: 64)
         frame[0] = 0xa5; frame[5] = 16
+        XCTAssertEqual(VAXEE.decode(Data(frame))?.percentStep, 5)
         expect(VAXEE.decode(Data(frame))?.percent == 80 && VAXEE.decode(Data(frame))?.approximate == true,
                "5 percent step: 16 -> 80")
         frame[5] = 20

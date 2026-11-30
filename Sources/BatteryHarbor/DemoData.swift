@@ -20,7 +20,7 @@ enum DemoData {
         id: String, kind: UIDevice.Kind, name: String, category: String, status: String,
         percent: Int?, charging: Bool? = nil, full: Bool? = nil, mapped: Bool, selectable: Bool = true,
         connected: Bool = true, fresh: Bool = true, updated: Date? = nil,
-        link: WirelessPeripheralLink? = nil, readIssue: WirelessReadIssue? = nil
+        link: WirelessPeripheralLink? = nil, readIssue: WirelessReadIssue? = nil, runtime: DeviceRuntime? = nil
     ) -> UIDevice {
         UIDevice(id: id, kind: kind, name: name, category: category, status: status,
                  percent: percent, charging: charging, full: full, fresh: fresh, connected: connected,
@@ -29,7 +29,8 @@ enum DemoData {
                  peripheralLink: kind == .wireless ? link ?? (fresh && connected ? .online : .unconfirmed) : nil,
                  wirelessReadingAvailability: kind == .wireless
                     ? (percent == nil ? .unavailable : (fresh && connected ? .current : .cached)) : nil,
-                 wirelessReadIssue: readIssue, systemPublished: kind == .wireless && mapped && fresh && connected)
+                 wirelessReadIssue: readIssue, systemPublished: kind == .wireless && mapped && fresh && connected,
+                 runtime: runtime)
     }
 
     private static var displays: [UIDevice] {
@@ -48,13 +49,15 @@ enum DemoData {
                     category: "Mouse", status: "已映射到系统电量", percent: 87, charging: true, mapped: true),
             // Razer: vendor dongle reports no charge state → no chip shown (not "未充电").
             battery(id: "demo:1532:00c1:0", kind: .wireless, name: "Razer Viper V3 Pro",
-                    category: "Mouse", status: "已读取，未选择映射", percent: 18, mapped: false),
+                    category: "Mouse", status: "已读取，未选择映射", percent: 18, mapped: false,
+                    runtime: .estimate(hours: 4)),
             // Full is a protocol state bit here.
             battery(id: "demo:3837:1015:0", kind: .wireless, name: "MCHOSE K87 V3",
                     category: "Keyboard", status: "已映射到系统电量", percent: 100, full: true, mapped: true),
             // Discharging, known.
             battery(id: "demo:3710:5406:0", kind: .wireless, name: "Pulsar X2 CrazyLight Mini",
-                    category: "Mouse", status: "已读取，未选择映射", percent: 64, charging: false, mapped: false),
+                    category: "Mouse", status: "已读取，未选择映射", percent: 64, charging: false, mapped: false,
+                    runtime: .estimate(hours: 32)),
             // Offline: receiver present, device asleep; stale sample two hours old.
             battery(id: "demo:046d:c548:2", kind: .wireless, name: "MX Master 3S",
                     category: "Mouse", status: "上次读取", percent: 42, charging: false,

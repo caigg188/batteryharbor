@@ -12,13 +12,16 @@ public struct BatteryReading: Equatable, Sendable {
     public var full: Bool?
     public var approximate: Bool = false
     public var online: Bool?
+    public var percentStep: Int
 
-    public init(percent: Int?, charging: Bool? = nil, full: Bool? = nil, approximate: Bool = false, online: Bool? = nil) {
+    public init(percent: Int?, charging: Bool? = nil, full: Bool? = nil, approximate: Bool = false, online: Bool? = nil,
+                percentStep: Int = 1) {
         self.percent = percent
         self.charging = charging
         self.full = full
         self.approximate = approximate
         self.online = online
+        self.percentStep = percentStep
     }
 
     /// Convenience for protocols that report a level and a charge flag but no explicit "full"
@@ -400,7 +403,7 @@ public enum SteelSeries {
         guard level >= 1, level <= 21 else { return nil }
         let percent = (level - 1) * 5
         return BatteryReading(percent: percent, charging: value & 0x80 != 0,
-                              full: percent == 100 && value & 0x80 == 0, approximate: true)
+                              full: percent == 100 && value & 0x80 == 0, approximate: true, percentStep: 5)
     }
 }
 
@@ -549,7 +552,7 @@ public enum VAXEE {
         guard payload.count >= 6, payload[0] == 0xa5 else { return nil }
         let step = Int(payload[5])
         guard step >= 0, step <= 20 else { return nil }
-        return BatteryReading(percent: step * 5, approximate: true)
+        return BatteryReading(percent: step * 5, approximate: true, percentStep: 5)
     }
 }
 

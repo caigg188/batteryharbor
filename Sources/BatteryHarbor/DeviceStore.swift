@@ -34,6 +34,12 @@ struct UIDevice: Identifiable, Equatable {
     var bluetoothUnavailable: BluetoothScanState? = nil
     var approximate = false
     var systemPublished = false
+    var runtime: DeviceRuntime?
+    var earbuds: EarbudLevels?
+    var reportedTime: BatteryTimeStatus?
+    var runtimeEligible = true
+    var sampledSince: Date?
+    var percentStep = 1
 
     var linkUnconfirmed: Bool {
         if kind == .display { return scanning && !connected }
@@ -160,8 +166,8 @@ enum DeviceOrder {
         if let offline = offlineState(device) {
             return "当前没有实时读数，显示的是上一次电量。\(offline.detail)。设备重新上线后会自动更新。"
         }
-        if let detail = device.batteryDetail { return detail }
-        return "\(device.caption)。点刷新按钮可重新读取。"
+        let base = device.batteryDetail ?? "\(device.caption)。点刷新按钮可重新读取。"
+        return [base, device.runtime?.detail].compactMap { $0 }.joined(separator: " ")
     }
 
     static func offlineState(_ device: UIDevice) -> (status: String, detail: String, compact: String)? {
@@ -243,19 +249,40 @@ final class DeviceStore: ObservableObject {
     /// Attached by `AppDelegate` only in the real app bundle; nil in demo/headless modes.
     private var chargeReminderService: ChargeReminderService?
     private var timer: Timer?
-    private var appleCancellable: AnyCancellable?
+    private let runtimeStore: BatteryRuntimeStore?
+    private var subscriptions = Set<AnyCancellable>()
     /// When the app last sent the user to the Input Monitoring pane.
     private var readSettingsVisitedAt: Date?
 
-    init(engine: BatteryEngine, displayController: DisplayController, bluetoothBattery: BluetoothBattery) {
+    init(engine: BatteryEngine, displayController: DisplayController, bluetoothBattery: BluetoothBattery,
+         runtimeStore: BatteryRuntimeStore? = nil) {
+        self.runtimeStore = runtimeStore
         self.engine = engine
         self.displayController = displayController
         self.bluetoothBattery = bluetoothBattery
         self.isDemo = false
         Preferences.migrateHiddenDevicesIfNeeded()
-        appleCancellable = appleBattery.$devices
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.reload() }
+        if let runtimeStore {
+            func wireless(_ rows: [WirelessRow]) {
+                runtimeStore.update(Self.wirelessDevices(rows), source: .receiver,
+                                    maxGap: Preferences.interval + ReportPolicy.freshnessGrace,
+                                    deleted: Preferences.deletedDevices)
+            }
+            func bluetooth(_ rows: [BluetoothRow]) {
+                runtimeStore.update(Self.bleDevices(rows, state: bluetoothBattery.scanState), source: .ble,
+                                    maxGap: 3 * BluetoothBattery.readInterval, deleted: Preferences.deletedDevices)
+            }
+            engine.rowChanges.receive(on: DispatchQueue.main).sink(receiveValue: wireless).store(in: &subscriptions)
+            bluetoothBattery.rowChanges.sink(receiveValue: bluetooth).store(in: &subscriptions)
+            wireless(engine.snapshot)
+            bluetooth(bluetoothBattery.snapshot)
+        }
+        appleBattery.$devices.receive(on: RunLoop.main).sink { [weak self] devices in
+            guard let self else { return }
+            self.runtimeStore?.update(devices, source: .apple, maxGap: 3 * AppleBatteryScanner.interval,
+                                      deleted: Preferences.deletedDevices)
+            self.reload()
+        }.store(in: &subscriptions)
         reload()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.reload() }
@@ -269,6 +296,7 @@ final class DeviceStore: ObservableObject {
         displayController = nil
         bluetoothBattery = nil
         isDemo = true
+        runtimeStore = nil
         DemoData.apply(to: self, scene: scene)
     }
 
@@ -353,7 +381,11 @@ final class DeviceStore: ObservableObject {
     }
 
     private func wirelessDevices() -> [UIDevice] {
-        (engine?.snapshot ?? []).map { row in
+        Self.wirelessDevices(engine?.snapshot ?? [])
+    }
+
+    private static func wirelessDevices(_ rows: [WirelessRow]) -> [UIDevice] {
+        rows.map { row in
             UIDevice(id: row.id, kind: .wireless, name: row.name, category: row.category, status: row.status,
                      percent: row.sample?.percent, charging: row.sample?.charging,
                      full: row.sample?.full, fresh: row.readingAvailability == .current, connected: row.receiverPresent,
@@ -361,20 +393,26 @@ final class DeviceStore: ObservableObject {
                      brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false,
                      peripheralLink: row.peripheralLink, wirelessReadingAvailability: row.readingAvailability,
                      wirelessReadIssue: row.readIssue, approximate: row.sample?.approximate == true,
-                     systemPublished: row.published)
+                     systemPublished: row.published, sampledSince: row.sampledSince, percentStep: row.sample?.percentStep ?? 1)
         }
     }
 
-    private func bluetoothDevices() -> [UIDevice] {
-        let ready = bluetoothScanState == .ready
-        var rows = (bluetoothBattery?.snapshot ?? []).map { row in
+    private static func bleDevices(_ rows: [BluetoothRow], state: BluetoothScanState) -> [UIDevice] {
+        let ready = state == .ready
+        return rows.map { row in
             UIDevice(id: row.id, kind: .bluetooth, name: row.name, category: row.category, status: row.status,
                      percent: row.sample?.percent, charging: row.sample?.charging, full: row.sample?.full,
                      fresh: ready && row.fresh, connected: ready && row.connected, mapped: false, selectable: false,
                      updated: row.sample?.updated, brightness: nil, volume: nil,
                      brightnessEnabled: false, volumeEnabled: false, scanning: false,
-                     bluetoothUnavailable: ready ? nil : bluetoothScanState)
+                     bluetoothUnavailable: ready ? nil : state,
+                     reportedTime: row.reportedTime, runtimeEligible: row.singleBattery)
         }
+    }
+
+    private func bluetoothDevices() -> [UIDevice] {
+        let ready = bluetoothScanState == .ready
+        var rows = Self.bleDevices(bluetoothBattery?.snapshot ?? [], state: bluetoothScanState)
         // Apple audio devices come from system_profiler; drop a duplicate BLE row with
         // the same name so AirPods don't appear twice.
         if ready, !appleBattery.devices.isEmpty {
@@ -401,6 +439,11 @@ final class DeviceStore: ObservableObject {
         return devices.compactMap { device in
             guard deleted[device.id] == nil else { return nil }
             var copy = device
+            if let runtimeStore, device.kind != .display {
+                let source: BatteryRuntimeStore.Source = device.kind == .wireless ? .receiver
+                    : device.id.hasPrefix("apple:") ? .apple : .ble
+                copy.runtime = runtimeStore.result(for: device, source: source)
+            }
             if let name = names[device.id], !name.isEmpty { copy.name = name }
             return copy
         }
@@ -454,6 +497,7 @@ final class DeviceStore: ObservableObject {
     func deleteDevice(_ device: UIDevice) {
         guard !isDemo else { return }
         chargeReminderService?.forget(deviceID: device.id)
+        runtimeStore?.forget(device.id)
         let state = DeviceDeletionPolicy.state(isOnline: device.isLive)
         var deleted = Preferences.deletedDevices
         deleted[device.id] = state == .untilRescan

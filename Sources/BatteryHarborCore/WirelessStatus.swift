@@ -1,3 +1,5 @@
+import Foundation
+
 /// Evidence about the radio peripheral, independently of USB receiver presence.
 public enum WirelessPeripheralLink: String, Codable, Sendable {
     case unconfirmed
@@ -39,8 +41,10 @@ struct WirelessObservation {
     var link: WirelessPeripheralLink = .unconfirmed
     var hasConfirmedSample = false
     var problem: WirelessReadProblem?
+    var sampledSince: Date?
 
     mutating func updateLink(_ observed: WirelessPeripheralLink) {
+        if observed != .online { sampledSince = nil }
         if observed == .offline { hasConfirmedSample = false }
         link = observed
     }
@@ -52,6 +56,7 @@ struct WirelessObservation {
             // Silence does not establish a disconnection, nor does it clear one that was observed.
             link = .unconfirmed
         }
+        if problem != nil || link != .online { sampledSince = nil }
         self.problem = problem
     }
 

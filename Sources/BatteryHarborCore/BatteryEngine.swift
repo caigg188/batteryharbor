@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import IOKit.hid
 
 public struct DeviceSample: Equatable, Sendable {
@@ -6,6 +7,7 @@ public struct DeviceSample: Equatable, Sendable {
     public var charging: Bool?
     public var full: Bool?
     public var approximate: Bool = false
+    public var percentStep: Int
     public var updated: Date
 
     public init(reading: BatteryReading, at date: Date = Date()) {
@@ -13,6 +15,7 @@ public struct DeviceSample: Equatable, Sendable {
         charging = reading.charging
         full = reading.full
         approximate = reading.approximate
+        percentStep = reading.percentStep
         updated = date
     }
 
@@ -37,6 +40,7 @@ public struct WirelessRow: Identifiable, Equatable, Sendable {
     public var published: Bool
     public var selectable: Bool
     public var fresh: Bool
+    public var sampledSince: Date?
     public var isBluetooth: Bool { false }
 }
 
@@ -166,6 +170,9 @@ public final class BatteryEngine: @unchecked Sendable {
             return receiverProblems.values.contains { $0.issue == .inputMonitoringDenied }
         }
     }
+
+    private let changes = PassthroughSubject<[WirelessRow], Never>()
+    public var rowChanges: AnyPublisher<[WirelessRow], Never> { changes.eraseToAnyPublisher() }
 
     public var snapshot: [WirelessRow] { lock.lock(); defer { lock.unlock() }; return rows }
 
@@ -718,7 +725,12 @@ public final class BatteryEngine: @unchecked Sendable {
     }
 
     private func setReceiverProblem(_ problem: WirelessReadProblem?, physical: String) {
-        lock.withLock { receiverProblems[physical] = problem }
+        lock.withLock {
+            receiverProblems[physical] = problem
+            if problem != nil {
+                for (id, device) in known where device.physical == physical { observations[id]?.sampledSince = nil }
+            }
+        }
     }
 
     private func monitorProblem(_ state: InputMonitoringState) -> WirelessReadProblem? {
@@ -1234,7 +1246,11 @@ public final class BatteryEngine: @unchecked Sendable {
             let effective = category == "Accessory" ? previous : category
             known[identity] = (physical, name, effective)
             samples[identity] = sample
-            observations[identity] = WirelessObservation(link: .online, hasConfirmedSample: true)
+            // An unplug/reopen can yield a new reading within the same engine pass.
+            // Preserve the discontinuity even when no intermediate row was published.
+            let since = reading.charging == true || reading.full == true ? nil : observations[identity]?.sampledSince
+            observations[identity] = WirelessObservation(link: .online, hasConfirmedSample: true,
+                                                          sampledSince: since ?? sample.updated)
             sampleVersions[physical, default: 0] &+= 1
             needsPublish = true
         }
@@ -1283,7 +1299,7 @@ public final class BatteryEngine: @unchecked Sendable {
                 continue
             }
             let reading = BatteryReading(percent: sample.percent, charging: sample.charging,
-                                         full: sample.full, approximate: sample.approximate)
+                                         full: sample.full, approximate: sample.approximate, percentStep: sample.percentStep)
             let candidate = PublishedReading(reading: reading, name: info.name, category: info.category)
             if observation.readingIsCurrent(sample, receiverReady: receiverReady, now: now, interval: interval),
                lock.withLock({ published[identity] != candidate }),
@@ -1358,7 +1374,8 @@ public final class BatteryEngine: @unchecked Sendable {
             result.append(WirelessRow(id: identity, physical: info.physical, slot: slot, name: info.name,
                                       category: info.category, status: status, sample: sample, connected: connected,
                                       peripheralLink: link, readingAvailability: availability, readIssue: issue,
-                                      mapped: mapped, published: isPublished, selectable: !unrecognized, fresh: fresh))
+                                      mapped: mapped, published: isPublished, selectable: !unrecognized, fresh: fresh,
+                                      sampledSince: observation.sampledSince))
         }
         if supportSlot == nil, ProcessInfo.processInfo.environment["BB_DEBUG"] != nil {
             FileHandle.standardError.write("rows: known=\(knownCopy.count) result=\(result.count)\n".data(using: .utf8)!)
@@ -1374,6 +1391,7 @@ public final class BatteryEngine: @unchecked Sendable {
         let changed = result != rows
         rows = result
         lock.unlock()
+        if changed { changes.send(result) }
         return changed
     }
 
@@ -1411,7 +1429,8 @@ public final class BatteryEngine: @unchecked Sendable {
                     reading: BatteryReading(percent: percent,
                                             charging: (reading["charging"] as? NSNumber)?.boolValue,
                                             full: (reading["full"] as? NSNumber)?.boolValue,
-                                            approximate: (reading["approximate"] as? NSNumber)?.boolValue ?? false),
+                                            approximate: (reading["approximate"] as? NSNumber)?.boolValue ?? false,
+                                            percentStep: (reading["percentStep"] as? NSNumber)?.intValue ?? 1),
                     at: Date(timeIntervalSince1970: stamp))
             }
         }
@@ -1427,6 +1446,7 @@ public final class BatteryEngine: @unchecked Sendable {
         for (identity, sample) in samples {
             var entry: [String: Any] = ["percent": sample.percent as Any, "approximate": sample.approximate,
                                         "updated": sample.updated.timeIntervalSince1970]
+            if sample.percentStep != 1 { entry["percentStep"] = sample.percentStep }
             if let charging = sample.charging { entry["charging"] = charging }
             if let full = sample.full { entry["full"] = full }
             samplesOut[identity] = entry

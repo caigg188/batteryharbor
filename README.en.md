@@ -54,6 +54,7 @@ Three shortcuts:
 
 - **2.4 GHz peripherals** — enumerates USB HID receivers and matches a protocol by VID/PID, interface number, Usage Page and report-descriptor shape. Read-only queries only.
 - **Bluetooth peripherals** — BLE Battery Service `0x180F / 0x2A19`; left / right / case levels for AirPods and Beats come from `system_profiler`. Shown, never mapped.
+- **Estimated runtime** — the menu panel, device list and cards show remaining connected-use hours. Supported Bluetooth devices supply their own estimate. Other devices learn locally from recent discharge. Estimates appear once enough evidence is available and are hidden while offline or charging. The left and right earbuds learn independently. The case keeps its own percentage.
 - **System battery mapping** — each 2.4 GHz row carries a status badge; the context menu toggles it, publishing the reading to the macOS accessory power list.
 - **Unrecognised receivers still show up** — a placeholder row appears, and [`--receiver-support`](#usb-receiver-support-report) produces a metadata report for a single receiver that can be attached to an issue.
 - **Refresh** — 30 min / 1 h / 2 h / 3 h, per device, per group (displays / 2.4 GHz / Bluetooth) or all. Failed 2.4 GHz queries back off from 60 to 120 seconds. Each round allows up to two seconds of query wait; unfinished Logitech probes continue next round, while synchronous calls already inside the driver are not bounded by it.

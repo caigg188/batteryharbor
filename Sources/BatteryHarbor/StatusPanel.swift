@@ -408,7 +408,6 @@ struct StatusPanel: View {
         // A cached percentage only belongs in a history row, never in a live empty one.
         let percent = live ? device.currentBatteryPercent : device.percent
         let tint = live ? HarborColor.battery(percent: percent) : HarborColor.tertiary
-        let update = updateLine(device)
         return HStack(spacing: 8) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
             VStack(alignment: .leading, spacing: 2) {
@@ -416,10 +415,14 @@ struct StatusPanel: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(HarborColor.ink)
                     .lineLimit(1)
-                Text(update)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(HarborColor.secondary)
-                    .lineLimit(1)
+                if let label = device.runtime?.label {
+                    HarborRuntimeCaption(device: device, label: label, age: .timestamp)
+                } else {
+                    Text(updateLine(device))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(HarborColor.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 4)
             if live, percent != nil, let charge = device.chargeIndicator {
@@ -436,6 +439,7 @@ struct StatusPanel: View {
         .padding(.horizontal, 6)
         .frame(height: PanelMetrics.rowHeight)
         .opacity(live ? 1 : 0.84)
+        .help(DeviceOrder.rowHelp(device))
         .accessibilityElement(children: .combine)
     }
 

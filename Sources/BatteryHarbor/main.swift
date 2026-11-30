@@ -210,7 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updateDot: NSView?
     /// Drives `.harborAnimationsEnabled`; ambient animations stop when nothing is on screen.
     private let windowActivity = HarborWindowActivity()
-    private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth)
+    private lazy var runtimes = BatteryRuntimeStore(defaults: .standard)
+    private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth,
+                                         runtimeStore: runtimes)
     /// Lives only in the real app bundle; demo and headless paths never construct it.
     private lazy var chargeReminder = ChargeReminderService()
     private var statusItem: NSStatusItem!
@@ -223,6 +225,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         AppMenus.install(target: self)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(suspendEstimates),
+                              name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(resumeEstimates),
+                              name: NSWorkspace.didWakeNotification, object: nil)
         engine.start()
         displays.start()
         LoginItem.applyStoredPreference()
@@ -372,7 +379,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stallWatchdog = timer
     }
 
+    @objc private func suspendEstimates(_ note: Notification) { runtimes.interrupt(acceptNewerThan: .distantFuture) }
+    @objc private func resumeEstimates(_ note: Notification) { runtimes.interrupt(acceptNewerThan: Date()) }
+
     func applicationWillTerminate(_ notification: Notification) {
+        runtimes.flush()
         engine.stop()
         displays.stop()
         bluetooth.stop()
