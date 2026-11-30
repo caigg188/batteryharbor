@@ -379,7 +379,13 @@ final class UpdateStore: ObservableObject {
     @Published var autoCheck: Bool {
         didSet {
             Preferences.updateAutoCheck = autoCheck
-            if autoCheck { scheduleAutoCheck() } else { timer?.invalidate(); timer = nil }
+            if autoCheck {
+                scheduleAutoCheck()
+                Task { await checkForUpdates(manual: false) }
+            } else {
+                timer?.invalidate()
+                timer = nil
+            }
         }
     }
     @Published var channel: String {
