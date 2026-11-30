@@ -19,3 +19,12 @@ The release pipeline must publish a ZIP whose size and SHA-256 match the `downlo
 object in the manifest, then replace the channel JSON and signature. A placeholder
 manifest for the current build is committed so a fresh build can verify the feed
 without reporting a false update.
+
+Example for a release:
+
+```sh
+BATTERYHARBOR_VERSION=0.9.2 BATTERYHARBOR_BUILD=30 ./build.sh
+scripts/make_update_zip.sh build.noindex/BatteryHarbor.app /tmp/BatteryHarbor-0.9.2.zip
+# Fill /tmp/BatteryHarbor-0.9.2.zip's size and SHA-256 into updates/preview.json,
+# then sign it with scripts/sign_update_manifest.swift.
+```
