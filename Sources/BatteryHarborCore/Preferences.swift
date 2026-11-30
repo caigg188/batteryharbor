@@ -30,6 +30,10 @@ public enum Preferences {
     public static let backgroundWashKey = "BackgroundWash"
     public static let appearanceModeKey = "AppearanceMode"
     public static let appearancePageStyleKey = "AppearancePageStyle"
+    public static let updateAutoCheckKey = "UpdateAutoCheckEnabled"
+    public static let updateChannelKey = "UpdateChannel"
+    public static let updateSkippedBuildKey = "UpdateSkippedBuild"
+    public static let updateLastCheckKey = "UpdateLastCheckDate"
     public static var interval: TimeInterval {
         get { ReportPolicy.interval(UserDefaults.standard.object(forKey: intervalKey)) }
         set { UserDefaults.standard.set(newValue, forKey: intervalKey) }
@@ -147,6 +151,33 @@ public enum Preferences {
     public static var appearancePageStyle: String {
         get { UserDefaults.standard.string(forKey: appearancePageStyleKey) ?? "preview" }
         set { UserDefaults.standard.set(newValue, forKey: appearancePageStyleKey) }
+    }
+    /// Automatic update checks are opt-out: a menu-bar utility that never looks for a new
+    /// version is a utility the user has to remember to update by hand.
+    public static var updateAutoCheck: Bool {
+        get {
+            guard let stored = UserDefaults.standard.object(forKey: updateAutoCheckKey) as? NSNumber else {
+                return true
+            }
+            return stored.boolValue
+        }
+        set { UserDefaults.standard.set(newValue, forKey: updateAutoCheckKey) }
+    }
+    public static var updateChannel: String {
+        get { UserDefaults.standard.string(forKey: updateChannelKey) ?? "preview" }
+        set { UserDefaults.standard.set(newValue, forKey: updateChannelKey) }
+    }
+    /// A build the user explicitly skipped. It stays skipped until a newer build arrives.
+    public static var updateSkippedBuild: Int {
+        get { UserDefaults.standard.integer(forKey: updateSkippedBuildKey) }
+        set { UserDefaults.standard.set(newValue, forKey: updateSkippedBuildKey) }
+    }
+    public static var updateLastCheck: Date? {
+        get { UserDefaults.standard.object(forKey: updateLastCheckKey) as? Date }
+        set {
+            if let newValue { UserDefaults.standard.set(newValue, forKey: updateLastCheckKey) }
+            else { UserDefaults.standard.removeObject(forKey: updateLastCheckKey) }
+        }
     }
     public static func mapped(_ identity: String) -> Bool {
         ReceiverPreferences.system.mapped(identity)

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -204,6 +205,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let bluetooth = BluetoothBattery()
     private let appearance = AppearanceStore(readingDefaults: true)
     private let router = AppRouter()
+    private let updates = UpdateStore.shared
+    private var updateCancellable: AnyCancellable?
+    private var updateDot: NSView?
     /// Drives `.harborAnimationsEnabled`; ambient animations stop when nothing is on screen.
     private let windowActivity = HarborWindowActivity()
     private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth)
@@ -231,6 +235,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        updates.start()
+        updateCancellable = updates.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.refreshUpdateIndicators() }
+        }
+        refreshUpdateIndicators()
 
         panelController = StatusPanelController(
             windowActivity: windowActivity,
@@ -380,9 +389,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSImage(systemSymbolName: "battery.75percent", accessibilityDescription: "BatteryHarbor")
     }
 
+    private func refreshUpdateIndicators() {
+        guard let button = statusItem?.button else { return }
+        let visible = updates.hasUpdateBadge
+        if visible, updateDot == nil {
+            let dot = NSView()
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            dot.wantsLayer = true
+            dot.layer?.backgroundColor = NSColor(hex: 0x009040).cgColor
+            dot.layer?.cornerRadius = 3
+            dot.layer?.borderWidth = 1
+            dot.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+            button.addSubview(dot)
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 6),
+                dot.heightAnchor.constraint(equalToConstant: 6),
+                dot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -2),
+                dot.topAnchor.constraint(equalTo: button.topAnchor, constant: 2),
+            ])
+            updateDot = dot
+        } else if !visible, let dot = updateDot {
+            dot.removeFromSuperview()
+            updateDot = nil
+        }
+        updateTooltip()
+    }
+
+    @objc func checkForUpdates() {
+        showWindow(section: .general)
+        Task { await updates.checkForUpdates(manual: true) }
+    }
+
     private func updateTooltip() {
         let interval = ReportPolicy.label(Preferences.interval)
-        statusItem?.button?.toolTip = "BatteryHarbor \(appVersion) · 设备状态与显示器控制 · 每\(interval)上报"
+        if updates.hasUpdateBadge, let version = updates.manifest?.version {
+            statusItem?.button?.toolTip = "BatteryHarbor \(version) 可用 · 点击查看菜单栏面板"
+        } else {
+            statusItem?.button?.toolTip = "BatteryHarbor \(appVersion) · 设备状态与显示器控制 · 每\(interval)上报"
+        }
     }
 
     // MARK: window

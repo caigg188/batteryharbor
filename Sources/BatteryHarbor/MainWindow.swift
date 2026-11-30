@@ -9,13 +9,24 @@ struct RootView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
     @ObservedObject var router: AppRouter
+    @ObservedObject private var updates = UpdateStore.shared
 
     var body: some View {
-        MainWindowView(store: store, appearance: appearance, router: router)
-            .environmentObject(appearance)
-            .frame(minWidth: 920, minHeight: 640)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(appearance.backdropFallbackColor)
+        ZStack {
+            MainWindowView(store: store, appearance: appearance, router: router)
+                .environmentObject(appearance)
+                .frame(minWidth: 920, minHeight: 640)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(appearance.backdropFallbackColor)
+
+            if updates.promptVisible {
+                Color.black.opacity(0.26)
+                    .ignoresSafeArea()
+                UpdateDialogView(updates: updates, palette: appearance.palette)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: updates.promptVisible)
     }
 }
 
@@ -138,6 +149,7 @@ struct HarborSidebar: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
     @ObservedObject var router: AppRouter
+    @ObservedObject private var updates = UpdateStore.shared
     @Environment(\.colorScheme) private var scheme
     @Namespace private var navSelection
     @State private var hovered: String?
@@ -190,7 +202,8 @@ struct HarborSidebar: View {
             VStack(spacing: 3) {
                 ForEach(preferences) { section in
                     navItem(id: section.rawValue, title: section.title, symbol: section.symbol,
-                            count: nil, selected: router.section == section) {
+                            count: nil, selected: router.section == section,
+                            badge: section == .general && updates.hasUpdateBadge) {
                         select(section)
                     }
                 }
@@ -262,7 +275,8 @@ struct HarborSidebar: View {
     }
 
     private func navItem(id: String, title: String, symbol: String, count: Int?,
-                         selected: Bool, action: @escaping () -> Void) -> some View {
+                         selected: Bool, badge: Bool = false,
+                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 9) {
                 navIcon(symbol, selected: selected)
@@ -270,6 +284,14 @@ struct HarborSidebar: View {
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if badge {
+                    Circle()
+                        .fill(Color.harborGreen)
+                        .frame(width: 6, height: 6)
+                        .overlay(Circle().strokeBorder(selected ? Color.white.opacity(0.9) : .clear,
+                                                       lineWidth: 1))
+                        .accessibilityLabel("有可用更新")
+                }
                 if let count, count > 0 {
                     Text("\(count)")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
