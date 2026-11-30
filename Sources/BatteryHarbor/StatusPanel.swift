@@ -12,6 +12,7 @@ struct PanelMetrics {
     static let statusBottom: CGFloat = 9
     static let dividerHeight: CGFloat = 1
     static let footerHeight: CGFloat = 38
+    static let updateStripHeight: CGFloat = 54
     static let listInset: CGFloat = 11
     static let sectionGap: CGFloat = 9
     static let sectionLabel: CGFloat = 14
@@ -34,8 +35,9 @@ struct PanelMetrics {
     let showsOfflineRecords: Bool
     let needsReadAuthorization: Bool
     let needsShortcutAuthorization: Bool
+    let showsUpdateStrip: Bool
 
-    init(store: DeviceStore) {
+    init(store: DeviceStore, updateStore: UpdateStore? = nil) {
         let effectiveScope = store.effectivePanelScope
         func visible(_ devices: [UIDevice]) -> [UIDevice] {
             DeviceOrder.sorted(effectiveScope == .all ? devices : devices.filter(DeviceOrder.isOnline))
@@ -54,6 +56,7 @@ struct PanelMetrics {
         showsOfflineRecords = savedScope == .online && store.panelShowsOfflineRecords
         needsReadAuthorization = store.needsReadAuthorization
         needsShortcutAuthorization = store.needsShortcutAuthorization
+        showsUpdateStrip = updateStore?.showsPanelStrip ?? false
     }
 
     var isEmpty: Bool { wireless.isEmpty && bluetooth.isEmpty && displays.isEmpty }
@@ -80,7 +83,7 @@ struct PanelMetrics {
             if showsDDCHint { sections.append(Self.ddcHintHeight) }
         }
         let chrome = Self.headerHeight + Self.statusHeight + Self.statusBottom
-            + 2 * Self.dividerHeight + Self.footerHeight
+            + 2 * Self.dividerHeight + Self.footerHeight + (showsUpdateStrip ? Self.updateStripHeight : 0)
         let list = sections.reduce(0, +) + CGFloat(sections.count - 1) * Self.sectionGap + 2 * Self.listInset
         return min(Self.maxHeight, chrome + list)
     }
@@ -98,6 +101,7 @@ struct PanelMetrics {
 struct StatusPanel: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
+    @ObservedObject var updates: UpdateStore = UpdateStore.shared
     var openWindow: () -> Void
     var openSettings: () -> Void
     var quit: () -> Void
@@ -112,7 +116,7 @@ struct StatusPanel: View {
     private enum FocusTarget: Hashable { case refresh, records, read, shortcuts, main, settings, quit }
 
     var body: some View {
-        let layout = PanelMetrics(store: store)
+        let layout = PanelMetrics(store: store, updateStore: updates)
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 14)
@@ -124,7 +128,10 @@ struct StatusPanel: View {
             divider
             deviceList(layout)
                 .frame(maxHeight: .infinity)
-            divider
+            if updates.showsPanelStrip {
+                UpdatePanelStrip(updates: updates, palette: appearance.palette)
+                divider
+            }
             footer
                 .padding(.horizontal, 14)
                 .frame(height: PanelMetrics.footerHeight)

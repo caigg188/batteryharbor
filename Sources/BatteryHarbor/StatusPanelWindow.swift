@@ -14,6 +14,7 @@ final class HarborPanel: NSPanel {
 final class StatusPanelController: NSWindowController, NSWindowDelegate {
     private let panelWindow: HarborPanel
     private let store: DeviceStore
+    private var updates: UpdateStore { UpdateStore.shared }
     private let windowActivity: HarborWindowActivity
 
     private var outsideMonitor: Any?
@@ -44,7 +45,7 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
         self.windowActivity = windowActivity
 
         let content = HarborAnimationGate(activity: windowActivity) {
-            StatusPanel(store: store, appearance: appearance,
+            StatusPanel(store: store, appearance: appearance, updates: UpdateStore.shared,
                         openWindow: openWindow, openSettings: openSettings, quit: quit)
                 .environmentObject(appearance)
         }
@@ -77,6 +78,8 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
         windowActivity.track(panel)
 
         store.objectWillChange.sink { [weak self] _ in self?.scheduleResize() }
+            .store(in: &observations)
+        updates.objectWillChange.sink { [weak self] _ in self?.scheduleResize() }
             .store(in: &observations)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.scheduleResize() }
@@ -202,7 +205,7 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
         let visible = screen.visibleFrame
         let inset: CGFloat = 8
         let width = PanelMetrics.width
-        let height = min(PanelMetrics(store: store).height, max(1, visible.height - 2 * inset))
+        let height = min(PanelMetrics(store: store, updateStore: updates).height, max(1, visible.height - 2 * inset))
         let left = visible.minX + inset
         let right = max(left, visible.maxX - width - inset)
         let x = min(max(buttonRect.midX - width / 2, left), right)

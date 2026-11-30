@@ -668,6 +668,7 @@ enum HarborCuratedColors {
 struct HarborGeneralPage: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
+    @ObservedObject private var updates = UpdateStore.shared
     @Environment(\.colorScheme) private var scheme
 
     private let intervals: [(String, Double)] = [
@@ -680,6 +681,7 @@ struct HarborGeneralPage: View {
                 HarborPageHeader("通用设置", "后台刷新、通知、启动与权限") {
                     HarborRefreshButton(store: store)
                 }
+                updateSection
                 groupingSection
 
                 HarborSettingsSectionLabel(title: "菜单栏面板")
@@ -754,6 +756,104 @@ struct HarborGeneralPage: View {
 
     private var autoStartNeedsAttention: Bool {
         store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart)
+    }
+
+    // MARK: software update
+
+    private var updateSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("软件更新").font(HarborType.section).foregroundStyle(HarborColor.ink)
+                Text("无需打开浏览器，更新后自动重启").font(HarborType.caption)
+                    .foregroundStyle(HarborColor.secondary)
+                Spacer()
+                updateStatusChip
+            }
+            .padding(.horizontal, 2)
+
+            HarborSettingsGroup {
+                HarborSettingsRow(title: "自动检查更新",
+                                  detail: "启动后与每 24 小时在后台检查一次，不发送任何设备信息") {
+                    HarborSwitch(isOn: Binding(get: { updates.autoCheck },
+                                               set: { updates.autoCheck = $0 }),
+                                 tint: appearance.palette.accent, label: "自动检查更新")
+                }
+                HarborSettingsDivider()
+                HarborSettingsRow(title: "检查更新",
+                                  detail: updateRowDetail) {
+                    HStack(spacing: 8) {
+                        if updates.hasUpdateBadge {
+                            Button(updateActionTitle) { updateAction() }
+                                .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme),
+                                                                      height: 26))
+                        }
+                        Button("检查更新") {
+                            Task { await updates.checkForUpdates(manual: true) }
+                        }
+                        .buttonStyle(HarborGlassButtonStyle(height: 26))
+                        .disabled(updates.isBusy)
+                    }
+                }
+                HarborSettingsDivider()
+                HarborSettingsRow(title: "更新通道",
+                                  detail: "预览版会先于稳定版收到新功能。切换后会立即检查一次。") {
+                    HarborPopup(items: ["稳定版", "预览版"],
+                                selection: Binding(get: { updates.channel == "preview" ? "预览版" : "稳定版" },
+                                                   set: { updates.channel = $0 == "预览版" ? "preview" : "stable" }),
+                                label: { $0 }, width: 92)
+                }
+            }
+        }
+    }
+
+    private var updateRowDetail: String {
+        if case .failed(let message) = updates.phase { return message }
+        if case .checking = updates.phase { return "正在检查…" }
+        return "当前 \(updates.currentVersion) (\(updates.currentBuild)) · 上次检查：\(updates.lastCheckText)"
+    }
+
+    @ViewBuilder
+    private var updateStatusChip: some View {
+        switch updates.phase {
+        case .checking:
+            HarborStatusChip(text: "检查中", tint: .secondary, symbol: "arrow.clockwise")
+        case .upToDate:
+            HarborStatusChip(text: "已是最新", tint: .harborGreen, symbol: "checkmark.circle.fill")
+        case .available:
+            HarborStatusChip(text: "\(updates.manifest?.version ?? "新版本") 可用",
+                             tint: .harborGreen, symbol: "arrow.down.circle.fill")
+        case .downloading:
+            HarborStatusChip(text: "下载中", tint: appearance.palette.textColor(for: scheme),
+                             symbol: "arrow.down.circle")
+        case .verifying:
+            HarborStatusChip(text: "验证中", tint: appearance.palette.textColor(for: scheme),
+                             symbol: "checkmark.shield")
+        case .ready:
+            HarborStatusChip(text: "待重启", tint: .harborGreen, symbol: "checkmark.circle.fill")
+        case .installing:
+            HarborStatusChip(text: "安装中", tint: appearance.palette.textColor(for: scheme),
+                             symbol: "arrow.triangle.2.circlepath")
+        case .failed:
+            HarborStatusChip(text: "检查失败", tint: .harborAmberText, symbol: "exclamationmark.triangle.fill")
+        default:
+            EmptyView()
+        }
+    }
+
+    private var updateActionTitle: String {
+        switch updates.phase {
+        case .available: return "下载并安装"
+        case .downloading, .verifying, .ready: return "查看进度"
+        default: return "更新"
+        }
+    }
+
+    private func updateAction() {
+        switch updates.phase {
+        case .available: updates.beginDownload()
+        case .downloading, .verifying, .ready: updates.promptVisible = true
+        default: break
+        }
     }
 
     // MARK: system notifications

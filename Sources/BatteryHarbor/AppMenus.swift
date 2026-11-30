@@ -18,6 +18,10 @@ enum AppMenus {
         app.addItem(withTitle: "关于 BatteryHarbor",
                     action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                     keyEquivalent: "")
+        let checkUpdates = app.addItem(withTitle: "检查更新…",
+                                       action: #selector(AppDelegate.checkForUpdates),
+                                       keyEquivalent: "")
+        checkUpdates.target = target
         app.addItem(.separator())
         let settings = app.addItem(withTitle: "设置…",
                                    action: #selector(AppDelegate.showSettings),

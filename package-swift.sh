@@ -129,7 +129,7 @@ device_icons="${project_dir}/Assets/DeviceIcons"
 [[ -d "${device_icons}" ]] && cp -R "${device_icons}" "${bundle}/Contents/Resources/DeviceIcons"
 
 python3 - "${bundle}/Contents/Info.plist" <<'PY'
-import plistlib, sys
+import os, plistlib, sys
 p = {
     # Keep in sync with Preferences.bundleIdentifier.
     'CFBundleIdentifier': 'io.github.caigg188.batteryharbor',
@@ -137,8 +137,8 @@ p = {
     'CFBundleDisplayName': 'BatteryHarbor',
     'CFBundleExecutable': 'BatteryHarbor',
     'CFBundlePackageType': 'APPL',
-    'CFBundleShortVersionString': '0.9.1',
-    'CFBundleVersion': '29',
+    'CFBundleShortVersionString': os.environ.get('BATTERYHARBOR_VERSION', '0.9.1'),
+    'CFBundleVersion': os.environ.get('BATTERYHARBOR_BUILD', '29'),
     'LSMinimumSystemVersion': '14.0',
     'LSUIElement': True,
     'CFBundleIconFile': 'AppIcon',
