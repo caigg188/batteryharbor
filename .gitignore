@@ -2,7 +2,7 @@
 # Python 字节码：scripts/ 是工具，不是包，本地跑一次就会生成
 __pycache__
 *.pyc
-# 目录条目不带尾斜杠：这些路径在项目里是符号链接，指向 /Volumes/MacData 上的中间产物
+# 目录条目不带尾斜杠：这些路径在项目里是符号链接，指向外部磁盘上的中间产物
 /release
 /build.noindex
 *.noindex
@@ -15,13 +15,73 @@ backup
 design/brand/icons
 design/brand/hero
 design/brand/preview
+design/brand/lang
+design/brand/glyphs
+design/brand/final/berth-harborblue-1024.png
 design/panel-options
 design/main-window-options
 design/hero-options
 design/brand/final/AppIcon.iconset
 design/brand/tools/render
 design/brand/tools/compare
+design/brand/tools/board
+design/brand/tools/inapp
 design/brand/final/AppIcon.icns
 /design/settings-options
 /design/wallpaper-directions
 /design/update-options
+
+# Local-only agent/worktree data and marketing drafts (never part of the repository)
+.agents
+docs/promotion
+design/website-options
+
+# Generated documentation assets kept outside the repository
+docs/assets/main-window.png
+docs/assets/bolt-insitu.mp4
+docs/assets/social-preview.png
+docs/assets/settings-notifications-dark.png
+docs/assets/settings-notifications-denied.png
+docs/assets/status-after-list.png
+docs/assets/status-after-panel.png
+
+# Secrets and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.ed25519
+*.ppk
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+
+# Xcode / SwiftPM local state
+DerivedData
+.swiftpm
+xcuserdata
+*.xcuserstate
+*.dSYM
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# OS and editor junk
+.AppleDouble
+._*
+Thumbs.db
+.idea
+.fleet
+node_modules

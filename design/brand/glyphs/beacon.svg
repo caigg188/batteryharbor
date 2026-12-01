@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
-  <!-- Beacon: solid battery tower, lantern room, two signal dashes -->
-  <path d="M13.4 31 L15.4 13 H20.6 L22.6 31 Z" fill="#000"/>
-  <rect x="12.6" y="7.2" width="10.8" height="5.6" rx="1.4" fill="#000"/>
-  <path d="M10.8 6.6 H25.2" stroke="#000" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M24.2 8.8 H30.4 M24.2 12 H28.8" stroke="#000" stroke-width="2.2" stroke-linecap="round"/>
-</svg>

@@ -183,7 +183,7 @@ App 图标与主题色无关：它只使用纸白底与近黑字形，放到浅�
 
 - **15.5 × 8.5pt 的可见墨迹**（画布 18pt），template image：系统只取 alpha，浅色/深色自动着色，不需要两套资源。
 - 结构：横向电池轮廓 + 右端端子 + 下半部实心海面带波浪顶边。线宽 1.4pt。18pt 下船会糊成一个点，因此菜单栏版本省略船，只保留电池与海面。
-- 设计稿：`design/brand/icons/menubar/menu-plain-72.png`（上线稿）与 `menu-boat-72.png`（带船对照）；`menu-proof.png` 含浅色/深色 2× 实际尺寸。
+- 设计稿：`design/brand/icons/menubar/menu-plain-72.png`（上线稿）与 `menu-boat-72.png`（带船对照）；`menu-proof.png` 含浅色/深色 2× 实际尺寸。这些是本地设计源，不随仓库分发，可由 `menubar.swift` 重新生成。
 - 类别图标在菜单栏里不使用彩色版本。
 
 ### 设备类别
@@ -219,7 +219,7 @@ swift design/brand/tools/menubar.swift design/brand/icons/menubar
 cp design/brand/icons/menubar/menu-plain-72.png Assets/MenuBarIcon.png
 
 # README 截图（在图形会话中；加 --offscreen 可脱离窗口渲染，滑块与玻璃改用静态绘制）
-# $APP --snapshot-demo docs/assets/main-window.png --scene full --size 1000x800
+# $APP --snapshot-demo /tmp/batteryharbor-main-window.png --scene full --size 1000x800
 # $APP --snapshot-panel-demo docs/assets/status-panel.png
 # $APP --theme lagoon --layout cards --snapshot-demo docs/assets/main-window-cards.png --section devices
 # $APP --snapshot-demo docs/assets/appearance.png --section appearance --size 1000x820
@@ -242,7 +242,7 @@ sips -z 520 1600 hero/harborblue-mono.png --out ../../docs/assets/hero.png
 - 三个方向（Beacon / Berth / Tide）与取舍见 `design/brand/BRIEF.md`。
 - 2026-11 的单色改版：先用 `codex/gpt-image-2` 出了四个方向（实心电池 + 港湾水面/帆船、舷窗帆船、灯塔电池、泊位口），再用 `qwen-image-3.0-pro` 与 `wan2.7-image-pro` 复刻「电池 + 水面 + 帆船」。
 - 定稿以参考图 `design/brand/final/reference-2026-11.png` 为准：**描边电池 + 实心海面 + 双帆小船**（属于 qwen / wan 的线框家族，而不是 GPT 的实心剪影）。
-- 定稿用矢量重画（`appicon.swift` 的 `vectorIcon`），每个尺寸独立渲染：64px 及以上保留小船，32 / 16px 省略；菜单栏 18pt 同样省略小船。生成稿只用于方向对比，留在 `design/brand/icons/`。
+- 定稿用矢量重画（`appicon.swift` 的 `vectorIcon`），每个尺寸独立渲染：64px 及以上保留小船，32 / 16px 省略；菜单栏 18pt 同样省略小船。生成稿只用于方向对比，留在本地 `design/brand/icons/`（不随仓库分发）。
 
 ## 参考
 

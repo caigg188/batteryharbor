@@ -121,7 +121,7 @@ python3 scripts/update_update_manifest.py \
   --tag "v$VERSION-preview" \
   --notes-title "本次更新标题" \
   --note "第一条亮点" --note "第二条亮点" \
-  --private-key "/Volumes/MacData/Development/AgentArtifacts/batteryharbor/work/update-keys/preview.ed25519"
+  --private-key "/secure/path/preview.ed25519"
 ```
 
 确认：
