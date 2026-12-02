@@ -271,6 +271,47 @@ PMO HUB 使用同一通道还可做改键、灯光等控制，但本项目只实
 - 没有 `0x1812` HID GATT、`0x2B18` / `0x2BED` 充电状态或厂商控制服务
 - 因此蓝牙侧只能读电量；改键、灯光等配置走 PMO HUB / VIA 的有线 USB 或 2.4G 通道
 
+### 3.12 AirPods / Beats 的 BLE 邻近广播（仅代码）
+
+AirPods 在不连接时仍会广播 Apple 厂商数据（company ID `4C 00`），其中包含左右耳与充电盒电量，以及逐组件充电位。应用被动监听这些广播，不建立连接，因此不会和系统音频链路竞争。
+
+| 报文 | 长度 | 关键字节 |
+| --- | --- | --- |
+| open | 29 字节，`[2]=0x07` | `[5..6]` 型号（小端）；`[7]` 高半字节 bit `0x02` 为翻转位，低半字节 `5` = 双耳在盒 / `1` = 至少一只在外；`[14]` / `[15]` 左右耳，`[16]` 充电盒 |
+| close | 25 字节，`[2]=0x12` | `[4]` 耳状态：`0x2E` 双耳在盒、`0x2C` 左耳在外、`0x26` 右耳在外、`0x24` 双耳在外；`[12]` 充电盒、`[13]` 左耳、`[14]` 右耳 |
+
+电量字节：`0xFF` = 未知；bit7 = 充电；低 7 位 = 百分比。翻转位为 0 时左右字节互换。未知或大于 100 的值按未知处理，不猜。AirPods Max、Beats Solo / Studio Pro 等头戴型号只有一组电量，按单值显示，不拆成左右耳。
+
+归属校验：广播按设备名匹配，且只接受 `system_profiler` 已列出的 Apple 音频名称；邻居的 AirPods 广播同样的报文也不会被采纳。读数 15 分钟内有效；超过 15 分钟仍保留 7 天，标注「上次读数」而不是假装实时。个人设备（iPhone / iPad / Watch / Mac）即使被系统保持连接，也不会进入蓝牙外设列表。
+
+协议事实参考 [AirBattery](https://github.com/lihaoyun6/AirBattery)（AGPL-3.0）与 ibattery-mcp 的公开说明；本实现按报文重写，未复制其代码。
+
+### 3.13 iPhone / iPad / Watch 的个人设备路径（仅代码）
+
+个人设备不走外设白名单，而是按设备类型走独立路径。归属校验有两层：`system_profiler` 必须已经把设备列为个人设备（名称归一化后匹配），BLE 连接后再读 Device Information `0x180A / 0x2A24`（Model）确认不是 Watch / Mac / HomePod。陌生 iPhone 即使广播同样的报文，也不在允许列表里。
+
+**iPhone / iPad（BLE）**
+
+- 广播：Apple 厂商数据 `4C 00`，消息类型 `0x10`（iPhone）或 `0x0C`（蜂窝 iPad）。报文本身不带电量，只作为「附近」信号；macOS 已经保持连接的设备也会从 `retrieveConnectedPeripherals` 进入同一白名单。
+- 连接后读 Battery Service `0x180F`：Battery Level `0x2A19` 为 1 字节百分比；Battery Time Status `0x2BEE` 可给出充电位与剩余时间。没有 `0x180F` 的设备立即断开，不保留空行。
+- 只接受 `system_profiler` 已列出的 phone / tablet 目标；读数保留 24 小时，超过 5 分钟标注「暂无新读数」，断链后标注「上次读数」。
+
+**iPhone / iPad（USB / Wi-Fi）与 Apple Watch**
+
+内置的可选 libimobiledevice 以独立进程调用，不链接进应用：
+
+| 命令 | 用途 |
+| --- | --- |
+| `idevice_id -l` / `idevice_id -n` | 列出 USB / 已配对 Wi-Fi 设备的 UDID |
+| `ideviceinfo -u <udid>` | 读 `DeviceName` / `ProductType` / `DeviceClass` |
+| `ideviceinfo -u <udid> -q com.apple.mobile.battery` | 读 `BatteryCurrentCapacity` / `BatteryIsCharging` |
+| `wificonnection -u <udid> true` | 让 USB 设备记住 Wi-Fi 链路；每个会话成功一次即可 |
+| `comptest <udid>` | 经 iPhone 的 companion-proxy 读配对 Watch 的 `ProductType` / 电量 / 充电位 |
+
+USB 优先于 Wi-Fi；同一设备同时被 BLE 和 USB 读到时合并为一行，优先新鲜读数，其次 USB / Wi-Fi（带充电状态），再按时间。`comptest` 每 5 分钟最多执行一次；两次之间的轮询沿用上一次 Watch 读数，避免在「已连接」和「上次读数」之间闪烁。任何来源的读数中断后保留 24 小时。
+
+组件来源与许可证见 `Sources/BatteryHarbor/Resources/libimobiledevice/NOTICE-BatteryHarbor.md`。
+
 ---
 
 ## 4. 开源项目与资料索引（按用途）
@@ -288,6 +329,9 @@ PMO HUB 使用同一通道还可做改键、灯光等控制，但本项目只实
 | [libratbag/libratbag](https://github.com/libratbag/libratbag) | C | 多品牌鼠标配置 | 后续 DPI / 按键 / 灯效参考 | 未核实 |
 | [torvalds/linux hid-logitech-hidpp.c](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c) | C | 罗技内核驱动 | 电池状态机、错误处理 | GPL-2.0 |
 | [Sapd/HeadsetControl](https://github.com/Sapd/HeadsetControl) | C++ | 耳机控制 | SteelSeries 耳机侧协议 | 未核实 |
+| [lihaoyun6/AirBattery](https://github.com/lihaoyun6/AirBattery) | Swift | AirPods / Beats 电量 | BLE 邻近广播的报文布局、翻转位与耳状态语义（按报文重写，未复制代码）；内置 libimobiledevice 通用二进制的来源 | AGPL-3.0 |
+| [libimobiledevice](https://github.com/libimobiledevice/libimobiledevice) | C | iOS 设备通信 | `idevice_id` / `ideviceinfo` / `wificonnection` 与运行库（未修改，独立进程调用） | LGPL-2.1-or-later |
+| [nikias/comptest](https://gist.github.com/nikias/ebc6e975dc908f3741af0f789c5b1088) | C | Watch companion-proxy 探测 | 读取配对 Watch 的型号、电量与充电位 | 见 gist |
 | [tzzs/peri-pilot](https://tzzs.github.io/projects/peri-pilot/) | 未知 | Windows 电量托盘 | 仅确认它支持 `320F:5088`，仓库不公开 | — |
 
 > **许可证提醒**：本项目的协议实现全部是按公开报文重写的，没有直接搬运上述代码。

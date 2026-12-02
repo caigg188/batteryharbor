@@ -80,7 +80,7 @@ final class BatteryRuntimeStoreTests: XCTestCase {
         let json = #"{"SPBluetoothDataType":[{"device_connected":[{"Test Buds":{"device_address":"test-address","device_batteryLevelLeft":"80%","device_batteryLevelRight":"60%","device_batteryLevelCase":"2%"}}]}]}"#
         var row = try XCTUnwrap(AppleBatteryScanner.parse(Data(json.utf8)).first)
         XCTAssertEqual(row.percent, 2)
-        XCTAssertEqual(row.earbuds, EarbudLevels(left: 80, right: 60))
+        XCTAssertEqual(row.earbuds, EarbudLevels(left: 80, right: 60, caseLevel: 2))
         let tracker = BatteryRuntimeStore(defaults: RuntimeDefaults())
         let origin = Date().addingTimeInterval(-3600)
         func feed(_ tick: Int, left: Int?, right: Int?) -> DeviceRuntime? {

@@ -53,7 +53,8 @@ Three shortcuts:
 **Batteries**
 
 - **2.4 GHz peripherals** — enumerates USB HID receivers and matches a protocol by VID/PID, interface number, Usage Page and report-descriptor shape. Read-only queries only.
-- **Bluetooth peripherals** — BLE Battery Service `0x180F / 0x2A19`; left / right / case levels for AirPods and Beats come from `system_profiler`. Shown, never mapped.
+- **Bluetooth peripherals** — BLE Battery Service `0x180F / 0x2A19`; left / right / case levels for AirPods and Beats come from `system_profiler`, and their BLE proximity advertisements add levels plus per-bud / case charging while disconnected or in a closed case (live for 15 minutes, then labelled "last reading" for 7 days). Advertisements are accepted only from names already paired with this Mac, so a neighbour's AirPods never appear. Personal devices (iPhone / iPad / Watch / Mac) never enter the Bluetooth accessory list. Shown, never mapped.
+- **Apple personal devices** — an iPhone or iPad this Mac already knows can expose its Battery Service over BLE while nearby; over USB or the paired Wi-Fi link the bundled libimobiledevice reads its level and charging state. Apple Watch is read through its paired iPhone's companion proxy. A dropped link keeps the last reading for 24 hours, labelled "last reading". No extra install is needed; the first USB connection needs "Trust" on the iPhone.
 - **Estimated runtime** — the menu panel, device list and cards show remaining connected-use hours. Supported Bluetooth devices supply their own estimate. Other devices learn locally from recent discharge. Estimates appear once enough evidence is available and are hidden while offline or charging. The left and right earbuds learn independently. The case keeps its own percentage.
 - **System battery mapping** — each 2.4 GHz row carries a status badge; the context menu toggles it, publishing the reading to the macOS accessory power list.
 - **Low-battery notifications** — when a device drops below the charge-reminder threshold, BatteryHarbor sends a local notification through Notification Center. Toggle it, inspect permission and send a test notification under General → System Notifications. Each device is reminded at most once every 24 hours.
@@ -345,7 +346,7 @@ When a device is not recognised, `--probe decide` output can go straight into an
 
 ### Local debugging (output is not shareable)
 
-These still work locally. **Do not paste the output of `--dump`, `--hid` (including `--hid --descriptors`), `--ble`, `--probe`, `--ddc` or `BB_DEBUG` into a public report** — it can contain full device information, identifiers, descriptors or raw frames.
+These still work locally. **Do not paste the output of `--dump`, `--hid` (including `--hid --descriptors`), `--ble`, `--apple`, `--idevice`, `--probe`, `--ddc` or `BB_DEBUG` into a public report** — it can contain full device information, identifiers, descriptors or raw frames.
 
 ```sh
 "$APP" --version                  # version
@@ -353,6 +354,8 @@ These still work locally. **Do not paste the output of `--dump`, `--hid` (includ
 "$APP" --hid                      # enumerate HID interfaces and recognition results
 "$APP" --hid --descriptors        # also print the full HID report descriptors
 "$APP" --ble 8                    # list GATT services and readable characteristics of connected BLE devices
+"$APP" --apple                    # parse system_profiler only: Apple rows, audio allowlist, hidden personal devices
+"$APP" --idevice                  # run one USB / Wi-Fi / Watch poll and print the parsed readings
 "$APP" --keychron                 # Keychron Link receiver, read-only
 "$APP" --pmo                      # PMO80 2.4 GHz receiver battery probe
 "$APP" --ddc                      # displays, DDC channels and IORegistry details
@@ -371,6 +374,9 @@ To watch raw HID frames locally: `BB_DEBUG=1 "$APP" --dump 5 2>hid.log`. Current
 - **DDC only uses the Apple Silicon display stack** — `IOAVService`, a private SPI routed through `DCPAVServiceProxy`. On Intel Macs batteries and Bluetooth work normally and display control is unavailable with a reason. A future macOS may remove the SPI; the app will then say so rather than fail silently.
 - **macOS 14 has not been run on hardware.** Both Mach-O slices target 14.0 and CI covers macOS 15 and 26, but 14.0 is only covered by the deployment target and the weak-linking gate.
 - **Bluetooth is read-only** — it does not participate in system battery mapping and does not fake a charging state.
+- **The iPhone / iPad Bluetooth path depends on system-known devices and advertisements** — only personal devices already listed by `system_profiler` are connected; if the device is not advertising or not nearby, the last reading stays and nothing is guessed.
+- **USB / Wi-Fi / Watch reads require the device to trust this Mac** — the first USB connection needs "Trust" on the iPhone; the Watch is read through its paired iPhone, so it cannot refresh while that iPhone is away from both USB and Wi-Fi.
+- **libimobiledevice is an optional bundled component** — about 12 MB, LGPL-2.1-or-later. Without it, only the USB / Wi-Fi / Watch path is unavailable; everything else keeps working.
 - **The Keychron K3 Max only reports battery over BLE** — its 2.4 GHz receiver confirms the link, but the stock firmware has no battery report.
 - **Low-battery notifications depend on the refresh interval and a running app** — BatteryHarbor stops monitoring after you quit; 2.4 GHz alerts can lag by one automatic refresh cycle, and Notification or Focus settings can suppress them.
 - **Disconnect Bluetooth before testing 2.4 GHz** — while the same device keeps a Bluetooth link, the vendor channel often answers with error frames only.

@@ -104,6 +104,13 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     private let lock = NSLock()
     private var rows: [BluetoothRow] = []
     private var managerState: CBManagerState?
+    /// Names of devices the Mac knows (paired/connected according to `system_profiler`).
+    /// `retrieveConnectedPeripherals` is system-wide: it also returns phones and other
+    /// devices macOS keeps connected for Continuity. Until this allowlist is resolved we
+    /// accept any non-personal device; once it is, a new peripheral must be known or have
+    /// been read successfully before it is adopted.
+    private var knownNames: Set<String> = []
+    private var knownNamesResolved = false
 
     /// Reading the permission does not instantiate a CBCentralManager or request an alert.
     public var scanState: BluetoothScanState {
@@ -131,7 +138,86 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
         if let stored = UserDefaults.standard.dictionary(forKey: Preferences.bluetoothKey) as? [String: [String: Any]] {
             cache = stored
         }
+        purgePersonalCache()  // Older builds cached phones returned by the system-wide API.
         publish()  // Seed offline cache rows without creating a manager or opening Bluetooth.
+    }
+
+    /// Replaces the `system_profiler` allowlist. Passing `nil` means the source could not be
+    /// read this round (keep the previous policy); an empty set is a resolved "no known
+    /// devices". Main-queue entry point, like `start()` / `refresh()`.
+    public func updateKnownNames(_ names: Set<String>?) {
+        guard let names else { return }
+        let normalized = Set(names.map(AppleDeviceClassifier.normalizedName).filter { !$0.isEmpty })
+        guard normalized != knownNames || !knownNamesResolved else { return }
+        knownNames = normalized
+        knownNamesResolved = true
+        purgePersonalCache()
+        dropDisallowedPeripherals()
+        publish()
+    }
+
+    /// The ownership policy shared by the live-link path and the cached-row path.
+    /// Internal so the phantom-device rules can be tested without a Bluetooth radio.
+    static func isAllowed(name: String?, knownNames: Set<String>, resolved: Bool,
+                          cached: Bool, linked: Bool, hasReading: Bool = false) -> Bool {
+        if let name, AppleDeviceClassifier.isPersonalDeviceName(name) { return false }
+        guard let name, !name.isEmpty else { return false }
+        if !resolved { return true }
+        // `system_profiler` answered but listed nothing: do not hide every accessory just
+        // because the paired list is empty (some Macs report no devices in this section).
+        if knownNames.isEmpty { return true }
+        if knownNames.contains(AppleDeviceClassifier.normalizedName(name)) { return true }
+        // A device this app has already read a battery from is ours, even if the profiler no
+        // longer lists it (e.g. a BLE keyboard that macOS does not keep in its paired list).
+        // Without this, a real accessory would vanish the moment it reconnects.
+        if cached && hasReading { return true }
+        // An offline cached row is useful history even if the device is not paired now.
+        // A new live link, however, must be known or previously read; that is the gate that
+        // keeps a system-connected stranger's device out of the list.
+        return cached && !linked
+    }
+
+    private static func hasBatteryReading(_ entry: [String: Any]?) -> Bool {
+        guard let percent = (entry?["percent"] as? NSNumber)?.intValue else { return false }
+        return (0...100).contains(percent)
+    }
+
+    private func isAllowed(_ peripheral: CBPeripheral, identity: String) -> Bool {
+        let cached = cache[identity]
+        let cachedName = cached?["name"] as? String
+        if let cachedName, AppleDeviceClassifier.isPersonalDeviceName(cachedName) { return false }
+        return Self.isAllowed(name: peripheral.name ?? cachedName, knownNames: knownNames,
+                              resolved: knownNamesResolved, cached: cached != nil, linked: true,
+                              hasReading: Self.hasBatteryReading(cached))
+    }
+
+    private func isAllowedCached(identity: String, name: String?) -> Bool {
+        Self.isAllowed(name: name, knownNames: knownNames, resolved: knownNamesResolved,
+                       cached: true, linked: false)
+    }
+
+    /// Drops cached rows for phones/watches/Macs that older builds adopted through the
+    /// system-wide connected-peripheral API. Cached accessory rows are kept so offline
+    /// devices still show their last reading.
+    private func purgePersonalCache() {
+        lock.lock()
+        let before = cache.count
+        cache = cache.filter { entry in
+            guard let name = entry.value["name"] as? String else { return true }
+            return !AppleDeviceClassifier.isPersonalDeviceName(name)
+        }
+        let changed = cache.count != before
+        lock.unlock()
+        if changed { persist() }
+    }
+
+    private func dropDisallowedPeripherals() {
+        for (identifier, peripheral) in peripherals {
+            let identity = "bt:" + identifier.uuidString
+            guard !isAllowed(peripheral, identity: identity) else { continue }
+            central?.cancelPeripheralConnection(peripheral)
+            forgetConnection(identifier)
+        }
     }
 
     /// Created on first use: a screenshot or a preference-only launch must not touch Bluetooth.
@@ -198,7 +284,9 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
             && peripherals[peripheral.identifier] === peripheral && peripheral.state == .connected
     }
 
-    public func refresh() {
+    /// `force` bypasses the one-minute read cadence, for a user-initiated refresh. It does
+    /// not change which devices are eligible; the ownership allowlist still applies.
+    public func refresh(force: Bool = false) {
         let central = ensureCentral()
         let authorization = CBManager.authorization
         if authorization == .denied || authorization == .restricted {
@@ -209,12 +297,19 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
         guard authorization == .allowedAlways, central.state == .poweredOn else { return }
         let connected = central.retrieveConnectedPeripherals(withServices: [service])
         let now = Date().timeIntervalSince1970
+        // `retrieveConnectedPeripherals` is system-wide, so it can include a phone or tablet
+        // that macOS connected for Continuity. Drop those (and anything not in the paired
+        // allowlist) before touching a link, so the app never adopts a stranger's device.
+        dropDisallowedPeripherals()
         for peripheral in connected {
+            let identity = "bt:" + peripheral.identifier.uuidString
+            guard isAllowed(peripheral, identity: identity) else { continue }
             if let known = peripherals[peripheral.identifier] {
                 // Already ours: re-read on the poll cadence instead of waiting for a notification
                 // that some devices never send.
                 if known.state != .disconnected {
-                    if known.state == .connected, now - (lastRead[peripheral.identifier] ?? 0) >= Self.readInterval {
+                    if known.state == .connected,
+                       force || now - (lastRead[peripheral.identifier] ?? 0) >= Self.readInterval {
                         readBattery(known)
                     }
                     continue
@@ -246,11 +341,16 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 
     private func publish() {
         let now = Date().timeIntervalSince1970
-        let linked = Dictionary(uniqueKeysWithValues: peripherals.values.filter { isCurrent($0) }.map {
+        let linked = Dictionary(uniqueKeysWithValues: peripherals.values.filter { peripheral in
+            let identity = "bt:" + peripheral.identifier.uuidString
+            return isCurrent(peripheral) && isAllowed(peripheral, identity: identity)
+        }.map {
             ("bt:" + $0.identifier.uuidString, $0)
         })
         lock.lock()
-        let entries = cache
+        let entries = cache.filter { entry in
+            isAllowedCached(identity: entry.key, name: entry.value["name"] as? String)
+        }
         lock.unlock()
         var result: [BluetoothRow] = []
         for identity in Set(entries.keys).union(linked.keys) {
@@ -485,10 +585,23 @@ extension BluetoothBattery: CBPeripheralDelegate {
             persist()
             publish()
         } else if characteristic.uuid == model {
-            if let text = String(data: value, encoding: .utf8), !text.isEmpty, (entry["name"] as? String)?.isEmpty ?? true {
-                entry["name"] = text
-                lock.lock(); cache[identity] = entry; lock.unlock()
-                publish()
+            if let text = String(data: value, encoding: .utf8), !text.isEmpty {
+                // A custom-named phone can slip past the name filter. Its Device Information
+                // model (`iPhone16,2`, `Watch7,4`, …) is the second gate: remove the cache
+                // row and drop the link instead of publishing a personal device.
+                if AppleDeviceClassifier.isPersonalDeviceName(text) {
+                    lock.lock(); cache.removeValue(forKey: identity); lock.unlock()
+                    persist()
+                    forgetConnection(peripheral.identifier)
+                    central?.cancelPeripheralConnection(peripheral)
+                    publish()
+                    return
+                }
+                if (entry["name"] as? String)?.isEmpty ?? true {
+                    entry["name"] = text
+                    lock.lock(); cache[identity] = entry; lock.unlock()
+                    publish()
+                }
             }
         }
     }

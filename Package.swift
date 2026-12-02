@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .target(name: "BatteryHarborCore", path: "Sources/BatteryHarborCore"),
         .executableTarget(name: "BatteryHarbor", dependencies: ["BatteryHarborCore"], path: "Sources/BatteryHarbor",
+                      exclude: ["Resources/libimobiledevice"],
                       resources: [.copy("Resources/Wallpapers")]),
         .testTarget(name: "BatteryHarborTests", dependencies: ["BatteryHarborCore", "BatteryHarbor"], path: "tests/BatteryHarborTests", exclude: ["Fixtures"]),
     ]

@@ -29,7 +29,8 @@
 | 链路 | 电量 | 充电状态 | 在线状态 | 备注 |
 | --- | --- | --- | --- | --- |
 | 2.4G（USB 接收器） | 取决于厂商协议 | 多数能读，Razer / Endgame / VAXEE / Nordic 不报 | 少数协议能直接问 | 接收器插着 ≠ 外设在线 |
-| 蓝牙（BLE） | 有标准 Battery Service 就能读 | 不读，只展示电量 | 以系统连接状态为准 | 不参与系统电量映射 |
+| 蓝牙（BLE） | 有标准 Battery Service 就能读；已配对的 AirPods / Beats 另从邻近广播读取；本机已知的 iPhone / iPad 可读 Battery Service | AirPods / Beats 可读逐耳 / 盒充电位；iPhone / iPad 的 BLE 路径在暴露 `0x2BEE` 时可读充电状态；其它不读 | 以系统连接状态为准；AirPods 未连接时以广播新鲜度为准；个人设备保留上次读数 | 广播只接受本机已配对名称；个人设备另做名称 + 型号双重归属校验；不参与系统电量映射 |
+| USB / Wi-Fi（libimobiledevice） | iPhone / iPad 电量；Apple Watch 经配对 iPhone 读取 | iPhone / iPad 可读充电状态；Watch 可读充电位 | 以 usbmuxd 能否发现设备为准 | 需设备已信任本机；Watch 需要配对 iPhone 在线 |
 | 显示器（DDC/CI） | 不适用 | 不适用 | 以通道是否可用为准 | 只做亮度 / 音量，仅 Apple Silicon |
 
 充电状态读不到时，界面**不显示**任何充电图标——「未知」不会被写成「未充电」。
@@ -59,6 +60,10 @@
 | 小米蓝牙语音遥控器 | `0x180F / 0x2A19` | ✅ 电量 77%，归类为「遥控器」 | — | 开发机 |
 
 蓝牙走通用路径，不需要设备表记录：只要设备暴露标准 Battery Service 就能读。
+
+AirPods / Beats 不走 GATT：电量与充电位来自 BLE 邻近广播（`0x07` / `0x12` 报文），并用 `system_profiler` 的已配对名称做归属校验。广播读数 15 分钟内算实时，之后 7 天内保留为「上次读数」，不会因为盒盖合上就消失。该路径目前是 ⚪ 仅代码 + 合成帧测试，尚未在真机 AirPods 上复核；协议细节见 [PROTOCOL-REFERENCE §3.12](PROTOCOL-REFERENCE.md#312-airpods--beats-的-ble-邻近广播仅代码)。
+
+iPhone / iPad / Watch 是另一条路径：iPhone / iPad 在 `system_profiler` 已列出，且广播 Apple 个人热点报文（`0x10` / `0x0C`）或 macOS 已保持连接时，应用才连接并读取标准 Battery Service；USB 或同一 Wi-Fi 下则用内置 libimobiledevice 读取 `com.apple.mobile.battery`，Apple Watch 经配对 iPhone 的 companion-proxy 读取。该路径同为 ⚪ 仅代码 + 合成测试，尚未在真机 iPhone / Watch 上复核；协议细节见 [PROTOCOL-REFERENCE §3.13](PROTOCOL-REFERENCE.md#313-iphone--ipad--watch-的个人设备路径仅代码)。
 
 ### 3.3 显示器（DDC/CI）
 
@@ -103,7 +108,8 @@
 | 2.4G 手柄与飞行摇杆 | ❌ 未覆盖 | 协议未调研 |
 | BT Classic 键鼠 | ❌ 未覆盖 | 不走 GATT，读不到 Battery Service |
 | 不暴露 `0x180F` 的 BLE 游戏外设 | ❌ 未覆盖 | 没有标准电量特征 |
-| 已配对但未连接的 BLE 设备 | ❌ 读不到 | 系统不给未连接设备开 GATT |
+| 已配对但未连接的 BLE 设备 | ❌ 读不到（AirPods / Beats、本机已知的 iPhone / iPad 例外） | 系统不给未连接设备开 GATT；AirPods 可从邻近广播读到电量与充电位，iPhone / iPad 在广播个人热点报文时可连接读取 Battery Service |
+| iPhone / iPad / Watch 未信任本机或不在 USB / Wi-Fi 链路 | ⚠️ 读不到 | libimobiledevice 需要设备已信任本机；Watch 经配对 iPhone 读取 |
 | 保持蓝牙连接的 2.4G 设备 | ⚠️ 假阴性 | 厂商通道常只回错误帧，**测 2.4G 前先断蓝牙** |
 | 外设自动休眠 | ⚠️ 读不到 | 没应答不等于已断开；保留最后一次读数 |
 | Intel Mac 上的 DDC | ❌ 不可用 | 只用 Apple Silicon 的 `IOAVService` 路由 |

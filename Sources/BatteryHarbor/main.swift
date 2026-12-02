@@ -564,6 +564,14 @@ if arguments.contains("--receiver-support") {
     exit(ReceiverSupportCommand.run(operands.first == "--receiver-support" ? Array(operands.dropFirst()) : [],
                                     appVersion: appVersion))
 }
+if arguments.contains("--idevice") {
+    // One USB / Wi-Fi / Watch poll through libimobiledevice. Read-only.
+    exit(AppleIDeviceProbeCommand.run())
+}
+if arguments.contains("--apple") {
+    // Apple-device diagnostics: parses system_profiler only; never opens Bluetooth.
+    exit(AppleProbeCommand.run())
+}
 if arguments.contains("--probe") {
     // Device-table diagnostics. Read-only: enumerates HID, opens nothing, sends no frames.
     let index = arguments.firstIndex(of: "--probe").map { $0 + 1 }

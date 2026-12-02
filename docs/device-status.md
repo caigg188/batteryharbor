@@ -44,7 +44,7 @@ UI 里设备副标题**不是结构化字段**，而是由好几处各自拼字�
 - **行式列表**（`HarborDeviceRow`，主窗口默认布局）**从不显示**充电状态，只有电量百分比 + 状态行。
 - **卡片布局**（`HarborDeviceCard:378`）只在 `batteryDetail == nil && offline == nil` 时才把 `chargeText` 当兜底显示。
 - **菜单栏面板**（`StatusPanel.updateLine`）只显示"更新时间 / 离线文案"，**没有充电状态**。
-- **蓝牙设备永不显示充电**：BLE 只读 `0x2A19`（电量百分比），没有读 `0x2B18`（Battery Level Status，含 charging 位）；蓝牙行构造里 `charging` 默认 false（`BluetoothBattery.swift`），`chargeText` 又用 `percent == 100` 猜"已充满"。
+- **普通蓝牙设备不显示充电**：BLE 只读 `0x2A19`（电量百分比），没有读 `0x2B18`（Battery Level Status，含 charging 位）；蓝牙行构造里 `charging` 默认 false（`BluetoothBattery.swift`），`chargeText` 又用 `percent == 100` 猜"已充满"。**例外**：AirPods / Beats 从 BLE 邻近广播读取逐耳 / 盒充电位（`AppleBattery.swift`）；iPhone / iPad 经 USB / Wi-Fi、Watch 经配对 iPhone 也能读到充电状态，但当前行式列表同样只在卡片兜底显示。
 
 ### 1.4 "最近更新时间"有三套口径
 
@@ -84,11 +84,13 @@ UI 里设备副标题**不是结构化字段**，而是由好几处各自拼字�
 | **Nordic 0x1915** | ✅ | **❌** | **❌** | — | |
 | **标准 HID 电量字段** | ✅ | **❌** | **❌** | — | 只解 Battery Strength，不含状态位 |
 | **蓝牙 (0x2A19)** | ✅ | **❌** | **❌** | — | 没读 0x2B18 |
-| **AirPods (system_profiler)** | ✅（左右+仓） | **❌** | **❌** | — | 文本 detail |
+| **AirPods (system_profiler + 邻近广播)** | ✅（左右+仓） | ✅（广播，逐耳 / 盒） | **❌** | — | 文本 detail；未连接时靠广播 |
+| **iPhone / iPad（BLE / USB / Wi-Fi）** | ✅ | ✅（USB / Wi-Fi；BLE 暴露 `0x2BEE` 时） | — | — | 个人设备独立路径，保留上次读数 |
+| **Apple Watch（经配对 iPhone）** | ✅ | ✅（`comptest`） | — | — | 需配对 iPhone 在 USB / Wi-Fi 链路 |
 
 **三条硬伤：**
 
-1. **7 个来源完全不报充电**（Razer、Endgame、VAXEE、Nordic、标准 HID、蓝牙、AirPods）。对它们，UI 只能把 `charging=false` 当成"未充电"，这是**错误的断言而不是未知**。用户看到"未充电"会以为鼠标确实没在充，但其实只是我们没读到。
+1. **7 个来源完全不报充电**（Razer、Endgame、VAXEE、Nordic、标准 HID、蓝牙、AirPods 的系统缓存值）。对它们，UI 只能把 `charging=false` 当成"未充电"，这是**错误的断言而不是未知**。用户看到"未充电"会以为鼠标确实没在充，但其实只是我们没读到。AirPods / Beats 的邻近广播已经能给出逐组件充电位，不再属于这一类。
 2. **`full` 的语义各家不一**：有的来自协议显式状态位（Logitech=3、QHW=2），有的是**推断**（`percent==100 && !charging`，分布在 10 处）。推断出来的 "已充满" 和协议直报的 "已充满" 被混为一谈。
 3. **`online` 只有一个协议有**（Compx），其它协议"设备没开机"只能靠查询超时/错误帧间接表达，落到 UI 全靠 `status` 字符串，比如 `BatteryEngine.swift:634` 硬编码 `"设备未开机或未切到 2.4G"`。
 
@@ -209,7 +211,7 @@ BLE 外设大多数支持 `0x2B18` Battery Level Status（bit0 = Battery Present
 - 读到 → `charging`/`full` 有值；
 - 没这个 characteristic → 保持 nil → UI "充电未知"。
 
-这能一次性让蓝牙设备（大量主流键盘鼠标耳机）也能显示充电状态，且**不伪造**：不支持就诚实显示未知。
+这能一次性让普通蓝牙设备（大量主流键盘鼠标）也能显示充电状态，且**不伪造**：不支持就诚实显示未知。AirPods / Beats 已由邻近广播覆盖（见 §1.3），不需要走 `0x2B18`。
 
 ### 4.6 展示层：状态信息分级，三处一致
 

@@ -128,6 +128,12 @@ wallpapers="${project_dir}/Sources/BatteryHarbor/Resources/Wallpapers"
 device_icons="${project_dir}/Assets/DeviceIcons"
 [[ -d "${device_icons}" ]] && cp -R "${device_icons}" "${bundle}/Contents/Resources/DeviceIcons"
 
+# Optional libimobiledevice helpers for iPhone/iPad over USB or Wi-Fi and Watch through
+# its paired iPhone. They live outside the executable so they can be omitted or replaced
+# without rebuilding the app; see the NOTICE in that folder.
+idevice_bundle="${project_dir}/Sources/BatteryHarbor/Resources/libimobiledevice"
+[[ -d "${idevice_bundle}" ]] && cp -R "${idevice_bundle}" "${bundle}/Contents/Resources/libimobiledevice"
+
 python3 - "${bundle}/Contents/Info.plist" <<'PY'
 import os, plistlib, sys
 p = {
@@ -170,6 +176,19 @@ fi
 signing_args=(--sign "${signing_identity}")
 if [[ "${signing_identity}" != '-' ]]; then
   signing_args+=(--keychain "${HOME}/Library/Keychains/login.keychain-db")
+fi
+# Nested helpers and dylibs are separate Mach-O files. Sign them with the same identity
+# before sealing the bundle so `codesign --verify --strict` and Gatekeeper see a coherent
+# nested code hierarchy. The upstream ad-hoc signatures are valid too, but re-signing keeps
+# one identity throughout a certificate build.
+if [[ -d "${bundle}/Contents/Resources/libimobiledevice" ]]; then
+  while IFS= read -r -d '' item; do
+    codesign --force "${signing_args[@]}" "${item}" >/dev/null
+  done < <(find "${bundle}/Contents/Resources/libimobiledevice/lib" -type f -name '*.dylib' -print0 2>/dev/null)
+  while IFS= read -r -d '' item; do
+    case "${item}" in *.c) continue ;; esac
+    codesign --force "${signing_args[@]}" "${item}" >/dev/null
+  done < <(find "${bundle}/Contents/Resources/libimobiledevice/bin" -type f -perm +111 -print0 2>/dev/null)
 fi
 codesign --force "${signing_args[@]}" --identifier io.github.caigg188.batteryharbor "${bundle}"
 codesign --verify --strict --verbose=2 "${bundle}"

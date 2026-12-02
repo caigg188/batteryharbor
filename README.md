@@ -53,7 +53,8 @@
 **电量**
 
 - **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 与报告描述符匹配协议，只发只读查询。
-- **蓝牙外设**：BLE Battery Service `0x180F / 0x2A19`；AirPods / Beats 的左 / 右 / 盒电量由 `system_profiler` 补齐。只展示，不映射。
+- **蓝牙外设**：BLE Battery Service `0x180F / 0x2A19`；AirPods / Beats 的左 / 右 / 盒电量由 `system_profiler` 补齐，未连接或盒盖合上后继续保留最近一次广播读数（15 分钟内算实时，7 天内标注「上次读数」）。广播只接受与本机已配对名称一致的设备，邻居的 AirPods 不会被收进来；iPhone / iPad / Watch / Mac 等个人设备不会进入蓝牙外设列表。只展示，不映射。
+- **Apple 个人设备**：本机已知的 iPhone / iPad 在附近时可通过 BLE Battery Service 读取电量；USB 连接或同一 Wi-Fi 下用内置 libimobiledevice 读取电量与充电状态。Apple Watch 经配对 iPhone 的 companion-proxy 读取。读数中断后保留 24 小时并标注「上次读数」。无需额外安装组件；首次 USB 连接需在 iPhone 上点「信任」。
 - **剩余续航预估**：菜单栏、设备列表和卡片显示「约 X 小时」。支持的蓝牙设备优先使用硬件估计，其余按本机近期连接时的耗电速度学习。样本不足、离线或正在充电时收起小时数。左右耳分别估算，充电盒电量独立显示。
 - **系统电量映射**：每台 2.4G 设备行尾一枚状态徽标，右键菜单切换，把读数发布到 macOS 配件电源列表。
 - **低电量自动提醒**：设备低于充电提醒阈值时通过 macOS 通知中心发送本地通知；可在「通用设置 → 系统通知」开关、查看权限并发送测试通知。同一设备默认每 24 小时最多提醒一次。
@@ -340,7 +341,7 @@ BatteryHarbor --probe explain --record compx.pulsar
 
 ### 本地调试（输出不可直接分享）
 
-以下命令仍可在本地使用。**不要把 `--dump`、`--hid`（含 `--hid --descriptors`）、`--ble`、`--probe`、`--ddc` 或 `BB_DEBUG` 的输出直接贴到公开报告中。** 它们可能包含全设备信息、标识符、描述符或原始帧。
+以下命令仍可在本地使用。**不要把 `--dump`、`--hid`（含 `--hid --descriptors`）、`--ble`、`--apple`、`--idevice`、`--probe`、`--ddc` 或 `BB_DEBUG` 的输出直接贴到公开报告中。** 它们可能包含全设备信息、标识符、描述符或原始帧。
 
 ```sh
 "$APP" --version                  # 版本
@@ -348,6 +349,8 @@ BatteryHarbor --probe explain --record compx.pulsar
 "$APP" --hid                      # 枚举 HID 接口与协议识别结果
 "$APP" --hid --descriptors        # 另打印完整 HID 报告描述符
 "$APP" --ble 8                    # 列出已连接 BLE 设备的 GATT 服务与可读特征
+"$APP" --apple                    # 只解析 system_profiler：Apple 设备、音频广播允许列表与被隐藏的个人设备
+"$APP" --idevice                  # 执行一次 USB / Wi-Fi / Watch 读取并打印解析结果
 "$APP" --keychron                 # Keychron Link 接收器只读诊断
 "$APP" --pmo                      # PMO80 2.4G 接收器电池探测
 "$APP" --ddc                      # 显示器、DDC 通道与 IORegistry 细节
@@ -366,6 +369,9 @@ BatteryHarbor --probe explain --record compx.pulsar
 - **DDC 只用 Apple Silicon 的显示栈**：走 `IOAVService` 私有 SPI 与 Apple Silicon 的 `DCPAVServiceProxy` 路由，Intel Mac 上电量和蓝牙照常工作，显示器控制不可用并给出原因。私有 SPI 也可能随 macOS 版本消失，届时同样会说明原因而不是静默失效。
 - **macOS 14 未做真机实测**：发布候选的 Mach-O 两个切片最低系统都是 14.0，CI 在 macOS 15 与 26 上验证启动、材质回退与快照，但 14.0 只做过部署目标与弱链接静态检查。
 - **蓝牙只读**：不参与系统电量映射，也不伪造充电状态。
+- **iPhone / iPad 的蓝牙路径依赖系统已知设备与设备广播**：只有 `system_profiler` 已列出的个人设备才会被连接；设备不广播或不在附近时保留上次读数，不猜测。
+- **USB / Wi-Fi / Watch 读取需要设备信任本机**：首次 USB 连接需在 iPhone 上确认「信任」；Watch 经配对 iPhone 读取，iPhone 不在 USB / Wi-Fi 链路时无法刷新。
+- **libimobiledevice 是可选内置组件**：约 12 MB，LGPL-2.1-or-later；缺失或关闭时只影响 USB / Wi-Fi / Watch 路径，其余功能不受影响。
 - **Keychron K3 Max 只能通过 BLE 读电量**：2.4G 接收器能确认在线，但原厂固件没有电量上报。
 - **系统通知依赖刷新周期与运行状态**：BatteryHarbor 退出后不会继续监测；2.4G 设备的提醒最多延迟一个自动更新周期，且会受系统「通知」设置与专注模式影响。
 - **测 2.4G 前先断开蓝牙**：同一台设备保持蓝牙链路时，2.4G 厂商通道可能只回错误帧。

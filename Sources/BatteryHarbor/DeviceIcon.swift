@@ -50,13 +50,13 @@ struct DeviceGlyph: View {
                 .scaledToFit()
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
-                .opacity(device.connected ? 1 : 0.45)
+                .opacity(device.isLive ? 1 : 0.45)
                 .accessibilityHidden(true)
         } else {
             Image(systemName: device.symbol)
                 .font(.system(size: size * 0.82))
                 .foregroundStyle(tint)
-                .opacity(device.connected ? 1 : 0.5)
+                .opacity(device.isLive ? 1 : 0.5)
                 .accessibilityHidden(true)
         }
     }

@@ -40,7 +40,8 @@ enum DeviceCategoryCatalog {
     /// Tie-break order when two categories have the same number of devices.
     static let rank: [String] = [
         "Mouse", "Keyboard", "Headset", "Gamepad", "Trackpad",
-        "Joystick", "Remote", "Speaker", "Camera", "Receiver", "Display",
+        "Joystick", "Remote", "Speaker", "Camera",
+        "Phone", "Tablet", "Watch", "Receiver", "Display",
     ]
 
     /// Headphones/Audio are the same accessory category for the sidebar, and the
@@ -64,6 +65,9 @@ enum DeviceCategoryCatalog {
         case "Trackpad": return "触控板"
         case "Speaker": return "音箱"
         case "Camera": return "摄像头"
+        case "Phone": return "手机"
+        case "Tablet": return "平板"
+        case "Watch": return "手表"
         case "Receiver": return "接收器"
         case "Display": return "显示器"
         default: return raw
@@ -81,6 +85,9 @@ enum DeviceCategoryCatalog {
         case "Trackpad": return "rectangle.and.hand.point.up.left"
         case "Speaker": return "hifispeaker"
         case "Camera": return "camera"
+        case "Phone": return "iphone"
+        case "Tablet": return "ipad"
+        case "Watch": return "applewatch"
         case "Receiver": return "cable.connector"
         case "Display": return "display"
         default: return "cable.connector"

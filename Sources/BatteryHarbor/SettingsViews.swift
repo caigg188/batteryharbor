@@ -732,6 +732,7 @@ struct HarborGeneralPage: View {
                 }
 
                 permissionsSection
+                appleSection
                 updateSection
                 aboutSection
             }
@@ -1097,6 +1098,29 @@ struct HarborGeneralPage: View {
         .frame(minHeight: detail == nil ? 44 : HarborType.rowHeight)
         .help(help ?? "")
         .accessibilityElement(children: .contain)
+    }
+
+    // MARK: Apple personal devices
+
+    private var appleSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HarborSettingsSectionLabel(title: "Apple 设备")
+            HarborSettingsGroup {
+                HarborSettingsRow(title: "iPhone / iPad 蓝牙电量",
+                                  detail: "只连接这台 Mac 已配对或已连接的个人设备；附近陌生人的 iPhone 不会进入列表。") {
+                    HarborSwitch(isOn: Binding(get: { store.applePersonalBluetoothEnabled },
+                                               set: { store.setApplePersonalBluetoothEnabled($0) }),
+                                 tint: appearance.palette.accent, label: "iPhone / iPad 蓝牙电量")
+                }
+                HarborSettingsDivider()
+                HarborSettingsRow(title: "iPhone / iPad / Watch（USB / Wi-Fi）",
+                                  detail: store.appleIDeviceStatus) {
+                    HarborSwitch(isOn: Binding(get: { store.appleIDeviceEnabled },
+                                               set: { store.setAppleIDeviceEnabled($0) }),
+                                 tint: appearance.palette.accent, label: "USB / Wi-Fi 读取")
+                }
+            }
+        }
     }
 
     // MARK: about (08-A)

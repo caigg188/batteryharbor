@@ -405,9 +405,12 @@ struct StatusPanel: View {
 
     private func panelRow(_ device: UIDevice) -> some View {
         let live = DeviceOrder.isOnline(device)
-        // A cached percentage only belongs in a history row, never in a live empty one.
-        let percent = live ? device.currentBatteryPercent : device.percent
-        let tint = live ? HarborColor.battery(percent: percent) : HarborColor.tertiary
+        let current = device.currentBatteryPercent
+        // Keep a last-known percentage visible even while the link is up but the reading is
+        // stale (a personal device between polls, for example). The status line says
+        // "暂无新读数", so the number is not presented as current.
+        let percent = current ?? device.percent
+        let tint = current != nil ? HarborColor.battery(percent: current) : HarborColor.tertiary
         return HStack(spacing: 8) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
             VStack(alignment: .leading, spacing: 2) {
@@ -425,7 +428,7 @@ struct StatusPanel: View {
                 }
             }
             Spacer(minLength: 4)
-            if live, percent != nil, let charge = device.chargeIndicator {
+            if current != nil, percent != nil, let charge = device.chargeIndicator {
                 HarborChargeBolt(charge: charge, size: 12)
                     .padding(.trailing, 1)
             }
@@ -433,7 +436,7 @@ struct StatusPanel: View {
                 .font(.system(size: 15.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(tint)
                 .contentTransition(reduceMotion ? .identity : .numericText())
-                .accessibilityLabel(percent.map { "\(live ? "电量" : "上次电量") \(device.approximate ? "约" : "")\($0)%" } ?? "电量未知")
+                .accessibilityLabel(percent.map { "\(current != nil ? "电量" : "上次电量") \(device.approximate ? "约" : "")\($0)%" } ?? "电量未知")
             HarborLevelBar(percent: percent, color: tint, height: 3, width: 44)
         }
         .padding(.horizontal, 6)
@@ -444,6 +447,14 @@ struct StatusPanel: View {
     }
 
     private func updateLine(_ device: UIDevice) -> String {
+        if device.currentBatteryPercent == nil, device.viaAdvertisement {
+            if let detail = device.batteryDetail { return "上次读数 · \(detail)" }
+            return "蓝牙广播 · 上次读数"
+        }
+        if device.currentBatteryPercent == nil, device.id.hasPrefix("apple:personal:"),
+           let offline = DeviceOrder.offlineState(device) {
+            return offline.compact
+        }
         if device.currentBatteryPercent == nil, let detail = device.batteryDetail { return "上次电量 · \(detail)" }
         if let offline = DeviceOrder.offlineState(device) { return offline.compact }
         guard device.currentBatteryPercent != nil else { return "暂无电量读数" }

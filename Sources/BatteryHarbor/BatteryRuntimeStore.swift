@@ -26,6 +26,12 @@ enum DeviceRuntime: Equatable {
 struct EarbudLevels: Equatable {
     let left: Int?
     let right: Int?
+    /// AirPods advertisements also carry the case level and a charging bit per component.
+    /// Optional so a `system_profiler` row that only has left/right still fits.
+    var caseLevel: Int? = nil
+    var leftCharging: Bool? = nil
+    var rightCharging: Bool? = nil
+    var caseCharging: Bool? = nil
 }
 
 /// Receives sensor publications on the main actor. The UI timer only looks up a result.

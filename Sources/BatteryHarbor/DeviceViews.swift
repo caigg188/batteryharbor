@@ -802,7 +802,7 @@ struct HarborDeviceRow: View {
     var body: some View {
         HStack(spacing: 12) {
             HarborIconTile(device: device, size: 36,
-                           tint: device.connected ? palette.accent : HarborColor.secondary)
+                           tint: device.isLive ? palette.accent : HarborColor.secondary)
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(device.name).font(HarborType.rowTitleSemibold)
                     .foregroundStyle(HarborColor.ink).lineLimit(1)
@@ -947,7 +947,7 @@ struct HarborDeviceCard: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 9) {
                 HarborIconTile(device: device, size: 32,
-                               tint: device.connected ? palette.accent : HarborColor.secondary)
+                               tint: device.isLive ? palette.accent : HarborColor.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(device.name).font(HarborType.rowTitleSemibold)
                         .foregroundStyle(HarborColor.ink).lineLimit(1)

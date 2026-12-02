@@ -34,6 +34,8 @@ public enum Preferences {
     public static let updateChannelKey = "UpdateChannel"
     public static let updateSkippedBuildKey = "UpdateSkippedBuild"
     public static let updateLastCheckKey = "UpdateLastCheckDate"
+    public static let applePersonalBluetoothKey = "ApplePersonalBluetoothEnabled"
+    public static let appleIDeviceKey = "AppleIDeviceEnabled"
     public static var interval: TimeInterval {
         get { ReportPolicy.interval(UserDefaults.standard.object(forKey: intervalKey)) }
         set { UserDefaults.standard.set(newValue, forKey: intervalKey) }
@@ -178,6 +180,29 @@ public enum Preferences {
             if let newValue { UserDefaults.standard.set(newValue, forKey: updateLastCheckKey) }
             else { UserDefaults.standard.removeObject(forKey: updateLastCheckKey) }
         }
+    }
+    /// Reading the standard Battery Service from a paired iPhone/iPad over Bluetooth.
+    /// On by default: the ownership gate limits it to devices `system_profiler` already
+    /// lists, and the user can turn it off without disabling the rest of Bluetooth.
+    public static var applePersonalBluetoothEnabled: Bool {
+        get {
+            guard let stored = UserDefaults.standard.object(forKey: applePersonalBluetoothKey) as? NSNumber else {
+                return true
+            }
+            return stored.boolValue
+        }
+        set { UserDefaults.standard.set(newValue, forKey: applePersonalBluetoothKey) }
+    }
+    /// Reading iPhone/iPad over USB or Wi-Fi and Watch through its paired iPhone.
+    /// Requires the optional libimobiledevice helpers; on by default when they exist.
+    public static var appleIDeviceEnabled: Bool {
+        get {
+            guard let stored = UserDefaults.standard.object(forKey: appleIDeviceKey) as? NSNumber else {
+                return true
+            }
+            return stored.boolValue
+        }
+        set { UserDefaults.standard.set(newValue, forKey: appleIDeviceKey) }
     }
     public static func mapped(_ identity: String) -> Bool {
         ReceiverPreferences.system.mapped(identity)

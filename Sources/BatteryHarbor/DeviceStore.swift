@@ -40,6 +40,9 @@ struct UIDevice: Identifiable, Equatable {
     var runtimeEligible = true
     var sampledSince: Date?
     var percentStep = 1
+    /// True when an AirPods/Beats row was refreshed from a BLE proximity advertisement.
+    /// Such a row is current even though macOS is not connected to the audio device.
+    var viaAdvertisement = false
 
     var linkUnconfirmed: Bool {
         if kind == .display { return scanning && !connected }
@@ -53,7 +56,14 @@ struct UIDevice: Identifiable, Equatable {
     var volumeHint: String? = nil
 
     var currentBatteryPercent: Int? {
-        guard kind != .display, connected, let percent, (0...100).contains(percent) else { return nil }
+        guard kind != .display, let percent, (0...100).contains(percent) else { return nil }
+        if kind == .bluetooth {
+            // A fresh proximity advertisement proves the AirPods are nearby even while the
+            // Mac is not connected; it is a current reading, not a cached one.
+            if viaAdvertisement { return fresh ? percent : nil }
+            return connected && fresh ? percent : nil
+        }
+        guard connected else { return nil }
         if let wirelessReadingAvailability { return wirelessReadingAvailability == .current ? percent : nil }
         return fresh ? percent : nil
     }
@@ -79,7 +89,7 @@ struct UIDevice: Identifiable, Equatable {
     var isLive: Bool {
         switch kind {
         case .display: return connected && !scanning
-        case .bluetooth: return connected
+        case .bluetooth: return connected || (viaAdvertisement && fresh)
         case .wireless: return connected && (peripheralLink.map { $0 == .online } ?? fresh)
         }
     }
@@ -95,6 +105,9 @@ struct UIDevice: Identifiable, Equatable {
         case "Remote": return "appletvremote.gen1"
         case "Headset": return "headphones"
         case "Trackpad": return "rectangle.and.hand.point.up.left"
+        case "Phone": return "iphone"
+        case "Tablet": return "ipad"
+        case "Watch": return "applewatch"
         default: return "cable.connector"
         }
     }
@@ -130,7 +143,8 @@ enum DeviceOrder {
 
     static func isOnline(_ device: UIDevice) -> Bool {
         switch device.kind {
-        case .display, .bluetooth: return device.connected
+        case .display: return device.connected
+        case .bluetooth: return device.isLive
         case .wireless: return device.isLive
         }
     }
@@ -172,6 +186,20 @@ enum DeviceOrder {
 
     static func offlineState(_ device: UIDevice) -> (status: String, detail: String, compact: String)? {
         guard device.kind != .display, device.currentBatteryPercent == nil else { return nil }
+        if device.viaAdvertisement {
+            let detail = device.batteryDetail ?? device.percent.map { "\($0)%" } ?? "上次读数"
+            return ("蓝牙广播 · 上次读数", detail, "上次读数 · \(detail)")
+        }
+        // Personal devices can be read over BLE, USB or Wi-Fi, so the generic "蓝牙未连接"
+        // wording would be wrong for a phone that was last seen on a cable. Name the state
+        // by what is actually known: a last reading and, for a Watch, its parent iPhone.
+        if device.id.hasPrefix("apple:personal:") {
+            let detail = [device.percent.map { "\($0)%" }, device.batteryDetail]
+                .compactMap { $0 }.joined(separator: " · ")
+            let text = detail.isEmpty ? "上次读数" : detail
+            if device.connected { return ("暂无新读数", text, "暂无新读数 · \(text)") }
+            return ("上次读数", text, "上次读数 · \(text)")
+        }
         if let batteryDetail = device.batteryDetail {
             return ("系统蓝牙 · 上次电量", batteryDetail, "系统蓝牙 · \(batteryDetail)")
         }
@@ -223,6 +251,9 @@ final class DeviceStore: ObservableObject {
     /// belongs to another signature. Recomputed on every reload; see `InputMonitoringRepair`.
     @Published var readAuthorizationNeedsReset = false
     @Published var bluetoothScanState: BluetoothScanState = .notDetermined
+    @Published var applePersonalBluetoothEnabled = true
+    @Published var appleIDeviceEnabled = true
+    @Published var appleIDeviceStatus = "已关闭"
     @Published var mediaKeysAuthorized = false
     @Published var mediaKeysConfigured = false
     var inputMonitoringState: InputMonitoringState { .init(access: IOHIDAccessType(rawValue: UInt32(clamping: inputAccess))) }
@@ -253,6 +284,12 @@ final class DeviceStore: ObservableObject {
     private var subscriptions = Set<AnyCancellable>()
     /// When the app last sent the user to the Input Monitoring pane.
     private var readSettingsVisitedAt: Date?
+    /// Rapid refresh clicks are coalesced: the first runs immediately, and a burst gets
+    /// one trailing full refresh instead of spawning overlapping profiler / GATT /
+    /// companion-proxy reads.
+    static let manualRefreshInterval: TimeInterval = 2
+    private var lastManualRefresh: Date?
+    private var pendingManualRefresh: Task<Void, Never>?
 
     init(engine: BatteryEngine, displayController: DisplayController, bluetoothBattery: BluetoothBattery,
          runtimeStore: BatteryRuntimeStore? = nil) {
@@ -283,6 +320,10 @@ final class DeviceStore: ObservableObject {
                                       deleted: Preferences.deletedDevices)
             self.reload()
         }.store(in: &subscriptions)
+        appleBattery.$ideviceStatus.receive(on: RunLoop.main).sink { [weak self] status in
+            guard let self else { return }
+            self.assign(\.appleIDeviceStatus, status.text)
+        }.store(in: &subscriptions)
         reload()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.reload() }
@@ -306,9 +347,19 @@ final class DeviceStore: ObservableObject {
         // instantiates CoreBluetooth for the first time before the user's explicit action.
         bluetoothBattery.refreshAuthorization()
         let bluetoothState = bluetoothBattery.scanState
-        if bluetoothState == .ready { appleBattery.start() }
-        else { appleBattery.stop() }
+        // `system_profiler` and the USB/Wi-Fi path do not need Bluetooth. Start the Apple
+        // scanner unconditionally and gate only its two BLE listeners on the radio state.
+        appleBattery.start()
+        appleBattery.setBluetoothReady(bluetoothState == .ready)
+        appleBattery.setPersonalSources(bluetooth: Preferences.applePersonalBluetoothEnabled,
+                                        idevice: Preferences.appleIDeviceEnabled)
+        // `retrieveConnectedPeripherals` is system-wide; the paired-device list from
+        // `system_profiler` is the ownership/allowlist gate. `nil` means the profiler has
+        // not answered yet, so the BLE scanner keeps its permissive bootstrap policy.
+        bluetoothBattery.updateKnownNames(appleBattery.knownBluetoothNames)
         assign(\.bluetoothScanState, bluetoothState)
+        assign(\.applePersonalBluetoothEnabled, Preferences.applePersonalBluetoothEnabled)
+        assign(\.appleIDeviceEnabled, Preferences.appleIDeviceEnabled)
         let rawDisplays = displayDevices()
         let rawWireless = wirelessDevices()
         let rawBluetooth = bluetoothDevices()
@@ -411,13 +462,17 @@ final class DeviceStore: ObservableObject {
     }
 
     private func bluetoothDevices() -> [UIDevice] {
-        let ready = bluetoothScanState == .ready
         var rows = Self.bleDevices(bluetoothBattery?.snapshot ?? [], state: bluetoothScanState)
-        // Apple audio devices come from system_profiler; drop a duplicate BLE row with
-        // the same name so AirPods don't appear twice.
-        if ready, !appleBattery.devices.isEmpty {
-            let appleNames = Set(appleBattery.devices.map { $0.name.lowercased() })
-            rows.removeAll { appleNames.contains($0.name.lowercased()) }
+        // Personal devices are never BLE accessories. `BluetoothBattery` already filters
+        // them, but this second gate keeps an old cached row from surfacing if the scanner
+        // is in its permissive bootstrap state.
+        rows.removeAll { AppleDeviceClassifier.isPersonalDeviceName($0.name) }
+        // Apple devices come from system_profiler, BLE advertisements and the optional
+        // libimobiledevice bridge. They are appended even when Bluetooth is off, because
+        // the USB/Wi-Fi path still works without the radio.
+        if !appleBattery.devices.isEmpty {
+            let appleNames = Set(appleBattery.devices.map { AppleDeviceClassifier.normalizedName($0.name) })
+            rows.removeAll { appleNames.contains(AppleDeviceClassifier.normalizedName($0.name)) }
             rows.append(contentsOf: appleBattery.devices)
         }
         return rows
@@ -525,7 +580,10 @@ final class DeviceStore: ObservableObject {
     /// made while offline are never touched. Renames and mapping choices are kept.
     func rescan() {
         guard !isDemo else { return }
-        refreshAll()
+        // Rescan is a distinct action with its own 1.5-second follow-up, so it bypasses the
+        // click throttle: the deletion reconciliation below must observe a refresh that has
+        // actually started, not one deferred to the trailing edge.
+        performRefreshAll()
         // The engines answer asynchronously (HID enumeration, DDC, CoreBluetooth). Give them
         // one beat, then decide which online deletions are really back.
         Task { @MainActor [weak self] in
@@ -556,35 +614,94 @@ final class DeviceStore: ObservableObject {
         }
         reload()
     }
-    func refreshAll() {
+    /// Rapid manual refresh clicks are coalesced. The first click runs immediately; clicks
+    /// during the interval collapse into one trailing full refresh, which covers whichever
+    /// section the burst was aimed at without overlapping profiler / GATT / companion-proxy
+    /// reads.
+    private func performManualRefresh(_ action: @escaping @MainActor () -> Void) {
+        let now = Date()
+        if let last = lastManualRefresh,
+           now.timeIntervalSince(last) < Self.manualRefreshInterval {
+            pendingManualRefresh?.cancel()
+            let delay = Self.manualRefreshInterval - now.timeIntervalSince(last)
+            pendingManualRefresh = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self else { return }
+                self.pendingManualRefresh = nil
+                self.lastManualRefresh = Date()
+                self.performRefreshAll()
+            }
+            return
+        }
+        lastManualRefresh = now
+        action()
+    }
+
+    private func performRefreshAll() {
+        guard !isDemo else { return }
         engine?.kick()
         displayController?.refreshControls()
-        refreshBluetoothIfAllowed()
+        refreshBluetoothIfAllowed(force: true)
+        appleBattery.refreshNow()
         reload()
     }
+
+    func refreshAll() {
+        performManualRefresh { [weak self] in
+            guard let self else { return }
+            self.performRefreshAll()
+        }
+    }
+
     func refreshWireless() {
-        engine?.kick()
-        reload()
+        performManualRefresh { [weak self] in
+            self?.engine?.kick()
+            self?.reload()
+        }
     }
-    private func refreshBluetoothIfAllowed() {
+
+    /// `force` is for a user-initiated refresh; the automatic paths use the normal
+    /// one-minute cadence so a click cannot turn into a continuous read loop.
+    private func refreshBluetoothIfAllowed(force: Bool = false) {
         guard let bluetoothBattery, bluetoothBattery.canStartWithoutPrompt else { return }
         bluetoothBattery.start()
-        bluetoothBattery.refresh()
-        if bluetoothBattery.scanState == .ready { appleBattery.refresh() }
+        bluetoothBattery.refresh(force: force)
     }
-    func refreshBluetooth() {
-        refreshBluetoothIfAllowed()
+
+    private func performBluetoothRefresh() {
+        guard !isDemo else { return }
+        refreshBluetoothIfAllowed(force: true)
+        appleBattery.refreshNow()
         reload()
     }
-    func refreshDisplays() {
+
+    func refreshBluetooth() {
+        performManualRefresh { [weak self] in
+            guard let self else { return }
+            self.performBluetoothRefresh()
+        }
+    }
+
+    private func performDisplayRefresh() {
         displayController?.refreshControls()
         reload()
     }
+
+    func refreshDisplays() {
+        performManualRefresh { [weak self] in
+            guard let self else { return }
+            self.performDisplayRefresh()
+        }
+    }
+
     func refresh(_ device: UIDevice) {
-        switch device.kind {
-        case .wireless: engine?.refresh(identity: device.id)
-        case .display: refreshDisplays()
-        case .bluetooth: refreshBluetooth()
+        performManualRefresh { [weak self] in
+            guard let self else { return }
+            switch device.kind {
+            case .wireless: self.engine?.refresh(identity: device.id)
+            case .display: self.performDisplayRefresh()
+            case .bluetooth: self.performBluetoothRefresh()
+            }
         }
     }
     func setInterval(_ interval: Double) {
@@ -604,6 +721,22 @@ final class DeviceStore: ObservableObject {
     func setChargeReminderThreshold(_ value: Int) {
         if !isDemo { Preferences.chargeReminderThreshold = value }
         chargeReminderThreshold = value
+    }
+    func setApplePersonalBluetoothEnabled(_ enabled: Bool) {
+        applePersonalBluetoothEnabled = enabled
+        guard !isDemo else { return }
+        Preferences.applePersonalBluetoothEnabled = enabled
+        appleBattery.setPersonalSources(bluetooth: enabled,
+                                        idevice: Preferences.appleIDeviceEnabled)
+        reload()
+    }
+    func setAppleIDeviceEnabled(_ enabled: Bool) {
+        appleIDeviceEnabled = enabled
+        guard !isDemo else { return }
+        Preferences.appleIDeviceEnabled = enabled
+        appleBattery.setPersonalSources(bluetooth: Preferences.applePersonalBluetoothEnabled,
+                                        idevice: enabled)
+        reload()
     }
 
     // MARK: system notifications
@@ -727,7 +860,7 @@ final class DeviceStore: ObservableObject {
     func activateBluetooth() {
         guard let bluetoothBattery else { return }
         if bluetoothBattery.scanState == .notDetermined { bluetoothBattery.start() }
-        else { refreshBluetoothIfAllowed() }
+        else { refreshBluetoothIfAllowed(force: true) }
         reload()
     }
     func authorizeShortcut() {
