@@ -20,7 +20,7 @@ See battery levels for your keyboard, mouse, AirPods, iPhone, iPad and Apple Wat
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.3 preview** runs in the menu bar and stays out of the Dock. This README also covers Apple personal device support and battery UI updates added to `main` since that tag. Protocols and UI are still moving. Issues with real hardware data are welcome.
+> **0.9.4 preview** runs in the menu bar and stays out of the Dock. This release adds battery readings for iPhone, iPad, and Apple Watch and improves peripheral runtime estimates and battery indicators. Protocols and UI are still moving. Issues with real hardware data are welcome.
 
 Three hard rules, enforced in code and in review:
 
@@ -153,7 +153,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.3-preview.dmg`) and drag it into Applications. The preview is **signed with a self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates no longer drop the permission.
+Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.4-preview.dmg`) and drag it into Applications. The preview is **signed with a self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates no longer drop the permission.
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 
