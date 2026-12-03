@@ -49,12 +49,20 @@ final class UpdateManifestTests: XCTestCase {
     }
 
     func testBundledPreviewManifestHasAValidSignature() throws {
+        try assertBundledManifestHasAValidSignature(channel: "preview")
+    }
+
+    func testBundledStableManifestHasAValidSignature() throws {
+        try assertBundledManifestHasAValidSignature(channel: "stable")
+    }
+
+    private func assertBundledManifestHasAValidSignature(channel: String) throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let manifestURL = root.appendingPathComponent("updates/preview.json")
-        let signatureURL = root.appendingPathComponent("updates/preview.json.sig")
+        let manifestURL = root.appendingPathComponent("updates/\(channel).json")
+        let signatureURL = root.appendingPathComponent("updates/\(channel).json.sig")
         let manifestData = try Data(contentsOf: manifestURL)
         let signature = try UpdateSignatureVerifier.decodeSignature(Data(contentsOf: signatureURL))
         XCTAssertNotNil(signature)

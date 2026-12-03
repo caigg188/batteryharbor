@@ -144,7 +144,7 @@ p = {
     'CFBundleExecutable': 'BatteryHarbor',
     'CFBundlePackageType': 'APPL',
     'CFBundleShortVersionString': os.environ.get('BATTERYHARBOR_VERSION', '0.9.4'),
-    'CFBundleVersion': os.environ.get('BATTERYHARBOR_BUILD', '32'),
+    'CFBundleVersion': os.environ.get('BATTERYHARBOR_BUILD', '33'),
     'LSMinimumSystemVersion': '14.0',
     'LSUIElement': True,
     'CFBundleIconFile': 'AppIcon',

@@ -1,12 +1,23 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "0.9.1",
-  "build": 29,
+  "version": "0.9.4",
+  "build": 33,
   "minMacOS": "14.0",
-  "publishedAt": "2026-11-30T09:00:00Z",
+  "publishedAt": "2026-12-03T08:02:55Z",
   "notes": {
-    "title": "BatteryHarbor 0.9.1",
-    "highlights": []
+    "title": "BatteryHarbor 0.9.4",
+    "highlights": [
+      "新增 iPhone、iPad 和 Apple Watch 电量显示。AirPods 用独立图标展示左耳、右耳和充电盒电量。",
+      "常见 2.4G 与蓝牙外设首次连接即可获得续航参考，随后按本机耗电记录校准，以天或小时显示。",
+      "电量数字和进度条统一为五档配色，改善深浅色玻璃面板的可读性，充电时显示柔和脉冲。",
+      "菜单栏按台数提醒在线设备，优先显示低于 20% 的需充电设备，其次显示 20%–39% 的需关注设备。"
+    ],
+    "url": "https://github.com/caigg188/batteryharbor/releases/tag/v0.9.4"
+  },
+  "download": {
+    "url": "https://github.com/caigg188/batteryharbor/releases/download/v0.9.4/BatteryHarbor-0.9.4.zip",
+    "size": 11264588,
+    "sha256": "299cd566795e860f9f92bc8112c6e3e55de454cab1f77ccb3c438a083db7ded7"
   }
 }

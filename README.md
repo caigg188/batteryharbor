@@ -14,13 +14,13 @@
   <a href="https://github.com/caigg188/batteryharbor"><img src="https://img.shields.io/badge/GitHub-batteryharbor-181717?logo=github" alt="GitHub"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
-  <a href="https://github.com/caigg188/batteryharbor/releases"><img src="https://img.shields.io/github/v/release/caigg188/batteryharbor?include_prereleases&label=release&color=yellow" alt="release"></a>
+  <a href="https://github.com/caigg188/batteryharbor/releases"><img src="https://img.shields.io/github/v/release/caigg188/batteryharbor?label=release&color=yellow" alt="release"></a>
   <a href="docs/COMPATIBILITY.md"><img src="https://img.shields.io/badge/compatibility-matrix-blue" alt="兼容性"></a>
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.4 preview** · 菜单栏应用，不常驻 Dock。本版新增 iPhone、iPad 和 Apple Watch 电量显示，并改进了外设续航预估与电量界面。协议与界面仍在调整，欢迎带着实测数据提 issue。
+> **0.9.4** · 菜单栏应用，不常驻 Dock。本版新增 iPhone、iPad 和 Apple Watch 电量显示，并改进了外设续航预估与电量界面。协议与界面仍在持续完善，欢迎带着实测数据提 issue。
 
 三条硬约束，写进代码也写进 review：
 
@@ -154,7 +154,7 @@ HARBOR WATCH 小条和电量条内的充电柔光由 Core Animation 合成。窗
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前是 `BatteryHarbor-0.9.4-preview.dmg`），拖进 Applications。预览版用**自签名证书签名、未公证**，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。签名身份是固定的，以后升级不会再丢权限。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前正式版是 `BatteryHarbor-0.9.4.dmg`），拖进 Applications。正式版用**固定自签名证书签名、未公证**，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。签名身份固定，以后升级不会再丢权限。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 
@@ -169,7 +169,7 @@ cask 就在本仓库的 `Casks/batteryharbor.rb`，所以不需要单独的 tap 
 
 ### 打不开、提示「无法验证开发者」怎么办
 
-预览版没有经过 Apple 公证，macOS 会拦第一次。三条路，任选一条。
+正式版没有经过 Apple 公证，macOS 会拦第一次。三条路，任选一条。
 
 **图形界面**
 
@@ -237,13 +237,13 @@ xattr -cr /Applications/BatteryHarbor.app
 
 ### 构建发布候选 DMG
 
-发布候选仅供验证，**不是上方已发布的预览版，也不是正式分发包**。
+发布候选仅供验证，**不是上方已发布的正式版**。
 
 ```sh
 CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 ```
 
-校验完成后，脚本才在 `release` 下原子新增候选目录，内含同名 DMG 和 `SHA256SUMS`，不会覆盖同名目录或既有预览 DMG。可用 `RELEASE_OUTPUT_DIR` 指定绝对输出路径。候选默认用临时签名；设置 `RELEASE_SIGN_IDENTITY` 时改用本机钥匙串里的自签名证书（正式发布就是这么签的）。两种模式都不做公证、不创建 tag 或 GitHub Release，也不接触 Apple 凭据。
+校验完成后，脚本才在 `release` 下原子新增候选目录，内含同名 DMG 和 `SHA256SUMS`，不会覆盖同名目录或既有发布包。可用 `RELEASE_OUTPUT_DIR` 指定绝对输出路径。候选默认用临时签名；设置 `RELEASE_SIGN_IDENTITY` 时改用本机钥匙串里的自签名证书（正式发布就是这么签的）。两种模式都不做公证、不创建 tag 或 GitHub Release，也不接触 Apple 凭据。
 
 [macOS Release Candidate](<.github/workflows/release-candidate.yml>) 工作流只在 `main` 手动运行，只保存带 commit SHA 的临时 Actions artifact。正式分发须单独审批，包括 Developer ID 签名（启用 Hardened Runtime）、公证、装订（staple）、按最终字节重算校验和及正式发布。操作与验证细节见[发布候选指南](<docs/RELEASE-CANDIDATE.md>)，正式发布、更新清单、Homebrew 与 GitHub Release 的完整流程见 [docs/RELEASE.md](docs/RELEASE.md)。
 

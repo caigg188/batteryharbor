@@ -14,13 +14,13 @@ See battery levels for your keyboard, mouse, AirPods, iPhone, iPad and Apple Wat
   <a href="https://github.com/caigg188/batteryharbor"><img src="https://img.shields.io/badge/GitHub-batteryharbor-181717?logo=github" alt="GitHub"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
-  <a href="https://github.com/caigg188/batteryharbor/releases"><img src="https://img.shields.io/github/v/release/caigg188/batteryharbor?include_prereleases&label=release&color=yellow" alt="release"></a>
+  <a href="https://github.com/caigg188/batteryharbor/releases"><img src="https://img.shields.io/github/v/release/caigg188/batteryharbor?label=release&color=yellow" alt="release"></a>
   <a href="docs/COMPATIBILITY.md"><img src="https://img.shields.io/badge/compatibility-matrix-blue" alt="compatibility"></a>
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.4 preview** runs in the menu bar and stays out of the Dock. This release adds battery readings for iPhone, iPad, and Apple Watch and improves peripheral runtime estimates and battery indicators. Protocols and UI are still moving. Issues with real hardware data are welcome.
+> **0.9.4** runs in the menu bar and stays out of the Dock. This release adds battery readings for iPhone, iPad, and Apple Watch and improves peripheral runtime estimates and battery indicators. Protocols and UI continue to improve. Issues with real hardware data are welcome.
 
 Three hard rules, enforced in code and in review:
 
@@ -153,7 +153,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (currently `BatteryHarbor-0.9.4-preview.dmg`) and drag it into Applications. The preview is **signed with a self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates no longer drop the permission.
+Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (the current stable build is `BatteryHarbor-0.9.4.dmg`) and drag it into Applications. The stable build is **signed with a fixed self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates keep the permission.
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 
@@ -168,7 +168,7 @@ The cask lives in this repository (`Casks/batteryharbor.rb`), so there is no sep
 
 ### If macOS refuses to open it
 
-The preview is not notarized by Apple, so macOS blocks the first launch. Pick one of three ways out.
+The stable build is not notarized by Apple, so macOS blocks the first launch. Pick one of three ways out.
 
 **Through the UI**
 
@@ -236,13 +236,13 @@ xattr -cr /Applications/BatteryHarbor.app
 
 ### Build a release candidate DMG
 
-Release candidates are for verification only. They are **not** the published preview above and not a distribution build.
+Release candidates are for verification only. They are **not** the published stable build above.
 
 ```sh
 CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 ```
 
-Only after verification does the script atomically add a candidate directory under `release`, containing a DMG of the same name and a `SHA256SUMS`. It never overwrites an existing directory or preview DMG. `RELEASE_OUTPUT_DIR` takes an absolute output path. Candidates are ad-hoc signed by default, or signed with a self-signed certificate when `RELEASE_SIGN_IDENTITY` is set — that is how the published build is signed. Neither mode notarizes, tags or creates a GitHub release, and neither touches Apple credentials.
+Only after verification does the script atomically add a candidate directory under `release`, containing a DMG of the same name and a `SHA256SUMS`. It never overwrites an existing directory or published package. `RELEASE_OUTPUT_DIR` takes an absolute output path. Candidates are ad-hoc signed by default, or signed with a self-signed certificate when `RELEASE_SIGN_IDENTITY` is set — that is how the published build is signed. Neither mode notarizes, tags or creates a GitHub release, and neither touches Apple credentials.
 
 The [macOS Release Candidate](<.github/workflows/release-candidate.yml>) workflow runs manually on `main` only and stores a temporary Actions artifact stamped with the commit SHA. Real distribution needs separate approval: Developer ID signing with Hardened Runtime, notarization, stapling, checksums recomputed over the final bytes, and the actual release. See the [release candidate guide](<docs/RELEASE-CANDIDATE.md>).
 

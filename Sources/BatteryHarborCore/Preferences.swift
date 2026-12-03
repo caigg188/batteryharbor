@@ -164,7 +164,7 @@ public enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: updateAutoCheckKey) }
     }
     public static var updateChannel: String {
-        get { UserDefaults.standard.string(forKey: updateChannelKey) ?? "preview" }
+        get { UserDefaults.standard.string(forKey: updateChannelKey) ?? "stable" }
         set { UserDefaults.standard.set(newValue, forKey: updateChannelKey) }
     }
     /// A build the user explicitly skipped. It stays skipped until a newer build arrives.

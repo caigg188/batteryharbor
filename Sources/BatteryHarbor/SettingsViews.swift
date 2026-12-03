@@ -1110,7 +1110,7 @@ struct HarborGeneralPage: View {
                     HStack(spacing: 6) {
                         Text("BatteryHarbor").font(HarborType.rowTitleSemibold)
                             .foregroundStyle(HarborColor.ink)
-                        Text("\(harborAppVersion) preview")
+                        Text(harborAppVersion)
                             .font(.system(size: 10.5).monospacedDigit())
                             .foregroundStyle(HarborColor.tertiary)
                     }
