@@ -90,7 +90,9 @@ Three shortcuts:
   <sub>Rendered by the app · simulated data</sub>
 </p>
 
-The top shows online / total and a charge reminder (threshold 10 / 15 / 20 / 25 / 30). Device rows show when they were last read, and display rows embed brightness and volume sliders. Rows are not clickable; only "Open main window" leaves the panel.
+The header shows the online and total device counts. The charge badge uses only current readings from online devices. AirPods count as one device at the lowest reported component level. Red shows how many devices are below 20%. If none are below 20%, orange counts those at 20–39%. Green means every current reading is at least 40%. The badge is hidden when no current readings are available.
+
+Device rows show when they were last read, and display rows embed brightness and volume sliders. Rows are not clickable; only "Open main window" leaves the panel.
 
 ## Notifications and runtime estimates
 

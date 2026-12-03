@@ -93,6 +93,48 @@ struct PanelMetrics {
     }
 }
 
+enum PanelBatteryStatus: Equatable {
+    case urgent(Int)
+    case attention(Int)
+    case healthy
+
+    init?(devices: [UIDevice]) {
+        var urgentCount = 0
+        var attentionCount = 0
+        var hasHealthyReading = false
+
+        for device in devices where DeviceOrder.isOnline(device) {
+            guard let percent = device.currentBatteryPercent else { continue }
+            switch percent {
+            case ..<20: urgentCount += 1
+            case 20..<40: attentionCount += 1
+            default: hasHealthyReading = true
+            }
+        }
+
+        if urgentCount > 0 {
+            self = .urgent(urgentCount)
+        } else if attentionCount > 0 {
+            self = .attention(attentionCount)
+        } else if hasHealthyReading {
+            self = .healthy
+        } else {
+            return nil
+        }
+    }
+
+    fileprivate func badge(in palette: HarborBatteryPalette) -> (title: String, detail: String, symbol: String, tint: Color) {
+        switch self {
+        case .urgent(let count):
+            ("\(count) 台需立即充电", "电量低于 20%", "exclamationmark.circle.fill", palette.ink(for: 0))
+        case .attention(let count):
+            ("\(count) 台电量需关注", "电量 20%–39%", "exclamationmark.triangle.fill", palette.ink(for: 20))
+        case .healthy:
+            ("电量健康", "当前读数均 ≥ 40%", "checkmark.circle.fill", palette.ink(for: 80))
+        }
+    }
+}
+
 /// The menu bar dropdown. The glass itself is hosted by `StatusPanelWindow`; this view
 /// only draws content, so it can also be rendered offscreen for visual checks.
 ///
@@ -228,45 +270,31 @@ struct StatusPanel: View {
         }
     }
 
-    private var batteryStatus: some View {
-        let coverage = store.batteryCoverage
-        let tint: Color
-        let title: String
-        let icon: String
-        if coverage.readingCount == 0 {
-            (tint, title, icon) = (HarborPanelInk.text, "低电状态未知", "minus.circle")
-        } else if coverage.lowCount > 0 {
-            (tint, title, icon) = (batteryPalette.ink(for: 0), "\(coverage.lowCount) 台需充电", "exclamationmark.circle.fill")
-        } else if coverage.isPartial {
-            (tint, title, icon) = (HarborPanelInk.text, "部分设备暂无读数", "info.circle")
-        } else {
-            (tint, title, icon) = (HarborPanelInk.green, "无低电读数", "checkmark.circle.fill")
-        }
-        let threshold = "提醒阈值 \(store.chargeReminderThreshold)%"
-        let detail = coverage.isPartial && coverage.readingCount > 0
-            ? "\(coverage.readingCount)/\(coverage.deviceCount) 有读数 · \(threshold)"
-            : threshold
-        return HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(detail)
-                    .font(.system(size: 8.5).monospacedDigit())
-                    .foregroundStyle(HarborPanelInk.text)
+    @ViewBuilder private var batteryStatus: some View {
+        if let status = PanelBatteryStatus(devices: store.all) {
+            let badge = status.badge(in: batteryPalette)
+            HStack(spacing: 6) {
+                Image(systemName: badge.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(badge.tint)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(badge.title)
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(badge.tint)
+                    Text(badge.detail)
+                        .font(.system(size: 8.5).monospacedDigit())
+                        .foregroundStyle(HarborPanelInk.text)
+                }
             }
+            .padding(.horizontal, 8)
+            .frame(minWidth: 114, alignment: .leading)
+            .frame(height: PanelMetrics.statusHeight)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(badge.tint.opacity(0.09)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(badge.tint.opacity(0.18), lineWidth: 0.8))
+            .accessibilityElement(children: .combine)
         }
-        .padding(.horizontal, 8)
-        .frame(minWidth: 114, alignment: .leading)
-        .frame(height: PanelMetrics.statusHeight)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.09)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(tint.opacity(0.18), lineWidth: 0.8))
-        .accessibilityElement(children: .combine)
     }
 
     private func deviceList(_ layout: PanelMetrics) -> some View {

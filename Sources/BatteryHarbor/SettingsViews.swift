@@ -685,16 +685,8 @@ struct HarborGeneralPage: View {
 
                 HarborSettingsSectionLabel(title: "菜单栏面板")
                 HarborSettingsGroup {
-                    HarborSettingsRow(title: "充电提醒阈值",
-                                      help: "有当前电量读数的在线设备低于这个值时，会计入菜单栏面板的「需要充电」，也用于系统通知。没有读数的设备不参与判断。") {
-                        HarborPopup(items: [10, 15, 20, 25, 30],
-                                    selection: Binding(get: { store.chargeReminderThreshold },
-                                                       set: { store.setChargeReminderThreshold($0) }),
-                                    label: { "\($0)%" }, width: 74)
-                    }
-                    HarborSettingsDivider()
                     HarborSettingsRow(title: "面板显示范围",
-                                      help: "只影响面板里列出的设备；面板顶部的数字仍然按全部设备统计。") {
+                                      help: "选择面板里列出的设备。顶部始终显示在线数和总数，电量提醒只统计有当前读数的在线设备。") {
                         HarborSegmented(items: PanelDeviceScope.allCases,
                                         selection: Binding(get: { store.panelScope },
                                                            set: { store.setPanelScope($0) }),
@@ -870,6 +862,14 @@ struct HarborGeneralPage: View {
                     HarborSwitch(isOn: Binding(get: { store.notificationsEnabled },
                                                set: { store.setSystemNotificationsEnabled($0) }),
                                  tint: appearance.palette.accent, label: "低电量通知")
+                }
+                HarborSettingsDivider()
+                HarborSettingsRow(title: "充电提醒阈值",
+                                  help: "开启低电量通知后，在线设备的当前电量低于此值时可触发系统通知。") {
+                    HarborPopup(items: [10, 15, 20, 25, 30],
+                                selection: Binding(get: { store.chargeReminderThreshold },
+                                                   set: { store.setChargeReminderThreshold($0) }),
+                                label: { "\($0)%" }, width: 74)
                 }
                 HarborSettingsDivider()
                 notificationPermissionRow
