@@ -695,23 +695,13 @@ private struct HarborBatteryReadout: View {
     }
 }
 
-/// A single outline leaves both chambers legible at caption size.
-private struct RuntimeHourglass: Shape {
+private struct RuntimeClock: Shape {
     func path(in rect: CGRect) -> Path {
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + rect.width * x / 8, y: rect.minY + rect.height * y / 9)
-        }
-
-        var outline = Path()
-        outline.move(to: point(0.75, 0.5))
-        outline.addLine(to: point(7.25, 0.5))
-        outline.addCurve(to: point(4.7, 4.5), control1: point(7.25, 2.6), control2: point(4.7, 3.4))
-        outline.addCurve(to: point(7.25, 8.5), control1: point(4.7, 5.6), control2: point(7.25, 6.4))
-        outline.addLine(to: point(0.75, 8.5))
-        outline.addCurve(to: point(3.3, 4.5), control1: point(0.75, 6.4), control2: point(3.3, 5.6))
-        outline.addCurve(to: point(0.75, 0.5), control1: point(3.3, 3.4), control2: point(0.75, 2.6))
-        outline.closeSubpath()
-        return outline
+        var clock = Path(ellipseIn: rect.insetBy(dx: 0.44, dy: 0.44))
+        clock.move(to: CGPoint(x: rect.midX, y: rect.minY + 1.82))
+        clock.addLine(to: CGPoint(x: rect.midX, y: rect.midY))
+        clock.addLine(to: CGPoint(x: rect.midX + 1.62, y: rect.midY + 0.92))
+        return clock
     }
 }
 
@@ -723,11 +713,13 @@ struct HarborRuntimeCaption: View {
     var age: Age = .relative
     var ink = HarborColor.secondary
 
+    private var showsUpdateTime: Bool { age != .hidden && device.updated != nil }
+
     private var estimate: some View {
         HStack(spacing: 4) {
-            RuntimeHourglass()
-                .stroke(style: StrokeStyle(lineWidth: 1, lineJoin: .round))
-                .frame(width: 8, height: 9)
+            RuntimeClock()
+                .stroke(style: StrokeStyle(lineWidth: 0.75, lineCap: .round, lineJoin: .round))
+                .frame(width: 7.75, height: 7.75)
                 .accessibilityHidden(true)
             Text(label).monospacedDigit()
         }
@@ -737,12 +729,12 @@ struct HarborRuntimeCaption: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            if age != .hidden {
+            if showsUpdateTime {
                 HStack(spacing: 5) {
-                    estimate
-                    Text("·")
                     if age == .relative { HarborFreshnessText(device: device) }
                     else { Text(device.caption) }
+                    Text("·")
+                    estimate
                 }.fixedSize()
             }
             estimate
@@ -751,8 +743,8 @@ struct HarborRuntimeCaption: View {
         .foregroundStyle(ink)
         .help(device.runtime?.detail ?? "")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([device.runtime?.accessibilityText,
-                             age == .hidden ? nil : device.caption].compactMap { $0 }.joined(separator: " "))
+        .accessibilityLabel([showsUpdateTime ? device.caption : nil,
+                             device.runtime?.accessibilityText].compactMap { $0 }.joined(separator: " "))
     }
 }
 
