@@ -54,7 +54,7 @@
 
 - **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 与报告描述符匹配协议，只发只读查询。
 - **蓝牙外设与 Apple 耳机**：一般蓝牙配件通过 BLE Battery Service（`0x180F / 0x2A19`）读取电量。AirPods 和支持的 Beats 耳机还能结合 macOS 系统读数与已配对耳机的邻近广播，分别显示左耳、右耳和充电盒的电量及充电状态。广播读数在 15 分钟内视为当前值，之后最多保留 7 天并标注「上次读数」。
-- **iPhone、iPad 与 Apple Watch**：本机已知的 iPhone 和 iPad 可在附近通过蓝牙读取电量。应用内置的 libimobiledevice 可通过 USB 或已配对的 Wi-Fi 连接读取电量与充电状态。Apple Watch 通过配对的 iPhone 读取，设备行会标明来源。首次 USB 连接时在设备上确认「信任」，两条读取路径可在「通用设置 → Apple 设备」分别开关。失联后的读数最多保留 24 小时。
+- **iPhone、iPad 与 Apple Watch**：本机已知的 iPhone 和 iPad 可在附近通过蓝牙读取电量。应用内置的 libimobiledevice 可通过 USB 或已配对的 Wi-Fi 连接读取电量与充电状态。Apple Watch 通过配对的 iPhone 读取，设备行会标明来源。两条路径自动启用。首次 USB 连接时在设备上确认「信任」。失联后的读数最多保留 24 小时。
 - **剩余续航预估** — 蓝牙和 2.4G 外设共用同一套续航估算。支持的设备优先显示硬件报告的时间。新连接的常见外设先显示同类参考范围，再用本机实际放电记录校准。菜单栏、设备列表和卡片同步显示结果。
 - **系统电量映射**：每台 2.4G 设备行尾一枚状态徽标，右键菜单切换，把读数发布到 macOS 配件电源列表。
 - **低电量自动提醒**：设备低于充电提醒阈值时通过 macOS 通知中心发送本地通知；可在「通用设置 → 系统通知」开关、查看权限并发送测试通知。同一设备默认每 24 小时最多提醒一次。
@@ -111,10 +111,10 @@
 **低电量自动提醒**：设备低于「充电提醒阈值」时，BatteryHarbor 通过 macOS 通知中心发送本地通知。开关在「通用设置 → 系统通知」，首次开启时请求权限，也可以发送测试通知。只提醒在线、有当前读数且未充电的设备；同一设备默认每 24 小时最多一次。应用退出后不会继续监测，通知还会受系统通知设置与专注模式影响。
 
 <p align="center">
-  <a href="./docs/assets/settings-notifications.png"><img src="./docs/assets/settings-notifications.png" width="720" alt="通用设置中的 Apple 设备读取、低电量通知与通知权限"></a>
+  <a href="./docs/assets/settings-notifications.png"><img src="./docs/assets/settings-notifications.png" width="720" alt="通用设置中的低电量通知、提醒阈值与权限"></a>
 </p>
 
-**剩余续航预估** — 悬停可查看估算来源、已观测的连接小时和累计下降的百分点。遥控器、键盘的首次参考按典型日常用法折算为周或天，学习后的估计按实际连接时长计算。左右耳独立学习，充电盒单独显示电量。离线或充电时收起相应估算。本机仅保留近 30 天的放电摘要。[算法、数据来源与验证](docs/analysis/peripheral-runtime-estimate.md)
+**剩余续航预估** — 遥控器首次可以显示「6–21 周」这样的同类参考范围。读数足以估算耗电速度后，直接显示预计剩余连接时长，如「27 d」或「18 h」。悬停可查看来源和简短的观测说明。左右耳独立学习，充电盒单独显示电量。离线或充电时收起相应估算。本机仅保留近 30 天的放电摘要。[算法、数据来源与验证](docs/analysis/peripheral-runtime-estimate.md)
 
 ## 性能与资源占用
 
@@ -379,7 +379,7 @@ BatteryHarbor --probe explain --record compx.pulsar
 - **蓝牙只读**：不参与系统电量映射，也不伪造充电状态。
 - **iPhone / iPad 的蓝牙路径依赖系统已知设备与设备广播**：只有 `system_profiler` 已列出的个人设备才会被连接；设备不广播或不在附近时保留上次读数，不猜测。
 - **USB / Wi-Fi / Watch 读取需要设备信任本机**：首次 USB 连接需在 iPhone 上确认「信任」；Watch 经配对 iPhone 读取，iPhone 不在 USB / Wi-Fi 链路时无法刷新。
-- **libimobiledevice 是可选内置组件**：约 12 MB，LGPL-2.1-or-later；缺失或关闭时只影响 USB / Wi-Fi / Watch 路径，其余功能不受影响。
+- **libimobiledevice 是可选内置组件**：约 12 MB，LGPL-2.1-or-later；缺失时只影响 USB / Wi-Fi / Watch 路径，其余功能不受影响。
 - **Keychron K3 Max 只能通过 BLE 读电量**：2.4G 接收器能确认在线，但原厂固件没有电量上报。
 - **系统通知依赖刷新周期与运行状态**：BatteryHarbor 退出后不会继续监测；2.4G 设备的提醒最多延迟一个自动更新周期，且会受系统「通知」设置与专注模式影响。
 - **测 2.4G 前先断开蓝牙**：同一台设备保持蓝牙链路时，2.4G 厂商通道可能只回错误帧。

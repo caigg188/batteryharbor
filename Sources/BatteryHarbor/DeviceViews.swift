@@ -749,8 +749,9 @@ struct HarborRuntimeCaption: View {
         }
         .font(.system(size: 10.5))
         .foregroundStyle(ink)
+        .help(device.runtime?.detail ?? "")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([device.runtime?.detail,
+        .accessibilityLabel([device.runtime?.accessibilityText,
                              age == .hidden ? nil : device.caption].compactMap { $0 }.joined(separator: " "))
     }
 }

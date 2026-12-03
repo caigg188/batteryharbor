@@ -42,7 +42,6 @@ final class AppleBatteryScanner: ObservableObject {
     @Published private(set) var devices: [UIDevice] = []
     @Published private(set) var knownBluetoothNames: Set<String>?
     @Published private(set) var audioNames: [String: String] = [:]
-    @Published private(set) var ideviceStatus: AppleIDeviceBridge.Status = .disabled
 
     static let interval: TimeInterval = 120
     /// A fresh advertisement is allowed to present itself as a current reading. Older
@@ -72,10 +71,7 @@ final class AppleBatteryScanner: ObservableObject {
     private let monitor = AirPodsAdvertisementMonitor()
     private let personalMonitor = ApplePersonalBluetoothMonitor()
     private let ideviceBridge = AppleIDeviceBridge()
-    private var monitorStarted = false
     private var bluetoothReady = false
-    private var personalBluetoothEnabled = true
-    private var ideviceEnabled = true
 
     init() {
         monitor.onReadingsChanged = { @MainActor [weak self] readings in
@@ -87,19 +83,12 @@ final class AppleBatteryScanner: ObservableObject {
         ideviceBridge.onReadingsChanged = { @MainActor [weak self] readings in
             self?.applyIDevice(readings)
         }
-        ideviceBridge.onStatusChanged = { @MainActor [weak self] status in
-            self?.ideviceStatus = status
-        }
     }
 
     func start() {
-        if !monitorStarted {
-            monitorStarted = true
-            AppleIDeviceBridge.debugLog("scanner start ideviceEnabled=\(ideviceEnabled) bluetoothReady=\(bluetoothReady)")
-            updatePeripheralMonitors()
-            if ideviceEnabled { ideviceBridge.start() }
-        }
         guard timer == nil else { return }
+        updateBluetoothMonitors()
+        ideviceBridge.start()
         refresh()
         // `system_profiler` is a subprocess, so it runs on a slow cadence: Apple levels
         // move by a few percent an hour, and the BLE advertisement path covers changes.
@@ -116,71 +105,31 @@ final class AppleBatteryScanner: ObservableObject {
     func setBluetoothReady(_ ready: Bool) {
         guard bluetoothReady != ready else { return }
         bluetoothReady = ready
-        updatePeripheralMonitors()
+        guard timer != nil else { return }
+        updateBluetoothMonitors()
         // The monitor's allowlist was cleared while Bluetooth was off; repopulate it now
         // instead of waiting for the next two-minute profiler tick.
         if ready { refresh() }
     }
 
-    func setPersonalSources(bluetooth: Bool, idevice: Bool) {
-        let bluetoothChanged = personalBluetoothEnabled != bluetooth
-        let ideviceChanged = ideviceEnabled != idevice
-        if bluetoothChanged || ideviceChanged {
-            AppleIDeviceBridge.debugLog("sources bluetooth=\(bluetooth) idevice=\(idevice) current=\(ideviceEnabled)")
-        }
-        personalBluetoothEnabled = bluetooth
-        ideviceEnabled = idevice
-        if bluetoothChanged {
-            updatePeripheralMonitors()
-            // `updatePeripheralMonitors` starts the reader with an empty allowlist after a
-            // stop. Re-apply the last known targets so a toggle takes effect immediately
-            // instead of waiting for the next two-minute profiler tick.
-            if bluetooth, bluetoothReady, let lastSnapshot {
-                personalMonitor.updateTargets(lastSnapshot.personalTargets)
-                personalMonitor.refreshNow()
-            }
-        }
-        if ideviceChanged {
-            if idevice, monitorStarted {
-                ideviceBridge.start()
-            } else {
-                ideviceBridge.stop()
-                ideviceReadings = [:]
-                rebuildDevices()
-            }
-        }
-    }
-
-    private func updatePeripheralMonitors() {
+    private func updateBluetoothMonitors() {
         if bluetoothReady {
             monitor.start()
-            if personalBluetoothEnabled {
-                personalMonitor.start()
-            } else {
-                personalMonitor.stop()
-                personalReadings = [:]
-            }
+            personalMonitor.start()
         } else {
             monitor.stop()
             personalMonitor.stop()
             advertisements = [:]
             personalReadings = [:]
         }
-        if monitorStarted {
-            if ideviceEnabled { ideviceBridge.start() } else { ideviceBridge.stop() }
-        }
-        // Stopping a BLE listener clears its cache, but the published device list is only
-        // rebuilt when the next source callback arrives. Rebuild here so switching a
-        // source off (or turning Bluetooth off) removes its rows immediately.
         if lastSnapshot != nil { rebuildDevices() }
     }
 
     func stop() {
-        guard timer != nil || monitorStarted else { return }
+        guard timer != nil else { return }
         timer?.invalidate()
         timer = nil
         generation += 1
-        monitorStarted = false
         monitor.stop()
         personalMonitor.stop()
         ideviceBridge.stop()
@@ -238,7 +187,7 @@ final class AppleBatteryScanner: ObservableObject {
     private func applyIDevice(_ readings: [String: ApplePersonalReading]) {
         // The bridge can publish an empty dictionary while it restarts or while the phone
         // is between transports. Keep the previous rows; `merge` still drops anything past
-        // the 24-hour retention. Disabling the source clears `ideviceReadings` explicitly.
+        // the 24-hour retention.
         if readings.isEmpty, !ideviceReadings.isEmpty {
             AppleIDeviceBridge.debugLog("idevice empty; keeping \(ideviceReadings.count) previous reading(s)")
             rebuildDevices()
@@ -262,18 +211,13 @@ final class AppleBatteryScanner: ObservableObject {
     /// BLE listeners and the bridge are kicked synchronously so the click has an immediate
     /// effect even while `system_profiler` is still running.
     func refreshNow() {
-        AppleIDeviceBridge.debugLog("manual refresh bluetoothReady=\(bluetoothReady) personal=\(personalBluetoothEnabled) idevice=\(ideviceEnabled)")
+        AppleIDeviceBridge.debugLog("manual refresh bluetoothReady=\(bluetoothReady)")
         if bluetoothReady {
             monitor.refreshNow()
-            if personalBluetoothEnabled { personalMonitor.refreshNow() }
+            personalMonitor.refreshNow()
         }
-        if ideviceEnabled { ideviceBridge.refreshNow() }
+        ideviceBridge.refreshNow()
         refresh()
-    }
-
-    /// Forces the libimobiledevice path to poll now, in addition to its own timer.
-    func refreshIDevice() {
-        if ideviceEnabled { ideviceBridge.refreshNow() }
     }
 
     /// Reads the Bluetooth section of `system_profiler`. Also used by the `--apple` CLI

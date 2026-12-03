@@ -32,6 +32,13 @@ public struct DischargeEstimator {
     }
 
     public struct Summary: Codable, Equatable {
+        // Two falls may fit in the same six-hour bucket. Its totals alone cannot
+        // reconstruct the complete step or tell us that the two readings disagreed.
+        struct InitialStep: Codable, Equatable {
+            let slot: Int
+            let pointsPerHour: Double?
+        }
+        var initialStep: InitialStep?
         var buckets: [Bucket] = []
         var legacy: Bucket?
         public init() {}
@@ -51,6 +58,7 @@ public struct DischargeEstimator {
             if let first = buckets.first, first.slot < oldest { buckets.removeAll { $0.slot < oldest } }
             if let last = buckets.last, last.slot > slot { buckets.removeAll { $0.slot > slot } }
             if let legacy, !(oldest...slot).contains(legacy.slot) { self.legacy = nil }
+            if let initialStep, !(oldest...slot).contains(initialStep.slot) { self.initialStep = nil }
         }
 
         mutating func add(slot: Int, seconds: Double, drop: Int) {
@@ -131,7 +139,7 @@ public struct DischargeEstimator {
         }
         let older = totals(edges[..<half]), newer = totals(edges[half...])
         let seconds = older.seconds + newer.seconds, points = older.points + newer.points
-        guard seconds >= policy.minimumDuration, points >= max(policy.minimumDrop, 2 * quantum) else { return }
+        guard seconds >= policy.minimumDuration, points >= 2 * quantum else { return }
         let a = Double(older.points) / older.seconds, b = Double(newer.points) / newer.seconds
         if max(a, b) <= policy.rateTolerance * min(a, b) { stableEdgeRate = Double(points) * 3600 / seconds }
     }
@@ -152,13 +160,13 @@ public struct DischargeEstimator {
     /// Apply the same retention window to dormant devices at archive checkpoints.
     @discardableResult
     public mutating func expireHistory(at date: Date) -> Bool {
-        let count = summary.buckets.count, hadLegacy = summary.legacy != nil
+        let count = summary.buckets.count, hadLegacy = summary.legacy != nil, step = summary.initialStep
         let slot = Self.slot(date)
         summary.expire(at: slot)
         if let first = edges.first, Self.slot(first.start) < slot - Policy.bucketCount + 1 {
             endEdges()
         }
-        return count != summary.buckets.count || hadLegacy != (summary.legacy != nil)
+        return count != summary.buckets.count || hadLegacy != (summary.legacy != nil) || step != summary.initialStep
     }
 
     public mutating func interrupt() {
@@ -200,7 +208,10 @@ public struct DischargeEstimator {
                 if before > 0 { summary.add(slot: slot - 1, seconds: before, drop: before == elapsed ? drop : 0) }
                 if elapsed > before { summary.add(slot: slot, seconds: elapsed - before, drop: drop) }
                 didAccumulate = true
-                if drop > 0 { registerFall(drop: drop, at: stamp, quantum: q) }
+                if drop > 0 {
+                    summary.initialStep = nil
+                    registerFall(drop: drop, at: stamp, quantum: q)
+                }
                 // A flat reading adds exposure in O(1). Revisit the open plateau at most
                 // every 15 minutes, on the sensor callback, never from a timer or a view.
                 if drop == 0, sameLevel, sameSlot, let lastPrediction,
@@ -217,11 +228,11 @@ public struct DischargeEstimator {
             floor = percent
         }
         lastPrediction = stamp
-        forecast = percent == 0 ? .unavailable : predict(percent: percent, slot: slot, quantum: q)
+        forecast = percent == 0 ? .unavailable : predict(percent: percent, slot: slot, quantum: q, maxGap: maxGap)
         return forecast
     }
 
-    private mutating func predict(percent: Int, slot: Int, quantum: Int) -> Forecast {
+    private mutating func predict(percent: Int, slot: Int, quantum: Int, maxGap: TimeInterval) -> Forecast {
         var recent = Evidence(), month = Evidence(), usage = Observation()
         var tail = 0.0, foundFall = false
         func include(_ b: Bucket, legacy: Bool) {
@@ -249,12 +260,37 @@ public struct DischargeEstimator {
         let recentReady = recent.drop >= needed && recent.falls >= 2 && recent.seconds >= policy.minimumDuration
         let evidence = recentReady ? recent : month
         guard evidence.seconds >= policy.minimumDuration else { return .learning }
-        let rate = stableEdgeRate ?? evidence.rate
+        // A first decline may be the tail of a step that began before connection.
+        // Two falls give us a whole step. Prefer its duration if polling resolved it;
+        // when both falls were sparsely sampled, require agreement with the aggregate.
+        var rate = stableEdgeRate ?? evidence.rate
+        var supportsPoint = evidence.falls >= 2 && evidence.observedDrop >= 2 * quantum
+        if supportsPoint, let saved = summary.initialStep {
+            if let savedRate = saved.pointsPerHour, savedRate > 0, savedRate.isFinite {
+                rate = savedRate
+            } else {
+                supportsPoint = false
+            }
+        } else if supportsPoint, evidence.falls == 2, edges.count == 1, let edge = edges.first {
+            let stepRate = Double(edge.drop) * 3600 / edge.seconds
+            if edge.seconds >= max(policy.minimumDuration, 2 * maxGap) {
+                rate = stepRate
+            } else if max(rate, stepRate) > policy.rateTolerance * min(rate, stepRate) {
+                supportsPoint = false
+            }
+            summary.initialStep = .init(slot: Self.slot(edge.start), pointsPerHour: supportsPoint ? rate : nil)
+        } else if Double(evidence.observedDrop) < needed {
+            if let stableEdgeRate, let first = edges.first {
+                summary.initialStep = .init(slot: Self.slot(first.start), pointsPerHour: stableEdgeRate)
+            } else {
+                supportsPoint = false
+            }
+        }
         let hours = Double(percent) / rate
         let changing = stableEdgeRate == nil && recentReady && max(rate, month.rate) > policy.rateTolerance * min(rate, month.rate)
         let plateau = tail / 3600 * rate > Double(max(2, 2 * quantum))
-        let uncertain = stableEdgeRate == nil && (Double(evidence.observedDrop) < needed || evidence.falls < 2)
-        if uncertain || changing || plateau || percent <= quantum {
+        if supportsPoint { observation.pointsPerHour = rate }
+        if !supportsPoint || changing || plateau || percent <= quantum {
             let margin = max(0.25, min(0.75, Double(quantum) / evidence.drop))
             let longHours = changing ? Double(percent) / month.rate : hours
             // An unusually long plateau is censored evidence of lighter use. Compare
@@ -263,7 +299,6 @@ public struct DischargeEstimator {
             return .range(low: min(hours, longHours) / (1 + margin),
                           high: max(hours, longHours, withPlateau) / (1 - margin), variable: changing || plateau)
         }
-        observation.pointsPerHour = rate
         return .hours(hours)
     }
 

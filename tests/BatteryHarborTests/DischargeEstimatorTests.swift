@@ -76,6 +76,21 @@ final class DischargeEstimatorTests: XCTestCase {
         XCTAssertTrue((l...h).contains(79), "An open plateau must not double the inferred runtime")
     }
 
+    func testSparseContradictoryDropsWaitUntilTheStepPaceAgrees() {
+        var m = DischargeEstimator()
+        _ = read(&m, 85, 0)
+        _ = read(&m, 84, 1)
+        _ = read(&m, 83, 1.1)
+        XCTAssertNil(m.observation.pointsPerHour)
+        var relaunched = DischargeEstimator(summary: m.summary)
+        _ = read(&relaunched, 83, 1.15)
+        XCTAssertNil(relaunched.observation.pointsPerHour, "A restart is not new evidence")
+        _ = read(&m, 82, 1.2)
+        XCTAssertNil(m.observation.pointsPerHour)
+        _ = read(&m, 81, 1.3)
+        XCTAssertEqual(m.observation.pointsPerHour ?? 0, 10, accuracy: 0.001)
+    }
+
     func testSameTraceCoverageAndAccuracyAgainstV1() {
         for switching in [false, true] {
             var m = DischargeEstimator(), errors: [Double] = [], ranges = 0, contained = 0, eligible = 0
@@ -91,7 +106,13 @@ final class DischargeEstimatorTests: XCTestCase {
                 let remaining = truth / (switching ? 5 : 2)
                 switch prediction {
                 case let .hours(h): errors.append(abs(h-remaining))
-                case let .range(l,h,_): ranges += 1; if (l...h).contains(remaining) { contained += 1 }
+                case let .range(l,h,_):
+                    if let rate = m.observation.pointsPerHour {
+                        errors.append(abs(Double(level) / rate - remaining))
+                    } else {
+                        ranges += 1
+                        if (l...h).contains(remaining) { contained += 1 }
+                    }
                 default: continue
                 }
                 if first == nil { first = hour }
@@ -100,7 +121,7 @@ final class DischargeEstimatorTests: XCTestCase {
             guard !sorted.isEmpty else { return XCTFail() }
             let median = (sorted[sorted.count/2]+sorted[(sorted.count-1)/2])/2
             XCTAssertEqual(eligible,switching ? 47 : 190)
-            XCTAssertGreaterThan(errors.count,switching ? 37 : 110)
+            XCTAssertGreaterThanOrEqual(errors.count, switching ? 47 : 170)
             XCTAssertLessThanOrEqual(median,switching ? 0.05001 : 0.62501)
             XCTAssertGreaterThanOrEqual(contained, ranges * 3/4)
             if !switching { XCTAssertLessThanOrEqual(first ?? .infinity,4) }

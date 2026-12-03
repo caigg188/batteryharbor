@@ -136,7 +136,11 @@ final class BatteryRuntimeStore {
                 switch estimate {
                 case let .hours(h): result = .estimate(hours: h)
                 case let .range(low, high, variable):
-                    result = .range(hours: low...high, basis: variable ? .changing : .early)
+                    if let rate = entry.model.observation.pointsPerHour {
+                        result = .estimate(hours: Double(level) / rate, source: variable ? .changing : .lastStep)
+                    } else {
+                        result = .range(hours: low...high, basis: variable ? .changing : .early)
+                    }
                 case .learning: result = .reference(for: device, percent: level)
                 case .unavailable: return nil
                 }
@@ -174,7 +178,7 @@ final class BatteryRuntimeStore {
               device.earbudComponents != nil || device.chargeIndicator == nil,
               let value = results[source]?[device.id], value.stamp == device.updated else { return nil }
         if let time = value.hardware, time.isFresh(at: now), let minutes = time.minutes {
-            return .estimate(hours: Double(minutes) / 60, reported: true)
+            return .estimate(hours: Double(minutes) / 60, source: .hardware)
         }
         return value.local
     }

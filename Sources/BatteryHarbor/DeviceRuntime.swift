@@ -3,9 +3,10 @@ import BatteryHarborCore
 
 struct DeviceRuntime: Equatable, Sendable {
     enum Basis: Sendable { case typicalDays, typicalHours, early, changing }
+    enum EstimateSource: Sendable { case learned, hardware, changing, lastStep }
     enum Projection: Equatable, Sendable {
         case learning
-        case estimate(hours: Double, reported: Bool)
+        case estimate(hours: Double, source: EstimateSource)
         case range(ClosedRange<Double>, Basis)
     }
 
@@ -14,8 +15,8 @@ struct DeviceRuntime: Equatable, Sendable {
     var observation: DischargeEstimator.Observation?
 
     static let learning = Self(projection: .learning)
-    static func estimate(hours: Double, part: String? = nil, reported: Bool = false) -> Self {
-        Self(projection: .estimate(hours: hours, reported: reported), part: part)
+    static func estimate(hours: Double, part: String? = nil, source: EstimateSource = .learned) -> Self {
+        Self(projection: .estimate(hours: hours, source: source), part: part)
     }
 
     static func range(hours: ClosedRange<Double>, basis: Basis, part: String? = nil) -> Self {
@@ -40,51 +41,58 @@ struct DeviceRuntime: Equatable, Sendable {
         return .range(hours: (full.lowerBound * fraction)...(full.upperBound * fraction), basis: basis)
     }
 
-    var label: String? {
+    var label: String? { durationText(spoken: false) }
+
+    var accessibilityText: String {
+        guard let time = durationText(spoken: true) else { return detail }
+        return "预计续航 \(time)。\(detail)"
+    }
+
+    private func durationText(spoken: Bool) -> String? {
         switch projection {
-        case .learning: return "等待放电读数"
+        case .learning:
+            return nil
         case let .estimate(hours, _):
-            guard hours.isFinite, hours >= 0 else { return nil }
-            if hours < 1 { return (part ?? "") + "不到 1 小时" }
-            let days = hours >= 72
-            let value = (days ? hours / 24 : hours).rounded()
-            guard let number = Int(exactly: value) else { return nil }
-            return "\(part ?? "")约 \(number) \(days ? "天" : "小时")"
+            guard hours >= 0, hours.isFinite else { return nil }
+            let unit = hours >= 48 ? (spoken ? "天" : "d") : (spoken ? "小时" : "h")
+            if hours > 0, hours < 1 { return spoken ? "不到 1 小时" : "<1 h" }
+            guard let n = Int(exactly: (hours >= 48 ? hours / 24 : hours).rounded()) else { return nil }
+            return "\(n) \(unit)"
         case let .range(hours, basis):
-            let prefix = (part ?? "") + (basis == .typicalDays || basis == .typicalHours ? "参考 " : "初估 ")
-            let weeks = basis == .typicalDays && hours.lowerBound >= 14 * 24
-            let days = basis == .typicalDays || (basis != .typicalHours && hours.lowerBound >= 72)
-            let unit = weeks ? "周" : days ? "天" : "小时"
-            let scale: Double = weeks ? 168 : days ? 24 : 1
+            let scale: Double
+            let unit: String
+            if basis == .typicalDays, hours.lowerBound >= 14 * 24 {
+                (scale, unit) = (168, "周")
+            } else if hours.lowerBound >= 48 {
+                (scale, unit) = (24, spoken ? "天" : "d")
+            } else {
+                (scale, unit) = (1, spoken ? "小时" : "h")
+            }
             guard let low = Int(exactly: (hours.lowerBound / scale).rounded(.down)),
                   let high = Int(exactly: (hours.upperBound / scale).rounded(.up)) else { return nil }
-            if low < 1 { return "\(prefix)\(max(high, 1)) \(unit)内" }
-            return prefix + (low == high ? "\(low)" : "\(low)–\(high)") + " " + unit
+            if low == high { return "\(low) \(unit)" }
+            if low < 1 { return spoken ? "\(high) \(unit)以内" : "≤\(high) \(unit)" }
+            return "\(low)\(spoken ? " 至 " : "–")\(high) \(unit)"
         }
     }
 
     var detail: String {
-        let text: String
+        let basis: String
         switch projection {
-        case .learning: text = "该设备暂无可用的同类续航参考。取得连续放电读数后会显示初估。"
-        case .estimate(_, true): text = "由设备报告的剩余时间。"
-        case .estimate: text = "根据这台设备近期的电量变化估算剩余连接时长。每 24 个连接小时折算为 1 天。"
-        case .range(_, .typicalDays): text = "同类设备典型日常用法的日历时长，仅供参考。取得本机放电记录后改为估算剩余连接时长。"
-        case .range(_, .typicalHours): text = "同类设备的使用时长范围，仅供参考。取得本机放电记录后按实际耗电速度校准。"
-        case .range(_, .early): text = "按这台设备已观测的电量下降初估剩余连接时长。读数较少或剩余电量接近一个上报档位。"
-        case .range(_, .changing): text = "按本机放电记录估算剩余连接时长。近期耗电速度变化，当前给出较宽范围。"
+        case .learning: return "等待本机放电读数。"
+        case .estimate(_, .hardware): basis = "设备报告的剩余续航"
+        case .estimate(_, .learned): basis = "按本机耗电速度估算剩余连接时长"
+        case .estimate(_, .changing): basis = "按近期耗电估算连接时长，用量有变化"
+        case .estimate(_, .lastStep): basis = "按本机耗电估算连接时长，电量已到最后一档"
+        case .range(_, .typicalDays): basis = "同类设备日常使用的参考范围"
+        case .range(_, .typicalHours): basis = "同类设备使用时长的参考范围"
+        case .range(_, .early): basis = "初步估算连接时长，放电读数较少"
+        case .range(_, .changing): basis = "近期用量有变化，暂估剩余连接时长"
         }
-        var detail = "\(label ?? "")。\(text)"
-        if let observation, observation.seconds >= 3600 {
-            let hours = Int(observation.seconds / 3600)
-            let subject = part == "双耳" ? "续航较短的一侧" : ""
-            detail += " \(subject)已观测 \(hours) 个连接小时，累计下降 \(observation.drop) 个百分点。"
-            if let rate = observation.pointsPerHour {
-                let points = (rate < 0.1 ? rate * 24 : rate).formatted(.number.precision(.fractionLength(0...2)))
-                detail += rate < 0.1 ? " 近期每 24 个连接小时约下降 \(points) 个百分点。" : " 近期每个连接小时约下降 \(points) 个百分点。"
-            }
-        }
-        return detail
+        let scope = part.map { $0 == "双耳" ? "双耳取较短续航，" : "\($0)，" } ?? ""
+        guard let observation, observation.seconds >= 3600 else { return scope + basis + "。" }
+        let drop = observation.drop == 0 ? "电量持平" : "下降 \(observation.drop) 个百分点"
+        return "\(scope)\(basis)。已观测 \(Int(observation.seconds / 3600)) 小时，\(drop)。"
     }
 
     private var bounds: ClosedRange<Double>? {

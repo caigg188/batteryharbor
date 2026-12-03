@@ -193,8 +193,10 @@ enum DeviceOrder {
         if let offline = offlineState(device) {
             return "当前没有实时读数，显示的是上一次电量。\(offline.detail)。设备重新上线后会自动更新。"
         }
-        let base = device.batteryDetail ?? "\(device.caption)。点刷新按钮可重新读取。"
-        return [base, device.runtime?.detail].compactMap { $0 }.joined(separator: " ")
+        if let runtime = device.runtime {
+            return [device.batteryDetail ?? device.caption, runtime.detail].joined(separator: "\n")
+        }
+        return device.batteryDetail ?? "\(device.caption)。点刷新按钮可重新读取。"
     }
 
     static func offlineState(_ device: UIDevice) -> (status: String, detail: String, compact: String)? {
@@ -264,9 +266,6 @@ final class DeviceStore: ObservableObject {
     /// belongs to another signature. Recomputed on every reload; see `InputMonitoringRepair`.
     @Published var readAuthorizationNeedsReset = false
     @Published var bluetoothScanState: BluetoothScanState = .notDetermined
-    @Published var applePersonalBluetoothEnabled = true
-    @Published var appleIDeviceEnabled = true
-    @Published var appleIDeviceStatus = "已关闭"
     @Published var mediaKeysAuthorized = false
     @Published var mediaKeysConfigured = false
     var inputMonitoringState: InputMonitoringState { .init(access: IOHIDAccessType(rawValue: UInt32(clamping: inputAccess))) }
@@ -333,10 +332,6 @@ final class DeviceStore: ObservableObject {
                                       deleted: Preferences.deletedDevices)
             self.reload()
         }.store(in: &subscriptions)
-        appleBattery.$ideviceStatus.receive(on: RunLoop.main).sink { [weak self] status in
-            guard let self else { return }
-            self.assign(\.appleIDeviceStatus, status.text)
-        }.store(in: &subscriptions)
         reload()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.reload() }
@@ -364,15 +359,11 @@ final class DeviceStore: ObservableObject {
         // scanner unconditionally and gate only its two BLE listeners on the radio state.
         appleBattery.start()
         appleBattery.setBluetoothReady(bluetoothState == .ready)
-        appleBattery.setPersonalSources(bluetooth: Preferences.applePersonalBluetoothEnabled,
-                                        idevice: Preferences.appleIDeviceEnabled)
         // `retrieveConnectedPeripherals` is system-wide; the paired-device list from
         // `system_profiler` is the ownership/allowlist gate. `nil` means the profiler has
         // not answered yet, so the BLE scanner keeps its permissive bootstrap policy.
         bluetoothBattery.updateKnownNames(appleBattery.knownBluetoothNames)
         assign(\.bluetoothScanState, bluetoothState)
-        assign(\.applePersonalBluetoothEnabled, Preferences.applePersonalBluetoothEnabled)
-        assign(\.appleIDeviceEnabled, Preferences.appleIDeviceEnabled)
         let rawDisplays = displayDevices()
         let rawWireless = wirelessDevices()
         let rawBluetooth = bluetoothDevices()
@@ -734,22 +725,6 @@ final class DeviceStore: ObservableObject {
     func setChargeReminderThreshold(_ value: Int) {
         if !isDemo { Preferences.chargeReminderThreshold = value }
         chargeReminderThreshold = value
-    }
-    func setApplePersonalBluetoothEnabled(_ enabled: Bool) {
-        applePersonalBluetoothEnabled = enabled
-        guard !isDemo else { return }
-        Preferences.applePersonalBluetoothEnabled = enabled
-        appleBattery.setPersonalSources(bluetooth: enabled,
-                                        idevice: Preferences.appleIDeviceEnabled)
-        reload()
-    }
-    func setAppleIDeviceEnabled(_ enabled: Bool) {
-        appleIDeviceEnabled = enabled
-        guard !isDemo else { return }
-        Preferences.appleIDeviceEnabled = enabled
-        appleBattery.setPersonalSources(bluetooth: Preferences.applePersonalBluetoothEnabled,
-                                        idevice: enabled)
-        reload()
     }
 
     // MARK: system notifications

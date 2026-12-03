@@ -7,28 +7,8 @@ import BatteryHarborCore
 /// through the iPhone's companion-proxy service. A device that has not trusted this Mac
 /// cannot be opened, so the bridge never invents an ownership decision of its own.
 ///
-/// The binaries are optional. When they are absent the bridge reports `.unavailable` and
-/// the app keeps working with the Bluetooth and system_profiler paths only.
+/// The bridge retries discovery when the optional helper binaries are unavailable.
 final class AppleIDeviceBridge: @unchecked Sendable {
-    enum Status: Equatable, Sendable {
-        case disabled
-        case unavailable
-        case idle(Int)
-        case reading
-        case failed(String)
-
-        var text: String {
-            switch self {
-            case .disabled: return "已关闭"
-            case .unavailable: return "未找到 USB / Wi-Fi 读取组件"
-            case .idle(0): return "组件就绪 · 未发现设备"
-            case .idle(let count): return "组件就绪 · \(count) 台设备"
-            case .reading: return "正在读取…"
-            case .failed(let message): return message
-            }
-        }
-    }
-
     struct CommandResult: Equatable, Sendable {
         let output: String
         let timedOut: Bool
@@ -44,8 +24,7 @@ final class AppleIDeviceBridge: @unchecked Sendable {
     typealias Runner = @Sendable (URL, [String], TimeInterval) -> CommandResult
 
     /// Temporary diagnostic switch: `BB_DEBUG_IDEVICE=1` writes the bridge's decisions to
-    /// stderr. The app normally has no logging, and a missing toolchain is otherwise
-    /// invisible unless the Settings row is open.
+    /// stderr, including failures to locate the optional helpers.
     static func debugLog(_ message: String) {
         guard ProcessInfo.processInfo.environment["BB_DEBUG_IDEVICE"] == "1" else { return }
         FileHandle.standardError.write(Data("[idevice] \(message)\n".utf8))
@@ -76,7 +55,6 @@ final class AppleIDeviceBridge: @unchecked Sendable {
     private let runner: Runner
 
     var onReadingsChanged: (@MainActor @Sendable ([String: ApplePersonalReading]) -> Void)?
-    var onStatusChanged: (@MainActor @Sendable (Status) -> Void)?
 
     init(runner: @escaping Runner = AppleIDeviceBridge.liveRunner) {
         self.runner = runner
@@ -91,7 +69,6 @@ final class AppleIDeviceBridge: @unchecked Sendable {
         guard let located = IDeviceToolchain.locate() else {
             toolchain = nil
             Self.debugLog("toolchain missing")
-            postStatus(.unavailable)
             // The tools are optional. Retry quietly: a user may install the Homebrew
             // package while the app is running, and a bundled copy can appear after an
             // in-place update. `stop()` cancels this.
@@ -124,7 +101,6 @@ final class AppleIDeviceBridge: @unchecked Sendable {
         lock.lock()
         readings.removeAll()
         lock.unlock()
-        postStatus(.disabled)
     }
 
     private func scheduleRetry() {
@@ -356,7 +332,6 @@ final class AppleIDeviceBridge: @unchecked Sendable {
         guard running, !polling, let toolchain else { return }
         polling = true
         pollingForceWatch = forceWatch
-        postStatus(.reading)
         let previous = snapshot()
         let watchPoll = lastWatchPoll
         let wirelessEnabled = self.wirelessEnabled
@@ -390,17 +365,7 @@ final class AppleIDeviceBridge: @unchecked Sendable {
                 MainActor.assumeIsolated {
                     self.onReadingsChanged?(snapshot)
                 }
-                self.postStatus(.idle(snapshot.count))
                 if pending { self.poll(forceWatch: true) }
-            }
-        }
-    }
-
-    private func postStatus(_ status: Status) {
-        let callback = onStatusChanged
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                callback?(status)
             }
         }
     }
