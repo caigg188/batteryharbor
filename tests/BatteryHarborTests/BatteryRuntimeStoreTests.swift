@@ -2,97 +2,203 @@ import XCTest
 @testable import BatteryHarbor
 @testable import BatteryHarborCore
 
-/// The tracker uses only these three defaults operations. Keep every byte in
-/// memory and count actual archive replacements, including during an idle replay.
 private final class RuntimeDefaults: UserDefaults {
-    var archive: Data?
+    var storage: [String: Data] = [:]
     var writes = 0
-    override func data(forKey defaultName: String) -> Data? { archive }
-    override func set(_ value: Any?, forKey defaultName: String) { archive = value as? Data; writes += 1 }
-    override func removeObject(forKey defaultName: String) { archive = nil; writes += 1 }
+    override func data(forKey key: String) -> Data? { storage[key] }
+    override func set(_ value: Any?, forKey key: String) { storage[key] = value as? Data; writes += 1 }
+    override func removeObject(forKey key: String) { storage.removeValue(forKey: key) }
 }
 
+@MainActor
 final class BatteryRuntimeStoreTests: XCTestCase {
-    @MainActor
-    func testCheckpointRestartSleepAndDeletion() async throws {
+    private let start = Date(timeIntervalSince1970: 86400 * 1000)
+    private func fixture(_ kind: UIDevice.Kind = .bluetooth, _ category: String = "Remote", id: String = "isolated") -> UIDevice {
+        UIDevice(id: id, kind: kind, name: "Fixture", category: category, status: "", percent: 78,
+                 charging: nil, full: nil, fresh: true, connected: true, mapped: false, selectable: false,
+                 updated: start, brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false, scanning: false)
+    }
+
+    func testRemoteAndReceiverHaveTheSameColdStartAndLocalLearning() async throws {
+        for source in [BatteryRuntimeStore.Source.ble, .receiver] {
+            let defaults = RuntimeDefaults()
+            var tracker = BatteryRuntimeStore(defaults: defaults, now: start)
+            var item = fixture(source == .ble ? .bluetooth : .wireless)
+            func feed(_ h: Double, _ level: Int) -> DeviceRuntime? {
+                let now = start.addingTimeInterval(h*3600)
+                item.updated = now; item.percent = level
+                tracker.update([item], source: source, maxGap: 3601, deleted: [:], now: now)
+                return tracker.result(for: item, source: source, now: now)
+            }
+            XCTAssertEqual(feed(0,78)?.label,"参考 6–21 周")
+            for h in 1...15 { _ = feed(Double(h),78) }
+            XCTAssertTrue(try XCTUnwrap(feed(15,78)?.detail).contains("15 个连接小时，累计下降 0 个百分点"))
+            XCTAssertEqual(feed(16,77)?.projection.isEarly, true)
+            for h in 17...22 { _ = feed(Double(h),93-h) }
+            XCTAssertEqual(feed(22,71)?.label,"约 71 小时")
+            tracker.flush()
+            let writes = defaults.writes, bytes = defaults.storage[BatteryRuntimeStore.storageKey]
+            for _ in 0..<3600 { _ = feed(22,71) }
+            tracker.flush()
+            XCTAssertEqual(defaults.writes,writes)
+            XCTAssertEqual(defaults.storage[BatteryRuntimeStore.storageKey],bytes)
+            tracker = BatteryRuntimeStore(defaults: defaults, now: start.addingTimeInterval(23*3600))
+            let restored = try XCTUnwrap(feed(23,57))
+            XCTAssertNotNil(restored.observation)
+            XCTAssertFalse(restored.label?.hasPrefix("参考") ?? true)
+            tracker.interrupt(acceptNewerThan: start.addingTimeInterval(23.5*3600))
+            XCTAssertNil(feed(23,57))
+            XCTAssertNotNil(feed(24,57)?.label)
+            tracker.forget(item.id)
+            XCTAssertNil(defaults.storage[BatteryRuntimeStore.storageKey])
+            XCTAssertNil(tracker.result(for:item,source:source))
+        }
+    }
+
+    func testHardwarePrecedenceExpiryAndExclusions() async {
+        let tracker = BatteryRuntimeStore(defaults: RuntimeDefaults(), now: start)
+        var row = fixture()
+        func feed(_ at: Date, source: BatteryRuntimeStore.Source = .ble) -> DeviceRuntime? {
+            tracker.update([row], source: source, maxGap: 180, deleted: [:], now: at)
+            return tracker.result(for: row, source: source, now: at)
+        }
+        row.reportedTime = .init(data: Data([0,30,0,0]), at: start)
+        XCTAssertEqual(feed(start),.estimate(hours:0.5,reported:true))
+        XCTAssertEqual(tracker.result(for: row, source: .ble, now: start.addingTimeInterval(1801))?.label,"参考 6–21 周")
+        row.reportedTime = .init(data: Data([2,30,0,0,6,0,0]),at:start)
+        XCTAssertNil(feed(start))
+        row.reportedTime = .init(data: Data([0,255,255,255]),at:start)
+        XCTAssertEqual(feed(start)?.label,"参考 6–21 周")
+        row.charging = true
+        XCTAssertNil(feed(start))
+        row.charging = nil; row.full = true
+        XCTAssertNil(feed(start))
+        row.full = nil; row.connected = false
+        XCTAssertNil(feed(start))
+        row.connected = true; row.fresh = false
+        XCTAssertNil(feed(start))
+        row.fresh = true; row.runtimeEligible = false
+        XCTAssertNil(feed(start))
+        row.reportedTime = .init(data: Data([0,45,0,0]),at:start)
+        XCTAssertNil(feed(start),"Ambiguous multi-battery BLE time cannot be associated with a level")
+        XCTAssertEqual(feed(start,source:.apple),.estimate(hours:0.75,reported:true))
+        row.runtimeEligible = true; row.reportedTime = nil; row.percent = 0
+        XCTAssertNil(feed(start))
+    }
+
+    func testPartChargingDoesNotSuppressOtherEarAndCaseCannotSetListeningTime() async throws {
+        let tracker = BatteryRuntimeStore(defaults: RuntimeDefaults(), now: start)
+        var row = fixture(.bluetooth,"Headset")
+        row.airPodsFamily = .pro; row.charging = true; row.percent = 2
+        func feed(_ l: Int?, _ r: Int?, leftCharging: Bool?, rightCharging: Bool?) -> DeviceRuntime? {
+            row.earbuds = .init(left:l,right:r,caseLevel:2,leftCharging:leftCharging,rightCharging:rightCharging,caseCharging:true)
+            tracker.update([row],source:.apple,maxGap:360,deleted:[:],now:start)
+            return tracker.result(for:row,source:.apple,now:start)
+        }
+        XCTAssertEqual(feed(80,60,leftCharging:false,rightCharging:false)?.label,"双耳参考 2–6 小时")
+        XCTAssertEqual(feed(80,60,leftCharging:true,rightCharging:false)?.label,"右耳参考 2–6 小时")
+        XCTAssertEqual(feed(80,nil,leftCharging:false,rightCharging:nil)?.part,"左耳")
+        XCTAssertNil(feed(nil,nil,leftCharging:nil,rightCharging:nil))
+        XCTAssertNil(feed(80,60,leftCharging:true,rightCharging:true))
+        row.connected = false; row.viaAdvertisement = true
+        XCTAssertNil(feed(80,60,leftCharging:false,rightCharging:false))
+    }
+
+    func testLegacyFlatPeriodMigrationAndExpiry() async throws {
         let defaults = RuntimeDefaults()
-        var tracker = BatteryRuntimeStore(defaults: defaults)
-        var mouse = DeviceStore(demo: .full).wireless[3]
-        let origin = Date().addingTimeInterval(-86400)
-        func ingest(_ minute: Int, _ percent: Int, deleted: Bool = false) {
-            mouse.updated = origin.addingTimeInterval(Double(minute)*60)
-            mouse.percent = percent
-            tracker.update([mouse], source: .receiver, maxGap: 3601, deleted: deleted ? [mouse.id: true] : [:])
-        }
-        for hour in 0...15 { ingest(hour*60, 90-hour) }
-        XCTAssertEqual(tracker.result(for: mouse, source: .receiver)?.label, "约 78 小时")
-        XCTAssertEqual(defaults.writes, 3)
-        for _ in 0..<3600 { ingest(900, 75) }
-        tracker.flush()
-        XCTAssertEqual(defaults.writes, 3)
-        let archive = try XCTUnwrap(defaults.archive)
-        XCTAssertLessThan(archive.count, 1024)
-        print("Runtime replay: one receiver, \(archive.count) archived bytes, \(defaults.writes) checkpoints, 3600 duplicate publications")
-        tracker = BatteryRuntimeStore(defaults: defaults)
-        ingest(960, 30)
-        XCTAssertEqual(tracker.result(for: mouse, source: .receiver), .learning)
-        ingest(1020, 29)
-        XCTAssertEqual(tracker.result(for: mouse, source: .receiver)?.label, "约 29 小时")
-        tracker.interrupt(acceptNewerThan: origin.addingTimeInterval(1100*60))
-        ingest(1020, 29)
-        XCTAssertNil(tracker.result(for: mouse, source: .receiver))
-        ingest(1101, 18)
-        XCTAssertEqual(tracker.result(for: mouse, source: .receiver), .learning)
-        tracker.forget(mouse.id)
-        XCTAssertNil(defaults.archive)
-        for hour in 0...17 { ingest(1110+hour*5, 55-hour, deleted: true) }
-        tracker.flush()
-        XCTAssertNil(defaults.archive)
+        let key: [String:Any] = ["source":"ble","id":"isolated","part":"device"]
+        let pending = ["drop":0,"seconds":15*3600,"falls":0]
+        let record: [String:Any] = ["updated":start,"summary":["recent":[],"pending":pending] as [String:Any]]
+        defaults.storage[BatteryRuntimeStore.legacyKey] = try PropertyListSerialization.data(
+            fromPropertyList:["algorithmVersion":1,"records":[key,record]],format:.binary,options:0)
+        let tracker = BatteryRuntimeStore(defaults:defaults,now:start)
+        XCTAssertNil(defaults.storage[BatteryRuntimeStore.legacyKey])
+        XCTAssertNotNil(defaults.storage[BatteryRuntimeStore.storageKey])
+        let row = fixture()
+        tracker.update([row],source:.ble,maxGap:180,deleted:[:],now:start)
+        let reading = try XCTUnwrap(tracker.result(for:row,source:.ble,now:start))
+        XCTAssertEqual(reading.label,"参考 6–21 周")
+        XCTAssertEqual(reading.observation?.seconds,15*3600)
+        XCTAssertEqual(reading.observation?.drop,0)
+        _ = BatteryRuntimeStore(defaults:defaults,now:start.addingTimeInterval(31*86400))
+        XCTAssertNil(defaults.storage[BatteryRuntimeStore.storageKey])
     }
 
-    @MainActor
-    func testReportedTimeAndFallback() async {
-        let tracker = BatteryRuntimeStore(defaults: RuntimeDefaults())
-        var device = DeviceStore(demo: .full).bluetooth[0]
-        let now = Date()
-        device.updated = now
-        device.reportedTime = BatteryTimeStatus(data: Data([0, 30, 0, 0]), at: now)
-        func feed(_ at: Date) -> DeviceRuntime? {
-            tracker.update([device], source: .ble, maxGap: 180, deleted: [:], now: at)
-            return tracker.result(for: device, source: .ble)
+    func testStorageAndCheckpointBudgetForMonthOfMinuteReadings() async throws {
+        let defaults = RuntimeDefaults(), tracker = BatteryRuntimeStore(defaults:defaults,now:start)
+        var row = fixture()
+        for m in 0...30*1440 {
+            let now = start.addingTimeInterval(Double(m*60))
+            row.updated = now; row.percent = 90 - m/(3*1440)
+            tracker.update([row],source:.ble,maxGap:180,deleted:[:],now:now)
         }
-        XCTAssertEqual(feed(now), .estimate(hours: 0.5, reported: true))
-        XCTAssertEqual(feed(now.addingTimeInterval(1801)), .learning)
-        device.reportedTime = BatteryTimeStatus(data: Data([2, 30, 0, 0, 6, 0, 0]), at: now)
-        XCTAssertNil(feed(now))
-        device.reportedTime = BatteryTimeStatus(data: Data([0, 1, 0, 0]), at: now)
-        XCTAssertEqual(feed(now.addingTimeInterval(61)), .learning)
-        device.reportedTime = nil
-        device.runtimeEligible = false
-        XCTAssertNil(feed(now))
-        device.runtimeEligible = true
-        device.connected = false
-        XCTAssertNil(feed(now))
+        tracker.flush()
+        let data = try XCTUnwrap(defaults.storage[BatteryRuntimeStore.storageKey])
+        XCTAssertLessThanOrEqual(defaults.writes,121)
+        XCTAssertLessThan(data.count,12*1024)
+        print("30 days, 43,201 one-minute readings: \(data.count) bytes, \(defaults.writes) archive writes")
     }
 
-    @MainActor
-    func testAppleComponentsAndMissingEar() async throws {
-        let json = #"{"SPBluetoothDataType":[{"device_connected":[{"Test Buds":{"device_address":"test-address","device_batteryLevelLeft":"80%","device_batteryLevelRight":"60%","device_batteryLevelCase":"2%"}}]}]}"#
-        var row = try XCTUnwrap(AppleBatteryScanner.parse(Data(json.utf8)).first)
-        XCTAssertEqual(row.percent, 2)
-        XCTAssertEqual(row.earbuds, EarbudLevels(left: 80, right: 60, caseLevel: 2))
-        let tracker = BatteryRuntimeStore(defaults: RuntimeDefaults())
-        let origin = Date().addingTimeInterval(-3600)
-        func feed(_ tick: Int, left: Int?, right: Int?) -> DeviceRuntime? {
-            row.updated = origin.addingTimeInterval(Double(tick)*120)
-            row.earbuds = EarbudLevels(left: left, right: right)
-            tracker.update([row], source: .apple, maxGap: 360, deleted: [:], now: row.updated!)
-            return tracker.result(for: row, source: .apple)
+    func testAnotherDeviceCheckpointExpiresDormantBuckets() async throws {
+        let defaults = RuntimeDefaults()
+        let tracker = BatteryRuntimeStore(defaults: defaults, now: start)
+        var row = fixture()
+        for h in [0, 1, 24, 25] {
+            let now = start.addingTimeInterval(Double(h) * 3600)
+            row.updated = now
+            tracker.update([row], source: .ble, maxGap: 3601, deleted: [:], now: now)
         }
-        for tick in 0...30 { _ = feed(tick, left: 80-tick, right: 60-tick) }
-        XCTAssertEqual(tracker.result(for: row, source: .apple)?.label, "双耳约 1 小时")
-        XCTAssertEqual(feed(31, left: 49, right: nil)?.label, "左耳约 2 小时")
-        XCTAssertNil(feed(32, left: nil, right: nil))
-        XCTAssertEqual(feed(33, left: nil, right: 10), .learning)
+        // The device is still within retention, but its first day has aged out.
+        let now = start.addingTimeInterval(30 * 86400)
+        tracker.update([], source: .receiver, maxGap: 3601, deleted: [:], now: now)
+        let restored = BatteryRuntimeStore(defaults: defaults, now: now)
+        row.updated = now
+        restored.update([row], source: .ble, maxGap: 3601, deleted: [:], now: now)
+        let observation = try XCTUnwrap(restored.result(for: row, source: .ble, now: now)?.observation)
+        XCTAssertEqual(observation.seconds, 3600)
+        let data = try XCTUnwrap(defaults.storage[BatteryRuntimeStore.storageKey])
+        let archive = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let records = try XCTUnwrap(archive["records"] as? [Any])
+        let record = try XCTUnwrap(records.last as? [String: Any])
+        let summary = try XCTUnwrap(record["summary"] as? [String: Any])
+        XCTAssertEqual((summary["buckets"] as? [[String: Any]])?.count, 1)
+    }
+
+    func testUnknownCategoryLearnsFromItsOwnReadingsAndAudioAliasesHaveAReference() async {
+        let tracker = BatteryRuntimeStore(defaults: RuntimeDefaults(), now: start)
+        var row = fixture(.bluetooth, "Accessory")
+        tracker.update([row], source: .ble, maxGap: 3601, deleted: [:], now: start)
+        XCTAssertEqual(tracker.result(for: row, source: .ble, now: start)?.label, "等待放电读数")
+        row.percent = 77
+        row.updated = start.addingTimeInterval(3600)
+        tracker.update([row], source: .ble, maxGap: 3601, deleted: [:], now: row.updated!)
+        XCTAssertEqual(tracker.result(for: row, source: .ble, now: row.updated!)?.projection.isEarly, true)
+        for alias in ["Headphones", "Audio", "Headset"] {
+            XCTAssertEqual(DeviceRuntime.reference(for: fixture(.bluetooth, alias), percent: 50).label, "参考 2–20 小时")
+        }
+    }
+
+    func testIdentityBoundAndReceiverReplacement() async throws {
+        let defaults = RuntimeDefaults(), tracker = BatteryRuntimeStore(defaults:defaults,now:start)
+        var rows = (0..<70).map { fixture(.wireless,"Mouse",id:"slot-\($0)") }
+        tracker.update(rows,source:.receiver,maxGap:3601,deleted:[:],now:start)
+        for i in rows.indices { rows[i].percent = 77; rows[i].updated = start.addingTimeInterval(3600) }
+        tracker.update(rows,source:.receiver,maxGap:3601,deleted:[:],now:start.addingTimeInterval(3600))
+        tracker.flush()
+        let data = try XCTUnwrap(defaults.storage[BatteryRuntimeStore.storageKey])
+        let archive = try XCTUnwrap(PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any])
+        let records = try XCTUnwrap(archive["records"] as? [Any])
+        XCTAssertLessThanOrEqual(records.count/2,BatteryRuntimeStore.maximumBatteries)
+        var mouse = rows[0]
+        mouse.name = "Other product"; mouse.percent = 60; mouse.updated = start.addingTimeInterval(7200)
+        tracker.update([mouse],source:.receiver,maxGap:3601,deleted:[:],now:mouse.updated!)
+        XCTAssertTrue(try XCTUnwrap(tracker.result(for:mouse,source:.receiver)?.label).hasPrefix("参考"))
+    }
+}
+
+private extension DeviceRuntime.Projection {
+    var isEarly: Bool {
+        if case .range(_, .early) = self { return true }
+        return false
     }
 }

@@ -722,6 +722,7 @@ final class AppleBatteryScanner: ObservableObject {
         device.updated = reading.lastSeen
         device.status = personalStatus(reading, fresh: fresh)
         device.batteryDetail = personalDetail(reading) ?? base.batteryDetail
+        device.reportedTime = reading.reportedTime
         device.runtimeEligible = false
         return device
     }
@@ -737,7 +738,7 @@ final class AppleBatteryScanner: ObservableObject {
             fresh: fresh, connected: reading.connected, mapped: false, selectable: false,
             updated: reading.lastSeen, brightness: nil, volume: nil,
             brightnessEnabled: false, volumeEnabled: false, scanning: false,
-            batteryDetail: personalDetail(reading), runtimeEligible: false
+            batteryDetail: personalDetail(reading), reportedTime: reading.reportedTime, runtimeEligible: false
         )
     }
 

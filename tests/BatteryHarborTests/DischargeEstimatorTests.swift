@@ -2,102 +2,110 @@ import XCTest
 @testable import BatteryHarborCore
 
 final class DischargeEstimatorTests: XCTestCase {
-    private func read(_ model: inout DischargeEstimator, _ level: Int, _ minute: Int,
-                      step: Int = 1, charging: Bool? = false, since: Date? = nil) -> DischargeEstimator.Forecast {
-        model.observe(percent: level, at: Date(timeIntervalSinceReferenceDate: Double(minute * 60)),
-                      charging: charging, full: nil, quantum: step, maxGap: 3601, connectedSince: since)
+    private func date(_ h: Double) -> Date { Date(timeIntervalSince1970: h * 3600) }
+    private func read(_ model: inout DischargeEstimator, _ level: Int, _ h: Double,
+                      step: Int = 1, charging: Bool? = nil, since: Date? = nil) -> DischargeEstimator.Forecast {
+        model.observe(percent: level, at: date(h), charging: charging, full: nil,
+                      quantum: step, maxGap: 3601, connectedSince: since)
     }
 
-    func testLearningBoundedWindowAndContinuity() {
-        var model = DischargeEstimator()
-        for hour in 0...30 {
-            let result = read(&model, 95-hour, hour*60)
-            if hour < 15 { XCTAssertEqual(result, .learning) }
-            if hour >= 15 { XCTAssertEqual(result, .hours(Double(95-hour))) }
+    func testConnectionBoundariesDeduplicationAndHistoricalForecastOnReturn() throws {
+        var m = DischargeEstimator()
+        XCTAssertEqual(read(&m, 94, 0), .learning)
+        guard case .range = read(&m, 93, 1) else { return XCTFail("First measurable decline should yield a range") }
+        for h in 2...10 { _ = read(&m, 94-h, Double(h)) }
+        XCTAssertEqual(m.forecast, .hours(84))
+        let history = m.summary
+        for _ in 0..<100 { _ = read(&m, 84, 10) }
+        _ = read(&m, 14, 5)
+        XCTAssertEqual(m.summary, history)
+        XCTAssertEqual(read(&m, 60, 11, since: date(10.5)), .hours(60))
+        XCTAssertEqual(read(&m, 25, 48), .hours(25))
+        XCTAssertEqual(m.summary, history)
+        XCTAssertEqual(read(&m, 26, 49, charging: true), .unavailable)
+        var reopened = DischargeEstimator(summary: m.summary)
+        XCTAssertEqual(read(&reopened, 27, 50), .hours(27))
+        XCTAssertEqual(reopened.summary, history)
+        XCTAssertEqual(read(&reopened, 0, 51), .unavailable)
+        XCTAssertEqual(reopened.observe(percent: 100, at: date(52), charging: nil, full: true, quantum: 1, maxGap: 3601), .unavailable)
+    }
+
+    func testRoundingNoiseRechargeCoarseStepsAndFlatTails() {
+        var m = DischargeEstimator()
+        for minute in 0..<120 { _ = read(&m, 80 + minute % 2, Double(minute)/60) }
+        XCTAssertEqual(m.observation.drop, 0)
+        XCTAssertEqual(m.forecast, .learning)
+        m.interrupt()
+        for h in 0...15 { _ = read(&m, 80-h, Double(3+h)) }
+        XCTAssertEqual(m.forecast, .hours(65))
+        for h in 19...26 { _ = read(&m, 65, Double(h)) }
+        guard case let .range(low, high, variable) = m.forecast else { return XCTFail("A long hold should widen the range") }
+        XCTAssertTrue(variable)
+        XCTAssertTrue((low...high).contains(65))
+        XCTAssertLessThan(high, 200)
+        let drop = m.observation.drop
+        _ = read(&m, 95, 27)
+        XCTAssertEqual(m.observation.drop, drop)
+        _ = read(&m, 40, 27.01)
+        XCTAssertEqual(m.observation.drop, drop, "Ignore a gauge correction across a few seconds")
+    }
+
+    func testSlowRemoteLearnsAcrossDaysAndExpires() {
+        var m = DischargeEstimator()
+        for h in 0...1080 {
+            let level = 78 - h/96
+            let f = read(&m, level, Double(h))
+            if h == 15 { XCTAssertEqual(f, .learning); XCTAssertEqual(m.observation.seconds, 15*3600) }
+            if h == 96 { guard case .range = f else { return XCTFail("Four-day first step") }; XCTAssertNil(m.observation.pointsPerHour) }
+            if h == 1056 { XCTAssertEqual(f, .hours(Double(level)*96)); XCTAssertEqual(m.observation.pointsPerHour ?? 0, 1/96.0, accuracy: 0.0001) }
+            XCTAssertLessThanOrEqual(m.summary.buckets.count, 120)
         }
-        XCTAssertEqual(model.summary.recent.count, 3)
-        let saved = model.summary
-        for _ in 0..<100 { _ = read(&model, 65, 1800) }
-        _ = read(&model, 80, 1)
-        XCTAssertEqual(model.summary, saved)
-        let newSession = Date(timeIntervalSinceReferenceDate: 1830*60)
-        XCTAssertEqual(read(&model, 42, 1860, since: newSession), .learning)
-        XCTAssertEqual(model.summary, saved)
-        XCTAssertEqual(read(&model, 30, 2500), .learning)
-        XCTAssertEqual(model.summary, saved)
-        XCTAssertEqual(read(&model, 30, 2501, charging: true), .unavailable)
-        XCTAssertEqual(read(&model, 40, 2510, charging: nil), .learning)
-        XCTAssertEqual(read(&model, 40, 2570, charging: nil), .learning)
-        XCTAssertEqual(read(&model, 39, 2630, charging: nil), .hours(39))
+        XCTAssertLessThanOrEqual(m.observation.seconds, 30*86400)
+        XCTAssertEqual(read(&m, 50, 2000), .learning)
+        XCTAssertFalse(m.summary.hasObservations)
     }
 
-    func testReboundsAndUnexpectedPlateau() {
-        var model = DischargeEstimator()
-        for minute in 0..<60 { _ = read(&model, 55 + minute % 2, minute) }
-        XCTAssertTrue(model.summary.recent.isEmpty)
-        XCTAssertEqual(model.summary.pending.drop, 0)
-        model.interrupt()
-        for hour in 0...15 { _ = read(&model, 87-hour, (hour+1)*60) }
-        XCTAssertEqual(model.forecast, .hours(72))
-        for hour in 17...22 { _ = read(&model, 72, hour*60) }
-        XCTAssertEqual(model.forecast, .variable)
-        XCTAssertEqual(read(&model, 95, 23*60, charging: nil), .learning)
+    func testSixHourBoundaryAndFirstPartialStep() {
+        var m = DischargeEstimator()
+        _ = read(&m, 80, 5.5)
+        _ = read(&m, 79, 6.5)
+        XCTAssertEqual(m.summary.buckets.map(\.seconds), [1800,1800])
+        XCTAssertEqual(m.summary.buckets.map(\.drop), [0,1])
+        _ = read(&m, 79, 7.5)
+        guard case let .range(l,h,_) = m.forecast else { return XCTFail() }
+        XCTAssertTrue((l...h).contains(79), "An open plateau must not double the inferred runtime")
     }
 
-    /// Keep the synthetic trace fixed when comparing policies. Score both error
-    /// and coverage so dropping difficult predictions cannot look like a win.
-    func testQuantizedDischargeReplay() throws {
-        var model = DischargeEstimator()
-        var errors: [Double] = []
-        var eligible = 0
-        for tick in 0...200 {
-            let truth = 100 - Double(tick) * 0.5
-            let level = Int((truth / 5).rounded()) * 5
-            let result = read(&model, level, tick*15, step: 5)
-            guard level > 0 && level < 100 else { continue }
-            eligible += 1
-            if case let .hours(estimate) = result { errors.append(abs(estimate - truth/2)) }
-        }
-        XCTAssertEqual(eligible, 190)
-        XCTAssertEqual(errors.count, 110)
-        XCTAssertEqual(try median(errors), 0.625, accuracy: 0.000_001)
-    }
-
-    private func median(_ errors: [Double]) throws -> Double {
-        let sorted = errors.sorted()
-        let middle = sorted.count / 2
-        let upper = try XCTUnwrap(sorted.dropFirst(middle).first)
-        return sorted.count.isMultiple(of: 2) ? (sorted[middle - 1] + upper) / 2 : upper
-    }
-
-    /// The user switches from 2 to 5 percentage points per hour at hour 20.
-    /// Only score subsequent readings; predictions before the switch cannot see it.
-    func testAdaptsAfterLoadChange() throws {
-        var model = DischargeEstimator()
-        var postSwitchErrors: [Double] = []
-        var eligible = 0
-        for tick in 0...128 {
-            let hour = Double(tick) / 4
-            let level = Int((100 - 2 * min(hour, 20) - 5 * max(0, hour - 20)).rounded())
-            let result = read(&model, level, tick * 15)
-            if hour > 20, level > 0 {
+    func testSameTraceCoverageAndAccuracyAgainstV1() {
+        for switching in [false, true] {
+            var m = DischargeEstimator(), errors: [Double] = [], ranges = 0, contained = 0, eligible = 0
+            var first: Double?
+            for tick in 0...(switching ? 128 : 200) {
+                let hour = Double(tick) / 4
+                let truth = switching ? 100 - 2 * min(hour,20) - 5 * max(0,hour-20) : 100 - 2*hour
+                let q = switching ? 1 : 5
+                let level = Int((truth / Double(q)).rounded()) * q
+                let prediction = read(&m, level, hour, step: q)
+                guard level > 0, level < 100, !switching || hour > 20 else { continue }
                 eligible += 1
-                if case let .hours(estimate) = result { postSwitchErrors.append(abs(estimate - (32 - hour))) }
+                let remaining = truth / (switching ? 5 : 2)
+                switch prediction {
+                case let .hours(h): errors.append(abs(h-remaining))
+                case let .range(l,h,_): ranges += 1; if (l...h).contains(remaining) { contained += 1 }
+                default: continue
+                }
+                if first == nil { first = hour }
             }
+            let sorted = errors.sorted()
+            guard !sorted.isEmpty else { return XCTFail() }
+            let median = (sorted[sorted.count/2]+sorted[(sorted.count-1)/2])/2
+            XCTAssertEqual(eligible,switching ? 47 : 190)
+            XCTAssertGreaterThan(errors.count,switching ? 37 : 110)
+            XCTAssertLessThanOrEqual(median,switching ? 0.05001 : 0.62501)
+            XCTAssertGreaterThanOrEqual(contained, ranges * 3/4)
+            if !switching { XCTAssertLessThanOrEqual(first ?? .infinity,4) }
+            print("Replay switch=\(switching) points=\(errors.count)/\(eligible), ranges=\(ranges), truth inside=\(contained), median point error=\(median) h")
         }
-        XCTAssertEqual(eligible, 47)
-        XCTAssertEqual(postSwitchErrors.count, 37)
-        XCTAssertEqual(try median(postSwitchErrors), 0.05, accuracy: 0.000_001)
-    }
-
-    func testCompatibleWindowChangeKeepsNewestCompletedIntervals() {
-        var baseline = DischargeEstimator()
-        for hour in 0...24 { _ = read(&baseline, 92-hour, hour*60) }
-        let summary = baseline.summary
-        let candidate = DischargeEstimator(summary: summary, policy: .init(window: 2))
-        XCTAssertEqual(candidate.summary.recent, Array(summary.recent.suffix(2)))
-        XCTAssertEqual(candidate.summary.pending, summary.pending)
-        XCTAssertEqual(baseline.summary.recent.count, 3)
     }
 
     func testBluetoothTimeStatusEncodingAndSentinels() throws {
@@ -113,5 +121,14 @@ final class DischargeEstimatorTests: XCTestCase {
         XCTAssertNil(status([0, 30, 0, 0, 0]))
         XCTAssertEqual(status([0, 0, 0, 0])?.minutes, 0)
         XCTAssertFalse(try XCTUnwrap(status([0, 60, 0, 0])).isFresh(at: now.addingTimeInterval(1801)))
+    }
+
+    func testHardwareRefreshReusesExistingPollWithBackoff() {
+        let t = date(0), recent = BatteryTimeStatus(data: Data([0,60,0,0]), at: t)
+        XCTAssertFalse(BatteryTimeStatus.needsRefresh(lastRequest: t, report: nil, now: date(0.2)))
+        XCTAssertTrue(BatteryTimeStatus.needsRefresh(lastRequest: t, report: nil, now: date(0.25)))
+        XCTAssertFalse(BatteryTimeStatus.needsRefresh(lastRequest: date(-1), report: recent, now: date(0.2)))
+        let brief = BatteryTimeStatus(data: Data([0,1,0,0]), at: t)
+        XCTAssertTrue(BatteryTimeStatus.needsRefresh(lastRequest: t, report: brief, now: t.addingTimeInterval(60)))
     }
 }

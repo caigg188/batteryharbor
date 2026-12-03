@@ -785,9 +785,10 @@ final class ApplePersonalMergeTests: XCTestCase {
     func testBluetoothReadingCreatesStablePersonalRow() throws {
         let snapshot = snapshot()
         let now = Date()
+        let reported = try XCTUnwrap(BatteryTimeStatus(data: Data([0, 45, 0, 0]), at: now))
         let reading = ApplePersonalReading(
             displayName: "Alice 的 iPhone", kind: .phone, percent: 58,
-            connected: true, lastSeen: now, source: .bluetooth, model: "iPhone16,2")
+            connected: true, lastSeen: now, source: .bluetooth, model: "iPhone16,2", reportedTime: reported)
         let merged = AppleBatteryScanner.merge(snapshot, advertisements: [:],
                                                personalReadings: ["alice 的 iphone": reading],
                                                at: now)
@@ -799,6 +800,7 @@ final class ApplePersonalMergeTests: XCTestCase {
         XCTAssertTrue(phone.isLive)
         XCTAssertEqual(phone.status, "蓝牙 读取 · 已连接")
         XCTAssertFalse(phone.runtimeEligible)
+        XCTAssertEqual(phone.reportedTime, reported)
     }
 
     func testStaleAndDisconnectedReadingsRemainAsLastKnown() throws {

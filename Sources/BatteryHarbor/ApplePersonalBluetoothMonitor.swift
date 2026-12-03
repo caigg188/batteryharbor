@@ -38,6 +38,7 @@ final class ApplePersonalBluetoothMonitor: NSObject, @unchecked Sendable {
     private var peripheralKeys: [UUID: String] = [:]
     private var batteryCharacteristic: [UUID: CBCharacteristic] = [:]
     private var timeCharacteristic: [UUID: CBCharacteristic] = [:]
+    private var lastTimeRead: [UUID: Date] = [:]
     private var reportedTimes: [UUID: BatteryTimeStatus] = [:]
     private var lastRead: [UUID: TimeInterval] = [:]
     private var rejected: Set<UUID> = []
@@ -204,7 +205,13 @@ final class ApplePersonalBluetoothMonitor: NSObject, @unchecked Sendable {
 
     private func readBattery(_ peripheral: CBPeripheral) {
         guard peripheral.state == .connected else { return }
-        lastRead[peripheral.identifier] = Date().timeIntervalSince1970
+        let now = Date(), id = peripheral.identifier
+        lastRead[id] = now.timeIntervalSince1970
+        if let time = timeCharacteristic[id], time.properties.contains(.read),
+           BatteryTimeStatus.needsRefresh(lastRequest: lastTimeRead[id], report: reportedTimes[id], now: now) {
+            lastTimeRead[id] = now
+            peripheral.readValue(for: time)
+        }
         if let characteristic = batteryCharacteristic[peripheral.identifier] {
             peripheral.readValue(for: characteristic)
         } else {
@@ -225,7 +232,7 @@ final class ApplePersonalBluetoothMonitor: NSObject, @unchecked Sendable {
         let reading = ApplePersonalReading(
             displayName: target.displayName, kind: target.kind, percent: percent,
             charging: reported?.charging, connected: true, lastSeen: now,
-            source: .bluetooth, model: target.model)
+            source: .bluetooth, model: target.model, reportedTime: reported)
         readings[key] = reading
         pruneLocked(now: now)
         let snapshot = readings
@@ -239,12 +246,30 @@ final class ApplePersonalBluetoothMonitor: NSObject, @unchecked Sendable {
         let key = peripheralKeys[identifier]
         if let key, var reading = readings[key] {
             reading.connected = false
+            reading.reportedTime = nil
+            reading.charging = nil
             readings[key] = reading
         }
         let snapshot = readings
         lock.unlock()
         forgetLink(identifier)
         if key != nil { notify(snapshot) }
+    }
+
+    private func updateReportedTime(_ status: BatteryTimeStatus?, for identifier: UUID) {
+        reportedTimes[identifier] = status
+        lock.lock()
+        guard let key = peripheralKeys[identifier], var reading = readings[key],
+              reading.reportedTime != status || reading.charging != status?.charging else {
+            lock.unlock()
+            return
+        }
+        reading.reportedTime = status
+        reading.charging = status?.charging
+        readings[key] = reading
+        let snapshot = readings
+        lock.unlock()
+        notify(snapshot)
     }
 
     private func reject(_ peripheral: CBPeripheral) {
@@ -266,6 +291,7 @@ final class ApplePersonalBluetoothMonitor: NSObject, @unchecked Sendable {
         peripheralKeys.removeValue(forKey: identifier)
         batteryCharacteristic.removeValue(forKey: identifier)
         timeCharacteristic.removeValue(forKey: identifier)
+        lastTimeRead.removeValue(forKey: identifier)
         reportedTimes.removeValue(forKey: identifier)
         lastRead.removeValue(forKey: identifier)
     }
@@ -275,6 +301,7 @@ final class ApplePersonalBluetoothMonitor: NSObject, @unchecked Sendable {
         peripheralKeys.removeAll()
         batteryCharacteristic.removeAll()
         timeCharacteristic.removeAll()
+        lastTimeRead.removeAll()
         reportedTimes.removeAll()
         lastRead.removeAll()
         rejected.removeAll()
@@ -375,7 +402,8 @@ extension ApplePersonalBluetoothMonitor: CBPeripheralDelegate {
               invalidatedServices.contains(where: { $0.uuid == service }) else { return }
         batteryCharacteristic.removeValue(forKey: peripheral.identifier)
         timeCharacteristic.removeValue(forKey: peripheral.identifier)
-        reportedTimes.removeValue(forKey: peripheral.identifier)
+        lastTimeRead.removeValue(forKey: peripheral.identifier)
+        updateReportedTime(nil, for: peripheral.identifier)
         peripheral.discoverServices([service, genericAccess])
     }
 
@@ -406,9 +434,11 @@ extension ApplePersonalBluetoothMonitor: CBPeripheralDelegate {
                     peripheral.setNotifyValue(true, for: characteristic)
                 }
             } else if service.uuid == self.service, characteristic.uuid == timeStatus,
+                      peripheral.services?.filter({ $0.uuid == self.service }).count == 1,
                       timeCharacteristic[peripheral.identifier] !== characteristic {
                 timeCharacteristic[peripheral.identifier] = characteristic
                 if characteristic.properties.contains(.read) {
+                    lastTimeRead[peripheral.identifier] = Date()
                     peripheral.readValue(for: characteristic)
                 }
                 if !characteristic.properties.intersection([.notify, .indicate]).isEmpty {
@@ -428,15 +458,7 @@ extension ApplePersonalBluetoothMonitor: CBPeripheralDelegate {
             guard timeCharacteristic[peripheral.identifier] === characteristic else { return }
             let status = error == nil
                 ? characteristic.value.flatMap { BatteryTimeStatus(data: $0, at: Date()) } : nil
-            reportedTimes[peripheral.identifier] = status
-            lock.lock()
-            if let key = peripheralKeys[peripheral.identifier], var reading = readings[key] {
-                reading.charging = status?.charging ?? reading.charging
-                readings[key] = reading
-            }
-            let snapshot = readings
-            lock.unlock()
-            notify(snapshot)
+            updateReportedTime(status, for: peripheral.identifier)
             return
         }
         guard error == nil, let value = characteristic.value, !value.isEmpty else { return }

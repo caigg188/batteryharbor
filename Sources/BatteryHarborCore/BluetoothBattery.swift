@@ -83,6 +83,7 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
     private let battery = CBUUID(string: "2A19")
     private let timeStatus = CBUUID(string: "2BEE")
     private var timeCharacteristics: [UUID: CBCharacteristic] = [:]
+    private var lastTimeRead: [UUID: Date] = [:]
     private var reportedTimes: [UUID: BatteryTimeStatus] = [:]
     private let changes = PassthroughSubject<[BluetoothRow], Never>()
     public var rowChanges: AnyPublisher<[BluetoothRow], Never> { changes.eraseToAnyPublisher() }
@@ -265,6 +266,7 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
         peripherals.removeAll()
         batteryCharacteristic.removeAll()
         timeCharacteristics.removeAll()
+        lastTimeRead.removeAll()
         reportedTimes.removeAll()
         lastRead.removeAll()
         sampledThisConnection.removeAll()
@@ -274,6 +276,7 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
         peripherals.removeValue(forKey: identifier)
         batteryCharacteristic.removeValue(forKey: identifier)
         timeCharacteristics.removeValue(forKey: identifier)
+        lastTimeRead.removeValue(forKey: identifier)
         reportedTimes.removeValue(forKey: identifier)
         lastRead.removeValue(forKey: identifier)
         sampledThisConnection.remove(identifier)
@@ -331,7 +334,13 @@ public final class BluetoothBattery: NSObject, @unchecked Sendable {
 
     private func readBattery(_ peripheral: CBPeripheral) {
         guard peripheral.state == .connected else { return }
-        lastRead[peripheral.identifier] = Date().timeIntervalSince1970
+        let now = Date(), id = peripheral.identifier
+        lastRead[id] = now.timeIntervalSince1970
+        if let time = timeCharacteristics[id], time.properties.contains(.read),
+           BatteryTimeStatus.needsRefresh(lastRequest: lastTimeRead[id], report: reportedTimes[id], now: now) {
+            lastTimeRead[id] = now
+            peripheral.readValue(for: time)
+        }
         if let characteristic = batteryCharacteristic[peripheral.identifier] {
             peripheral.readValue(for: characteristic)
         } else {
@@ -483,6 +492,7 @@ extension BluetoothBattery: CBPeripheralDelegate {
         guard isCurrent(peripheral), invalidatedServices.contains(where: { $0.uuid == service }) else { return }
         batteryCharacteristic.removeValue(forKey: peripheral.identifier)
         timeCharacteristics.removeValue(forKey: peripheral.identifier)
+        lastTimeRead.removeValue(forKey: peripheral.identifier)
         reportedTimes.removeValue(forKey: peripheral.identifier)
         sampledThisConnection.remove(peripheral.identifier)
         publish()
@@ -525,7 +535,10 @@ extension BluetoothBattery: CBPeripheralDelegate {
                       timeCharacteristics[peripheral.identifier] !== characteristic,
                       peripheral.services?.filter({ $0.uuid == self.service }).count == 1 {
                 timeCharacteristics[peripheral.identifier] = characteristic
-                if !debugGATT, characteristic.properties.contains(.read) { peripheral.readValue(for: characteristic) }
+                if !debugGATT, characteristic.properties.contains(.read) {
+                    lastTimeRead[peripheral.identifier] = Date()
+                    peripheral.readValue(for: characteristic)
+                }
                 if !debugGATT, !characteristic.properties.intersection([.notify, .indicate]).isEmpty {
                     peripheral.setNotifyValue(true, for: characteristic)
                 }

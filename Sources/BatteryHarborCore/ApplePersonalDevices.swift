@@ -48,12 +48,13 @@ public struct ApplePersonalReading: Equatable, Sendable {
     public var source: ApplePersonalSource
     public var model: String?
     public var parentName: String?
+    public var reportedTime: BatteryTimeStatus?
     public var udid: String?
 
     public init(displayName: String, kind: AppleDeviceKind, percent: Int,
                 charging: Bool? = nil, connected: Bool, lastSeen: Date,
                 source: ApplePersonalSource, model: String? = nil,
-                parentName: String? = nil, udid: String? = nil) {
+                parentName: String? = nil, udid: String? = nil, reportedTime: BatteryTimeStatus? = nil) {
         self.displayName = displayName
         self.kind = kind
         self.percent = percent
@@ -63,6 +64,7 @@ public struct ApplePersonalReading: Equatable, Sendable {
         self.source = source
         self.model = model
         self.parentName = parentName
+        self.reportedTime = reportedTime
         self.udid = udid
     }
 
