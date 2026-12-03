@@ -128,7 +128,7 @@ struct HarborAppearancePage: View {
     }
 
     private func editorPreview(_ width: CGFloat, _ height: CGFloat) -> some View {
-        HarborMiniWindow(palette: appearance.palette, scheme: scheme, layout: appearance.layout,
+        HarborMiniWindow(palette: appearance.palette, layout: appearance.layout,
                          devices: store.all, wash: appearance.wash, image: appearance.backgroundThumbImage,
                          dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
                          tone: appearance.backdropTone, width: width, height: height)
@@ -602,6 +602,7 @@ struct HarborAppearancePage: View {
 struct HarborLayoutSampleRow: View {
     let device: UIDevice
     let palette: ThemePalette
+    @Environment(\.harborBatteryPalette) private var batteryPalette
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -609,14 +610,13 @@ struct HarborLayoutSampleRow: View {
             HarborIconTile(device: device, size: 30, tint: palette.accent)
             VStack(alignment: .leading, spacing: 4) {
                 Text(device.name).font(HarborType.rowTitle).foregroundStyle(HarborColor.ink).lineLimit(1)
-                HarborMiniBar(percent: device.percent ?? 0,
-                              color: HarborColor.battery(percent: device.percent),
-                              width: 110, height: 3)
+                HarborBatteryRail(percent: device.percent, width: 110, height: 3,
+                                  isCurrent: device.currentBatteryPercent != nil)
             }
             Spacer(minLength: 0)
             Text(device.percent.map { "\($0)%" } ?? "—")
                 .font(HarborType.number)
-                .foregroundStyle(HarborColor.battery(percent: device.percent))
+                .foregroundStyle(batteryPalette.ink(for: device.currentBatteryPercent))
         }
         .padding(.horizontal, 10)
         .frame(height: 40)
@@ -631,6 +631,7 @@ struct HarborLayoutSampleRow: View {
 struct HarborLayoutSampleCard: View {
     let device: UIDevice
     let palette: ThemePalette
+    @Environment(\.harborBatteryPalette) private var batteryPalette
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -639,10 +640,9 @@ struct HarborLayoutSampleCard: View {
             Text(device.name).font(HarborType.rowTitle).foregroundStyle(HarborColor.ink).lineLimit(1)
             Text(device.percent.map { "\($0)%" } ?? "—")
                 .font(HarborType.bigNumber)
-                .foregroundStyle(HarborColor.battery(percent: device.percent))
-            HarborMiniBar(percent: device.percent ?? 0,
-                          color: HarborColor.battery(percent: device.percent),
-                          width: 90, height: 3)
+                .foregroundStyle(batteryPalette.ink(for: device.currentBatteryPercent))
+            HarborBatteryRail(percent: device.percent, width: 90, height: 3,
+                              isCurrent: device.currentBatteryPercent != nil)
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)

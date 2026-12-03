@@ -43,6 +43,7 @@ struct HarborAppMark: View {
 struct HarborHeroCard: View {
     @ObservedObject var store: DeviceStore
     let palette: ThemePalette
+    @Environment(\.harborBatteryPalette) private var batteryPalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The hovered rail segment, by device id rather than index: a refresh can insert or
     /// drop a device while the pointer is still on the rail.
@@ -64,7 +65,7 @@ struct HarborHeroCard: View {
         if coverage.isPartial {
             return ("\(coverage.readingCount)/\(coverage.deviceCount) 台有读数", .harborAmberText)
         }
-        if hasLowBattery { return ("\(coverage.deviceCount) 台设备 · 电量偏低", .harborAmberText) }
+        if hasLowBattery { return ("\(coverage.deviceCount) 台设备 · 电量偏低", batteryPalette.ink(for: coverage.lowest)) }
         return ("\(coverage.deviceCount) 台设备 · 读数已就绪", .harborGreen)
     }
 
@@ -76,7 +77,7 @@ struct HarborHeroCard: View {
 
     var body: some View {
         let average = coverage.average
-        let tint = average == nil ? HarborColor.secondary : HarborColor.battery(percent: average)
+        let tint = batteryPalette.ink(for: average, fallback: HarborColor.secondary)
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
@@ -91,7 +92,7 @@ struct HarborHeroCard: View {
                     if average != nil {
                         Text("%")
                             .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(tint.opacity(0.82))
+                            .foregroundStyle(tint)
                             .baselineOffset(8)
                     }
                     Text("平均电量")
@@ -152,13 +153,11 @@ struct HarborHeroCard: View {
 
     private func railSegment(_ device: UIDevice?) -> some View {
         let percent = device?.currentBatteryPercent
-        let tint = percent.map { HarborColor.battery(percent: $0) } ?? HarborColor.hairlineStrong
+        let tint = batteryPalette.fill(for: percent, fallback: HarborColor.hairlineStrong)
         let hovered = device.map { $0.id == hoveredDeviceID } ?? false
         return RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-            .fill(LinearGradient(colors: [tint.opacity(hovered ? 0.90 : 0.72), tint],
-                                 startPoint: .leading, endPoint: .trailing))
+            .fill(tint)
             .frame(height: hovered ? 10 : 7)
-            .shadow(color: tint.opacity(hovered ? 0.38 : 0), radius: hovered ? 5 : 0, y: 1)
             .frame(maxWidth: .infinity)
             .frame(height: 22, alignment: .bottom)
             .contentShape(Rectangle())
@@ -217,9 +216,8 @@ struct HarborHeroCard: View {
     }
 
     private func hoverBadge(_ device: UIDevice, badgeWidth: CGFloat, caretX: CGFloat) -> some View {
-        let tint = device.currentBatteryPercent.map { HarborColor.battery(percent: $0) }
-            ?? device.percent.map { HarborColor.battery(percent: $0) }
-            ?? HarborColor.tertiary
+        let tint = batteryPalette.ink(for: device.currentBatteryPercent,
+                                      fallback: device.percent == nil ? HarborColor.tertiary : HarborColor.secondary)
         return HStack(spacing: 7) {
             ZStack {
                 Circle().fill(tint.opacity(0.14)).frame(width: 20, height: 20)
@@ -268,11 +266,13 @@ struct HarborHeroCard: View {
         let lowest = coverage.lowest
         let mapped = store.mappedCount
         let prefix = includesApproximate ? "≈" : ""
+        let tint = batteryPalette.ink(for: lowest, fallback: HarborColor.tertiary)
+        let value = Text(verbatim: lowest.map { "\(prefix)\($0)%" } ?? "—").foregroundStyle(tint)
         return HStack(spacing: 8) {
-            legend("最低 \(lowest.map { "\(prefix)\($0)%" } ?? "—")", tint: HarborColor.battery(percent: lowest))
+            legend(Text("最低 \(value)"), tint: tint)
                 .accessibilityLabel("最低电量 \(lowest.map { "\(includesApproximate ? "约" : "")\($0)%" } ?? "暂无读数")")
             legendDot
-            legend("系统映射 \(mapped) 台", tint: mapped > 0 ? palette.accent : HarborColor.tertiary)
+            legend(Text("系统映射 \(mapped) 台"), tint: mapped > 0 ? palette.accent : HarborColor.tertiary)
             legendDot
                 .opacity(breakdown.isEmpty ? 0 : 1)
             if !breakdown.isEmpty {
@@ -288,10 +288,10 @@ struct HarborHeroCard: View {
             .accessibilityHidden(true)
     }
 
-    private func legend(_ text: String, tint: Color) -> some View {
+    private func legend(_ text: Text, tint: Color) -> some View {
         HStack(spacing: 4) {
             Circle().fill(tint).frame(width: 4, height: 4).accessibilityHidden(true)
-            Text(text).font(.system(size: 10)).foregroundStyle(HarborColor.secondary)
+            text.font(.system(size: 10)).foregroundStyle(HarborColor.secondary)
         }
         .accessibilityElement(children: .combine)
         .fixedSize(horizontal: true, vertical: false)
@@ -671,6 +671,7 @@ private struct HarborCompatibilityButton: View {
 private struct HarborBatteryReadout: View {
     let device: UIDevice
     let size: CGFloat
+    @Environment(\.harborBatteryPalette) private var batteryPalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -685,7 +686,7 @@ private struct HarborBatteryReadout: View {
             }
             Text(value ?? "—")
                 .font(.system(size: size, weight: .bold).monospacedDigit())
-                .foregroundStyle(current == nil ? HarborColor.secondary : HarborPanelInk.battery(percent: current))
+                .foregroundStyle(batteryPalette.ink(for: current, fallback: HarborColor.secondary))
                 .contentTransition(reduceMotion ? .identity : .numericText())
         }
         .accessibilityElement(children: .ignore)
@@ -829,8 +830,7 @@ struct HarborDeviceRow: View {
                 } else {
                     VStack(alignment: .trailing, spacing: 4) {
                         HarborBatteryReadout(device: device, size: 20)
-                        HarborLevelBar(percent: current, color: HarborPanelInk.battery(percent: current),
-                                       height: 3, width: 64, charge: device.chargeIndicator, track: HarborPanelInk.track)
+                        HarborLevelBar(percent: current, height: 3, width: 64, charge: device.chargeIndicator)
                     }
                 }
                 trailingControls
@@ -969,8 +969,7 @@ struct HarborDeviceCard: View {
                 HarborCompatibilityButton(palette: palette)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                HarborLevelBar(percent: current, color: HarborPanelInk.battery(percent: current),
-                               height: 3, charge: device.chargeIndicator, track: HarborPanelInk.track)
+                HarborLevelBar(percent: current, height: 3, charge: device.chargeIndicator)
                     .frame(height: 12)
                 HStack(spacing: 6) {
                     cardCaption

@@ -21,19 +21,6 @@ enum HarborColor {
     static let innerGlass = Color.dynamic(light: NSColor(hex: 0xFFFFFF, alpha: 0.30),
                                           dark: NSColor(hex: 0xFFFFFF, alpha: 0.08))
     static let shadow = Color.black.opacity(0.08)
-
-    /// Battery tiers shared by rows, cards and the menu bar panel:
-    /// below 20 % red, 20…60 % orange, above 60 % green.
-    static func battery(percent: Int?) -> Color {
-        guard let percent else { return tertiary }
-        if percent < 20 { return .harborRed }
-        if percent <= 60 { return .harborAmber }
-        return .harborGreen
-    }
-
-    static func level(_ device: UIDevice) -> Color {
-        battery(percent: device.percent)
-    }
 }
 
 /// Foregrounds shared by the glass panel and the compact device readouts.
@@ -44,15 +31,8 @@ enum HarborPanelInk {
     static let partLabel = Color.adaptive(light: 0x52606E, dark: 0xB5C3CD)
     static let green = Color.adaptive(light: 0x075F3D, dark: 0x76E9AD)
     static let amber = Color.adaptive(light: 0x794300, dark: 0xFFCF87)
-    static let red = Color.adaptive(light: 0x962839, dark: 0xFFA0A9)
     static let track = Color.dynamic(light: NSColor(hex: 0x405457, alpha: 0.17),
                                      dark: NSColor(hex: 0xA3BCC1, alpha: 0.26))
-
-    static func battery(percent: Int?) -> Color {
-        guard let percent else { return muted }
-        if percent < 20 { return red }
-        return percent <= 60 ? amber : green
-    }
 }
 
 extension Color {
@@ -513,49 +493,71 @@ struct HarborVisualEffect: NSViewRepresentable {
 
 struct HarborLevelBar: View {
     let percent: Int?
-    var color: Color
     var height: CGFloat = 4
     var width: CGFloat? = nil
     var charge: ChargeState? = nil
     var boltSize: CGFloat = 8
-    var track: Color = HarborColor.ink.opacity(0.075)
+    var isCurrent = true
+    @Environment(\.harborBatteryPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.harborAnimationsEnabled) private var animationsEnabled
     @Environment(\.harborOffscreen) private var offscreen
 
     func showsSweep(visible: Bool, reduceMotion: Bool, offscreen: Bool) -> Bool {
-        visible && !reduceMotion && !offscreen && charge == .charging && (1..<100).contains(percent ?? 0)
+        isCurrent && visible && !reduceMotion && !offscreen && charge == .charging && (1..<100).contains(percent ?? 0)
     }
 
     var body: some View {
         HStack(spacing: 2) {
             ZStack {
-                if percent != nil, charge == .charging || charge == .full {
+                if isCurrent, percent != nil, charge == .charging || charge == .full {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: boltSize, weight: .semibold))
-                        .foregroundStyle(color)
+                        .foregroundStyle(palette.fill(for: percent))
                 }
             }
             .frame(width: ceil(boltSize * 0.75), height: boltSize)
             GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(track)
-                    if let percent, percent > 0 {
-                        Capsule()
-                            .fill(LinearGradient(colors: [color.opacity(0.76), color],
-                                                 startPoint: .leading, endPoint: .trailing))
-                            .overlay {
-                                if showsSweep(visible: animationsEnabled, reduceMotion: reduceMotion, offscreen: offscreen) {
-                                    HarborChargeSweep().allowsHitTesting(false)
-                                }
-                            }
-                            .frame(width: geo.size.width * CGFloat(min(percent, 100)) / 100)
-                    }
-                }
+                HarborBatteryRail(percent: percent, width: geo.size.width, height: height,
+                                  track: HarborPanelInk.track, isCurrent: isCurrent,
+                                  showsSweep: showsSweep(visible: animationsEnabled, reduceMotion: reduceMotion,
+                                                         offscreen: offscreen))
             }
             .frame(width: width, height: height)
         }
         .fixedSize(horizontal: false, vertical: true)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Leave a small gap in the empty portion so the fill never needs an outline.
+struct HarborBatteryRail: View {
+    let percent: Int?
+    let width: CGFloat
+    let height: CGFloat
+    var track: Color = HarborColor.ink.opacity(0.10)
+    var isCurrent = true
+    var showsSweep = false
+    @Environment(\.harborBatteryPalette) private var palette
+
+    var body: some View {
+        let filled = width * CGFloat(min(100, max(0, percent ?? 0))) / 100
+        let gap: CGFloat = filled > 0 ? (width <= 25 ? 1 : 1.5) : 0
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(palette.emptyTrack ?? track)
+                .frame(width: max(0, width - filled - gap))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            if filled > 0 {
+                Capsule()
+                    .fill(palette.fill(for: isCurrent ? percent : nil))
+                    .overlay {
+                        if showsSweep { HarborChargeSweep().allowsHitTesting(false) }
+                    }
+                    .frame(width: filled)
+            }
+        }
+        .frame(width: width, height: height)
         .accessibilityHidden(true)
     }
 }

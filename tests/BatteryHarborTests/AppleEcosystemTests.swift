@@ -345,10 +345,17 @@ final class AppleBatteryScannerSnapshotTests: XCTestCase {
         XCTAssertEqual(max.airPodsFamily, .max)
         XCTAssertEqual(max.currentBatteryPercent, 85)
         XCTAssertNil(max.earbudComponents)
-        let beats = try XCTUnwrap(rows.first { $0.name == "运动耳机" })
+        var beats = try XCTUnwrap(rows.first { $0.name == "运动耳机" })
         XCTAssertNil(beats.airPodsFamily)
         XCTAssertEqual(beats.earbudComponents?.levels.left, 50)
         XCTAssertNil(beats.captionDetail)
+        beats.earbuds = nil
+        for detail in ["50%", "50%⚡"] {
+            beats.batteryDetail = detail
+            XCTAssertNil(beats.captionDetail)
+        }
+        beats.batteryDetail = "经 iPhone"
+        XCTAssertEqual(beats.captionDetail, "经 iPhone")
     }
 
     func testFullMaxAdvertisementWithoutChargingBitHasNoPowerMarker() throws {

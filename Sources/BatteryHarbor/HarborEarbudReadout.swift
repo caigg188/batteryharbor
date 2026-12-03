@@ -6,6 +6,7 @@ struct HarborEarbudReadout: View {
     let levels: EarbudLevels
     let current: Bool
     let placement: Placement
+    @Environment(\.harborBatteryPalette) private var palette
 
     private var sizes: (digits: CGFloat, suffix: CGFloat, glyph: CGFloat, label: CGFloat) {
         switch placement {
@@ -38,7 +39,6 @@ struct HarborEarbudReadout: View {
         let reading = part.reading(in: levels)
         let value = reading.value
         let onPower = current && value != nil && reading.charging == true
-        let color = HarborPanelInk.battery(percent: current ? value : nil)
         let state = value.map { "\(current ? "" : "上次电量 ")\($0)%" } ?? "暂无读数"
 
         let label = HStack(spacing: 1.5) {
@@ -59,14 +59,14 @@ struct HarborEarbudReadout: View {
                 Text("%").font(.system(size: sizes.suffix, weight: .semibold))
             }
         }
-        .foregroundStyle(color)
+        .foregroundStyle(palette.ink(for: current ? value : nil))
         .fixedSize()
 
         let menu = placement == .menu
-        let bar = HarborLevelBar(percent: value, color: color, height: menu ? 2.5 : 3,
+        let bar = HarborLevelBar(percent: value, height: menu ? 2.5 : 3,
                                  width: placement == .card ? nil : (menu ? 18 : 25),
                                  charge: onPower ? .charging : nil,
-                                 boltSize: placement == .list ? 7 : 6, track: HarborPanelInk.track)
+                                 boltSize: placement == .list ? 7 : 6, isCurrent: current)
         return Group {
             if placement == .card {
                 VStack(spacing: 0.5) {

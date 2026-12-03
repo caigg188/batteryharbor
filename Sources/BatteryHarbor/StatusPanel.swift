@@ -110,6 +110,7 @@ struct StatusPanel: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.harborOffscreen) private var offscreen
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.harborBatteryPalette) private var batteryPalette
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focusedButton: FocusTarget?
@@ -235,7 +236,7 @@ struct StatusPanel: View {
         if coverage.readingCount == 0 {
             (tint, title, icon) = (HarborPanelInk.text, "低电状态未知", "minus.circle")
         } else if coverage.lowCount > 0 {
-            (tint, title, icon) = (HarborPanelInk.amber, "\(coverage.lowCount) 台需充电", "exclamationmark.circle.fill")
+            (tint, title, icon) = (batteryPalette.ink(for: 0), "\(coverage.lowCount) 台需充电", "exclamationmark.circle.fill")
         } else if coverage.isPartial {
             (tint, title, icon) = (HarborPanelInk.text, "部分设备暂无读数", "info.circle")
         } else {
@@ -405,7 +406,6 @@ struct StatusPanel: View {
         // stale (a personal device between polls, for example). The status line says
         // "暂无新读数", so the number is not presented as current.
         let percent = current ?? device.percent
-        let tint = HarborPanelInk.battery(percent: current)
         let parts = device.earbudComponents
         return HStack(spacing: parts == nil ? 8 : 0) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
@@ -430,13 +430,13 @@ struct StatusPanel: View {
             } else {
                 Text(percent.map(device.batteryText) ?? "—")
                     .font(.system(size: 15.5, weight: .bold).monospacedDigit())
-                    .foregroundStyle(tint)
+                    .foregroundStyle(batteryPalette.ink(for: current))
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .accessibilityLabel(current != nil ? "电量" : "上次电量")
                     .accessibilityValue([percent.map(device.batteryText) ?? "暂无读数", device.chargeIndicator?.label]
                         .compactMap { $0 }.joined(separator: "，"))
-                HarborLevelBar(percent: percent, color: tint, height: 3, width: 44,
-                               charge: device.chargeIndicator, track: HarborPanelInk.track)
+                HarborLevelBar(percent: percent, height: 3, width: 44,
+                               charge: device.chargeIndicator, isCurrent: current != nil)
             }
         }
         .padding(.horizontal, 6)

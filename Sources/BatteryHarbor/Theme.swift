@@ -308,11 +308,8 @@ enum ThemePreset: String, CaseIterable, Identifiable {
 extension Color {
     /// The accent is a moving target; these are semantic and never themed.
     static let harborGreen = Color.adaptive(light: 0x009040, dark: 0x55BA82)
-    static let harborAmber = Color.adaptive(light: 0xFF9801, dark: 0xFFB340)
-    /// A deeper amber for small warning text on light surfaces; the bright tier colour
-    /// stays for numbers, rings and bars.
+    /// Warning text used for permissions, incomplete readings and other status messages.
     static let harborAmberText = Color.adaptive(light: 0xC46A00, dark: 0xFFB340)
-    static let harborRed = Color.adaptive(light: 0xCF0100, dark: 0xFF6B6B)
 }
 
 // MARK: - Layout / navigation

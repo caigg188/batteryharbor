@@ -43,8 +43,12 @@ struct UIDevice: Identifiable, Equatable {
         return (airPodsFamily, earbuds)
     }
 
-    /// Structured Apple audio already has its readings on the trailing side.
-    var captionDetail: String? { earbuds == nil && airPodsFamily == nil ? batteryDetail : nil }
+    /// A battery value already has a styled readout. Keep independent details such as the Watch's source.
+    var captionDetail: String? {
+        guard earbuds == nil, airPodsFamily == nil, let batteryDetail else { return nil }
+        if let percent, batteryDetail == "\(percent)%" || batteryDetail == "\(percent)%⚡" { return nil }
+        return batteryDetail
+    }
     var reportedTime: BatteryTimeStatus?
     var runtimeEligible = true
     var sampledSince: Date?

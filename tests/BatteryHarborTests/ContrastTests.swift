@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import BatteryHarbor
 
@@ -5,6 +6,43 @@ import XCTest
 /// ship raw accents (2.5–3.8:1 against white on the lightest gradient pixel); these
 /// tests pin the corrected fills and the properties of the correction itself.
 final class ContrastTests: XCTestCase {
+    func testBatteryColorsChangeTogetherOnlyAtTheFourBoundaries() {
+        let boundaries = [20, 40, 60, 80]
+        for scheme in [ColorScheme.light, .dark] {
+            for contrast in [ColorSchemeContrast.standard, .increased] {
+                let palette = HarborBatteryPalette.resolved(for: scheme, contrast: contrast)
+                for percent in 1...100 {
+                    let changes = boundaries.contains(percent)
+                    XCTAssertEqual(palette.ink(for: percent) != palette.ink(for: percent - 1), changes)
+                    XCTAssertEqual(palette.fill(for: percent) != palette.fill(for: percent - 1), changes)
+                }
+                XCTAssertEqual(palette.ink(for: nil, fallback: .secondary), .secondary)
+                XCTAssertEqual(palette.fill(for: nil, fallback: .gray), .gray)
+                XCTAssertEqual(palette.ink(for: -1), palette.ink(for: 0))
+                XCTAssertEqual(palette.fill(for: 101), palette.fill(for: 100))
+            }
+        }
+    }
+
+    func testBatteryInkContrastOnGlassAndSolidSurfaces() {
+        for scheme in [ColorScheme.light, .dark] {
+            for contrast in [ColorSchemeContrast.standard, .increased] {
+                let palette = HarborBatteryPalette.resolved(for: scheme, contrast: contrast)
+                let background: UInt32 = scheme == .light
+                    ? (contrast == .increased ? 0xFFFFFF : 0xD9DCDF)
+                    : (contrast == .increased ? 0x162128 : 0x404649)
+                for level in [0, 20, 40, 60, 80] {
+                    let ink = palette.ink(for: level).resolve(in: EnvironmentValues())
+                    let rgb = [ink.red, ink.green, ink.blue].reduce(UInt32(0)) {
+                        ($0 << 8) | UInt32(($1 * 255).rounded())
+                    }
+                    XCTAssertGreaterThanOrEqual(ThemePalette.contrast(rgb, background),
+                                                contrast == .increased ? 7 : 4.5, "Battery ink at \(level)%")
+                }
+            }
+        }
+    }
+
     func testPresetFillsKeepWhiteTextLegibleAtBothContrastModes() {
         for preset in ThemePreset.allCases {
             for target in [4.55, 7.0] {

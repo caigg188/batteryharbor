@@ -9,7 +9,8 @@ import BatteryHarborCore
 /// It is a preview, not a control: everything is decorative and hidden from VoiceOver.
 struct HarborMiniWindow: View {
     let palette: ThemePalette
-    var scheme: ColorScheme = .light
+    @Environment(\.harborBatteryPalette) private var batteryPalette
+    @Environment(\.colorScheme) private var scheme
     var layout: DeviceLayout = .list
     var devices: [UIDevice] = []
     var wash: BackgroundWash?
@@ -244,14 +245,13 @@ struct HarborMiniWindow: View {
                     .font(.system(size: 6.6, weight: .medium))
                     .foregroundStyle(contentInk)
                     .lineLimit(1)
-                HarborMiniBar(percent: device.percent ?? 0,
-                              color: HarborColor.battery(percent: device.percent),
-                              width: 56, height: 2)
+                HarborBatteryRail(percent: device.percent, width: 56, height: 2,
+                                  isCurrent: device.currentBatteryPercent != nil)
             }
             Spacer(minLength: 0)
             Text(device.percent.map { "\($0)%" } ?? "—")
                 .font(.system(size: 7.4, weight: .bold).monospacedDigit())
-                .foregroundStyle(HarborColor.battery(percent: device.percent))
+                .foregroundStyle(batteryPalette.ink(for: device.currentBatteryPercent))
         }
         .padding(.horizontal, 6)
         .frame(height: 25)
@@ -270,10 +270,9 @@ struct HarborMiniWindow: View {
             Text(device.name).font(.system(size: 6.6, weight: .medium)).foregroundStyle(contentInk).lineLimit(1)
             Text(device.percent.map { "\($0)%" } ?? "—")
                 .font(.system(size: 10, weight: .bold).monospacedDigit())
-                .foregroundStyle(HarborColor.battery(percent: device.percent))
-            HarborMiniBar(percent: device.percent ?? 0,
-                          color: HarborColor.battery(percent: device.percent),
-                          width: 50, height: 2)
+                .foregroundStyle(batteryPalette.ink(for: device.currentBatteryPercent))
+            HarborBatteryRail(percent: device.percent, width: 50, height: 2,
+                              isCurrent: device.currentBatteryPercent != nil)
         }
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -281,23 +280,5 @@ struct HarborMiniWindow: View {
             .fill(rowFill))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .strokeBorder(ink.opacity(0.05), lineWidth: 0.5))
-    }
-}
-
-struct HarborMiniBar: View {
-    let percent: Int
-    var color: Color
-    var width: CGFloat
-    var height: CGFloat = 4
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(HarborColor.ink.opacity(0.10))
-            Capsule()
-                .fill(LinearGradient(colors: [color.opacity(0.7), color],
-                                     startPoint: .leading, endPoint: .trailing))
-                .frame(width: max(height, width * CGFloat(min(max(percent, 0), 100)) / 100))
-        }
-        .frame(width: width, height: height)
     }
 }
