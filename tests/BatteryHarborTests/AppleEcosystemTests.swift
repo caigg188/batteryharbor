@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import BatteryHarbor
 @testable import BatteryHarborCore
@@ -322,6 +323,63 @@ final class AppleBatteryScannerSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.knownNames, Set(["alice 的 airpods pro", "magic keyboard"]))
     }
 
+    func testAirPodsHardwareSurvivesRenamingAndSingleBatteryModelsKeepOneReadout() throws {
+        let data = Data(#"""
+        {"SPBluetoothDataType":[{"device_connected":[
+          {"通勤耳机":{"device_productID":"0x2024","device_minorType":"Headphones","device_batteryLevelLeft":"100%","device_batteryLevelCase":"10%"}},
+          {"头戴耳机":{"device_model":"Device1,8223","device_minorType":"Headphones","device_batteryLevelMain":"85%"}},
+          {"运动耳机":{"device_model":"Powerbeats Pro","device_minorType":"Headphones","device_batteryLevelLeft":"50%"}}
+        ]}]}
+        """#.utf8)
+        let rows = AppleBatteryScanner.parse(data)
+        var pods = try XCTUnwrap(rows.first { $0.name == "通勤耳机" })
+        pods.name = "桌面耳机"
+        let parts = try XCTUnwrap(pods.earbudComponents)
+        XCTAssertEqual(parts.family, .pro)
+        XCTAssertEqual(parts.levels.left, 100)
+        XCTAssertNil(parts.levels.right)
+        XCTAssertNil(parts.levels.leftCharging)
+        XCTAssertEqual(parts.levels.caseLevel, 10)
+        XCTAssertNil(pods.captionDetail)
+        let max = try XCTUnwrap(rows.first { $0.name == "头戴耳机" })
+        XCTAssertEqual(max.airPodsFamily, .max)
+        XCTAssertEqual(max.currentBatteryPercent, 85)
+        XCTAssertNil(max.earbudComponents)
+        let beats = try XCTUnwrap(rows.first { $0.name == "运动耳机" })
+        XCTAssertNil(beats.airPodsFamily)
+        XCTAssertEqual(beats.earbudComponents?.levels.left, 50)
+        XCTAssertNil(beats.captionDetail)
+    }
+
+    func testFullMaxAdvertisementWithoutChargingBitHasNoPowerMarker() throws {
+        let now = Date()
+        let sample = AirPodsAdvertisementReading(displayName: "Studio Max", state: AirPodsAdvertisementState(
+            left: .init(percentage: 100, charging: false), right: .absent, caseLevel: .absent,
+            lidOpen: false, modelID: 0x1F20), lastSeen: now)
+        let snapshot = AppleBatteryScanner.parseSnapshot(Data(#"""
+        {"SPBluetoothDataType":[{"device_connected":[{"Studio Max":{"device_minorType":"Headphones"}}]}]}
+        """#.utf8))
+        let row = try XCTUnwrap(AppleBatteryScanner.merge(snapshot, advertisements: ["studio max": sample], at: now).first)
+        XCTAssertEqual(row.currentBatteryPercent, 100)
+        XCTAssertEqual(row.airPodsFamily, .max)
+        XCTAssertNil(row.earbudComponents)
+        XCTAssertNil(row.chargeIndicator)
+    }
+
+    func testAirPodsSymbolsResolveForTheRunningSystem() {
+        for family in [AirPodsFamily.standard, .third, .fourth, .pro, .proThird, .max] {
+            XCTAssertNotNil(NSImage(systemSymbolName: family.symbol, accessibilityDescription: nil), family.symbol)
+            guard family != .max else { continue }
+            for part in EarbudPart.allCases {
+                let name = family.symbol(for: part)
+                XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
+            }
+        }
+        XCTAssertEqual(AirPodsFamily.identify("AirPods Pro（第 3 代）"), .proThird)
+        XCTAssertEqual(AirPodsFamily.fromProfiler(["device_productID": "0x201B"], name: "耳机"), .fourth)
+        XCTAssertEqual(AirPodsFamily.fromProfiler(["device_productID": "0x2027"], name: "耳机"), .proThird)
+    }
+
     func testDuplicateAirPodsEntriesCollapseToConnectedRow() throws {
         let json = #"""
         {"SPBluetoothDataType":[{
@@ -387,6 +445,8 @@ final class AppleBatteryScannerSnapshotTests: XCTestCase {
         XCTAssertTrue(buds.fresh)
         XCTAssertEqual(buds.status, "已连接 · 系统蓝牙")
         XCTAssertTrue(buds.batteryDetail?.contains("R 50%⚡") == true)
+        XCTAssertEqual(buds.earbudComponents?.family, .pro)
+        XCTAssertNil(buds.captionDetail)
     }
 
     func testAdvertisementKeepsProfilerComponentItDoesNotCarry() throws {

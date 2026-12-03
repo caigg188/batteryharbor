@@ -685,12 +685,12 @@ private struct HarborBatteryReadout: View {
             }
             Text(value ?? "—")
                 .font(.system(size: size, weight: .bold).monospacedDigit())
-                .foregroundStyle(current == nil ? HarborColor.secondary : HarborColor.battery(percent: current))
+                .foregroundStyle(current == nil ? HarborColor.secondary : HarborPanelInk.battery(percent: current))
                 .contentTransition(reduceMotion ? .identity : .numericText())
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(cached ? "上次电量" : "当前电量")
-        .accessibilityValue(value ?? "暂无读数")
+        .accessibilityValue([value ?? "暂无读数", device.chargeIndicator?.label].compactMap { $0 }.joined(separator: "，"))
     }
 }
 
@@ -714,13 +714,13 @@ private struct RuntimeHourglass: Shape {
     }
 }
 
-/// Both windows share the device’s secondary line. Keep ear/case
-/// percentages visible when the entire caption cannot fit in a compact row.
+/// Both windows share the runtime and freshness line.
 struct HarborRuntimeCaption: View {
     let device: UIDevice
     let label: String
     enum Age { case relative, timestamp, hidden }
     var age: Age = .relative
+    var ink = HarborColor.secondary
 
     private var estimate: some View {
         HStack(spacing: 4) {
@@ -730,31 +730,26 @@ struct HarborRuntimeCaption: View {
                 .accessibilityHidden(true)
             Text(label).monospacedDigit()
         }
-        .foregroundStyle(HarborColor.secondary)
+        .foregroundStyle(ink)
         .fixedSize()
     }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            if let detail = device.batteryDetail, device.earbuds != nil {
-                HStack(spacing: 5) { Text(detail); Text("·"); estimate }.fixedSize()
-                Text(detail).lineLimit(1)
-            } else {
-                if age != .hidden {
-                    HStack(spacing: 5) {
-                        estimate
-                        Text("·")
-                        if age == .relative { HarborFreshnessText(device: device) }
-                        else { Text(device.caption) }
-                    }.fixedSize()
-                }
-                estimate
+            if age != .hidden {
+                HStack(spacing: 5) {
+                    estimate
+                    Text("·")
+                    if age == .relative { HarborFreshnessText(device: device) }
+                    else { Text(device.caption) }
+                }.fixedSize()
             }
+            estimate
         }
         .font(.system(size: 10.5))
-        .foregroundStyle(HarborColor.secondary)
+        .foregroundStyle(ink)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([device.earbuds == nil ? nil : device.batteryDetail, device.runtime?.detail,
+        .accessibilityLabel([device.runtime?.detail,
                              age == .hidden ? nil : device.caption].compactMap { $0 }.joined(separator: " "))
     }
 }
@@ -816,9 +811,7 @@ struct HarborDeviceRow: View {
                         .lineLimit(1)
                 } else if let label = device.runtime?.label {
                     HarborRuntimeCaption(device: device, label: label)
-                } else if let detail = device.batteryDetail {
-                    // Apple audio devices: left, right and case levels, which no other
-                    // element on the page shows.
+                } else if let detail = device.captionDetail {
                     Text(detail).font(HarborType.caption)
                         .foregroundStyle(HarborColor.tertiary).lineLimit(1)
                 } else if device.updated != nil {
@@ -831,13 +824,13 @@ struct HarborDeviceRow: View {
             if unrecognized {
                 HarborCompatibilityButton(palette: palette)
             } else {
-                VStack(alignment: .trailing, spacing: 4) {
-                    HarborBatteryReadout(device: device, size: 20)
-                    HStack(spacing: 5) {
-                        if current != nil, let charge = device.chargeIndicator {
-                            HarborChargeBolt(charge: charge, size: 11)
-                        }
-                        HarborLevelBar(percent: current, color: HarborColor.battery(percent: current), height: 3, width: 64)
+                if let parts = device.earbudComponents {
+                    HarborEarbudReadout(family: parts.family, levels: parts.levels, current: current != nil, placement: .list)
+                } else {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        HarborBatteryReadout(device: device, size: 20)
+                        HarborLevelBar(percent: current, color: HarborPanelInk.battery(percent: current),
+                                       height: 3, width: 64, charge: device.chargeIndicator, track: HarborPanelInk.track)
                     }
                 }
                 trailingControls
@@ -944,19 +937,18 @@ struct HarborDeviceCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 9) {
-                HarborIconTile(device: device, size: 32,
+        let parts = device.earbudComponents
+        VStack(alignment: .leading, spacing: parts == nil ? 9 : 6) {
+            HStack(alignment: parts == nil ? .top : .center, spacing: 0) {
+                HarborIconTile(device: device, size: parts == nil ? 32 : 24,
                                tint: device.isLive ? palette.accent : HarborColor.secondary)
+                    .padding(.trailing, parts == nil ? 9 : 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(device.name).font(HarborType.rowTitleSemibold)
                         .foregroundStyle(HarborColor.ink).lineLimit(1)
                     if unrecognized {
                         HarborUnsupportedReceiverDetail()
                     } else if let offline {
-                        // The card keeps state and time on separate lines (the footer holds
-                        // the time), so the header does not repeat the clock the row form
-                        // needs.
                         Text(offline.status)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Color.harborAmberText)
@@ -964,21 +956,22 @@ struct HarborDeviceCard: View {
                     }
                 }
                 Spacer(minLength: 4)
-                if !unrecognized {
+                if parts != nil {
+                    cardCaption
+                } else if !unrecognized {
                     HarborBatteryReadout(device: device, size: 23)
                 }
             }
-            if unrecognized {
+            if let parts {
+                HarborEarbudReadout(family: parts.family, levels: parts.levels,
+                                    current: current != nil, placement: .card)
+            } else if unrecognized {
                 HarborCompatibilityButton(palette: palette)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                HStack(spacing: 5) {
-                    if current != nil, let charge = device.chargeIndicator {
-                        HarborChargeBolt(charge: charge, size: 12)
-                    }
-                    HarborLevelBar(percent: current, color: HarborColor.battery(percent: current), height: 3)
-                }
-                .frame(height: 12)
+                HarborLevelBar(percent: current, color: HarborPanelInk.battery(percent: current),
+                               height: 3, charge: device.chargeIndicator, track: HarborPanelInk.track)
+                    .frame(height: 12)
                 HStack(spacing: 6) {
                     cardCaption
                     Spacer(minLength: 6)
@@ -1028,7 +1021,7 @@ struct HarborDeviceCard: View {
     private var cardCaption: some View {
         if let label = device.runtime?.label {
             HarborRuntimeCaption(device: device, label: label, age: .hidden)
-        } else if let detail = device.batteryDetail {
+        } else if let detail = device.captionDetail {
             Text(detail)
                 .font(HarborType.caption)
                 .foregroundStyle(HarborColor.tertiary)

@@ -148,7 +148,7 @@ public enum AirPodsModel {
     public static func usesSingleBattery(_ id: UInt16?) -> Bool {
         guard let id else { return false }
         switch id {
-        case 0x0A20, 0x0C20, 0x0620, 0x1720: return true
+        case 0x0A20, 0x1F20, 0x0C20, 0x0620, 0x1720: return true
         default: return false
         }
     }
@@ -158,9 +158,11 @@ public enum AirPodsModel {
         case 0x0220: return "AirPods"
         case 0x0F20: return "AirPods (2nd generation)"
         case 0x1320: return "AirPods (3rd generation)"
+        case 0x1920, 0x1B20: return "AirPods (4th generation)"
         case 0x0E20: return "AirPods Pro"
-        case 0x1420: return "AirPods Pro (2nd generation)"
-        case 0x0A20: return "AirPods Max"
+        case 0x1420, 0x2420: return "AirPods Pro (2nd generation)"
+        case 0x2720: return "AirPods Pro (3rd generation)"
+        case 0x0A20, 0x1F20: return "AirPods Max"
         case 0x0320: return "Powerbeats"
         case 0x0B20: return "Powerbeats Pro"
         case 0x0C20: return "Beats Solo Pro"

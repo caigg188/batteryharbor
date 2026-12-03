@@ -208,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updates = UpdateStore.shared
     private var updateCancellable: AnyCancellable?
     private var updateDot: NSView?
-    /// Drives `.harborAnimationsEnabled`; ambient animations stop when nothing is on screen.
+    /// Only the main window drives this gate. The menu panel tracks its own visibility.
     private let windowActivity = HarborWindowActivity()
     private lazy var runtimes = BatteryRuntimeStore(defaults: .standard)
     private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth,
@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshUpdateIndicators()
 
         panelController = StatusPanelController(
-            windowActivity: windowActivity,
+            windowActivity: HarborWindowActivity(),
             store: store,
             appearance: appearance,
             router: router,

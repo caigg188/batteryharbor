@@ -107,7 +107,7 @@
 
 ## 性能与资源占用
 
-BatteryHarbor 按常驻菜单栏工具设计：HARBOR WATCH 小条与充电闪电使用 Core Animation，窗口关闭、最小化或被遮挡时停止绘制，不做无意义的持续重绘。
+HARBOR WATCH 小条和电量条内的充电柔光由 Core Animation 合成。窗口隐藏、最小化或被完全遮挡时暂停，开启「减少动态效果」时使用静态显示。
 
 本机 release 实测（Apple M4，macOS 27.2.1）：
 

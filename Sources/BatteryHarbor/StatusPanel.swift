@@ -109,6 +109,7 @@ struct StatusPanel: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.harborOffscreen) private var offscreen
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focusedButton: FocusTarget?
@@ -138,21 +139,16 @@ struct StatusPanel: View {
         }
         .frame(width: PanelMetrics.width, height: previewGlass ? layout.height : nil)
         .background {
-            if previewGlass {
-                ZStack {
-                    if !offscreen { RoundedRectangle(cornerRadius: 26, style: .continuous).fill(.ultraThinMaterial) }
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(HarborColor.surface.opacity(offscreen ? 0.87 : (scheme == .dark ? 0.12 : 0.30)))
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            } else if reduceTransparency {
-                HarborColor.surface
-                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+            let base: Color = scheme == .dark ? Color(nsColor: NSColor(hex: 0x162128)) : .white
+            if reduceTransparency || contrast == .increased {
+                shape.fill(base)
             } else {
-                // The host already supplies real Liquid Glass (or an NSVisualEffectView on
-                // macOS 14/15). Adding another material here would make it look opaque and
-                // hide the desktop behind the panel.
-                Color.clear
+                if previewGlass && !offscreen { shape.fill(.regularMaterial) }
+                shape.inset(by: 0.85)
+                    .fill(LinearGradient(colors: [base.opacity(scheme == .dark ? 0.77 : 0.70),
+                                                  base.opacity(scheme == .dark ? 0.72 : 0.77)],
+                                         startPoint: .top, endPoint: .bottom))
             }
         }
         .overlay {
@@ -187,17 +183,17 @@ struct StatusPanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("BatteryHarbor")
                     .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(HarborColor.ink)
+                    .foregroundStyle(HarborPanelInk.title)
                 Text("2.4G · 蓝牙 · 显示器")
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
             }
             .accessibilityElement(children: .combine)
             Spacer()
             panelButton(.refresh, action: store.refreshAll) {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(HarborColor.surface.opacity(0.42)))
                     .overlay(Circle().strokeBorder(HarborColor.hairline, lineWidth: 0.8))
@@ -211,17 +207,17 @@ struct StatusPanel: View {
         HStack(spacing: 8) {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(layout.onlineCount > 0 ? Color.harborGreen : HarborColor.tertiary)
+                    .fill(layout.onlineCount > 0 ? HarborPanelInk.green : HarborPanelInk.muted)
                     .frame(width: 6, height: 6)
                 Text("\(layout.onlineCount)")
                     .font(.system(size: 17, weight: .bold).monospacedDigit())
-                    .foregroundStyle(HarborColor.ink)
+                    .foregroundStyle(HarborPanelInk.title)
                 Text("/ \(layout.totalCount)")
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
                 Text("在线设备")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("在线设备")
@@ -237,13 +233,13 @@ struct StatusPanel: View {
         let title: String
         let icon: String
         if coverage.readingCount == 0 {
-            (tint, title, icon) = (HarborColor.secondary, "低电状态未知", "minus.circle")
+            (tint, title, icon) = (HarborPanelInk.text, "低电状态未知", "minus.circle")
         } else if coverage.lowCount > 0 {
-            (tint, title, icon) = (.harborAmberText, "\(coverage.lowCount) 台需充电", "exclamationmark.circle.fill")
+            (tint, title, icon) = (HarborPanelInk.amber, "\(coverage.lowCount) 台需充电", "exclamationmark.circle.fill")
         } else if coverage.isPartial {
-            (tint, title, icon) = (HarborColor.secondary, "部分设备暂无读数", "info.circle")
+            (tint, title, icon) = (HarborPanelInk.text, "部分设备暂无读数", "info.circle")
         } else {
-            (tint, title, icon) = (.harborGreen, "无低电读数", "checkmark.circle.fill")
+            (tint, title, icon) = (HarborPanelInk.green, "无低电读数", "checkmark.circle.fill")
         }
         let threshold = "提醒阈值 \(store.chargeReminderThreshold)%"
         let detail = coverage.isPartial && coverage.readingCount > 0
@@ -260,7 +256,7 @@ struct StatusPanel: View {
                     .foregroundStyle(tint)
                 Text(detail)
                     .font(.system(size: 8.5).monospacedDigit())
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
             }
         }
         .padding(.horizontal, 8)
@@ -309,18 +305,18 @@ struct StatusPanel: View {
         return VStack(spacing: 8) {
             Image(systemName: "tray")
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(HarborColor.secondary)
+                .foregroundStyle(HarborPanelInk.text)
                 .frame(width: 36, height: 36)
-                .background(RoundedRectangle(cornerRadius: 11).fill(HarborColor.ink.opacity(0.045)))
+                .background(RoundedRectangle(cornerRadius: 11).fill(HarborPanelInk.title.opacity(0.045)))
                 .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(HarborColor.hairline, lineWidth: 0.8))
                 .accessibilityHidden(true)
             Text("暂无电量读数")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(HarborColor.ink)
+                .foregroundStyle(HarborPanelInk.title)
                 .padding(.top, 3)
             Text(detail)
                 .font(.system(size: 11))
-                .foregroundStyle(HarborColor.secondary)
+                .foregroundStyle(HarborPanelInk.text)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
@@ -346,7 +342,7 @@ struct StatusPanel: View {
                     .accessibilityHidden(true)
             }
             .font(.system(size: prominent ? 10.5 : 9.5, weight: .semibold))
-            .foregroundStyle(appearance.palette.textColor(for: scheme))
+            .foregroundStyle(HarborPanelInk.text)
             .padding(.horizontal, prominent ? 14 : 8)
             .frame(height: prominent ? 28 : PanelMetrics.recordsButtonHeight)
             .background(shape.fill(accent.opacity(expanded ? 0.17 : 0.08)))
@@ -363,11 +359,11 @@ struct StatusPanel: View {
         return HStack(spacing: 7) {
             Image(systemName: "exclamationmark.shield")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color.harborAmber)
+                .foregroundStyle(HarborPanelInk.amber)
                 .accessibilityHidden(true)
             Text(forRead ? "需要输入监控权限" : "需要辅助功能权限")
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(HarborColor.secondary)
+                .foregroundStyle(HarborPanelInk.text)
             Spacer()
             panelButton(forRead ? .read : .shortcuts, action: {
                 if needsReset { store.resetReadAuthorization() }
@@ -376,7 +372,7 @@ struct StatusPanel: View {
             }) {
                 Text(needsReset ? "重新授权" : (forRead ? "授权" : "设置"))
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(HarborColor.ink)
+                    .foregroundStyle(HarborPanelInk.title)
                     .padding(.horizontal, 9)
                     .frame(height: 22)
                     .background(RoundedRectangle(cornerRadius: 6).fill(HarborColor.surface.opacity(0.62)))
@@ -388,7 +384,7 @@ struct StatusPanel: View {
         .padding(.horizontal, 9)
         .frame(height: PanelMetrics.permissionHeight)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(Color.harborAmber.opacity(0.10)))
+            .fill(HarborPanelInk.amber.opacity(0.10)))
     }
 
     @ViewBuilder
@@ -404,61 +400,67 @@ struct StatusPanel: View {
     }
 
     private func panelRow(_ device: UIDevice) -> some View {
-        let live = DeviceOrder.isOnline(device)
         let current = device.currentBatteryPercent
         // Keep a last-known percentage visible even while the link is up but the reading is
         // stale (a personal device between polls, for example). The status line says
         // "暂无新读数", so the number is not presented as current.
         let percent = current ?? device.percent
-        let tint = current != nil ? HarborColor.battery(percent: current) : HarborColor.tertiary
-        return HStack(spacing: 8) {
+        let tint = HarborPanelInk.battery(percent: current)
+        let parts = device.earbudComponents
+        return HStack(spacing: parts == nil ? 8 : 0) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
+                .padding(.trailing, parts == nil ? 0 : 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(HarborColor.ink)
+                    .foregroundStyle(HarborPanelInk.title)
                     .lineLimit(1)
                 if let label = device.runtime?.label {
-                    HarborRuntimeCaption(device: device, label: label, age: .timestamp)
+                    HarborRuntimeCaption(device: device, label: label, age: .timestamp, ink: HarborPanelInk.text)
                 } else {
                     Text(updateLine(device))
                         .font(.system(size: 9.5))
-                        .foregroundStyle(HarborColor.secondary)
+                        .foregroundStyle(HarborPanelInk.text)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
-            if current != nil, percent != nil, let charge = device.chargeIndicator {
-                HarborChargeBolt(charge: charge, size: 12)
-                    .padding(.trailing, 1)
+            if let parts {
+                HarborEarbudReadout(family: parts.family, levels: parts.levels, current: current != nil, placement: .menu)
+            } else {
+                Text(percent.map(device.batteryText) ?? "—")
+                    .font(.system(size: 15.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(tint)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .accessibilityLabel(current != nil ? "电量" : "上次电量")
+                    .accessibilityValue([percent.map(device.batteryText) ?? "暂无读数", device.chargeIndicator?.label]
+                        .compactMap { $0 }.joined(separator: "，"))
+                HarborLevelBar(percent: percent, color: tint, height: 3, width: 44,
+                               charge: device.chargeIndicator, track: HarborPanelInk.track)
             }
-            Text(percent.map(device.batteryText) ?? "—")
-                .font(.system(size: 15.5, weight: .bold).monospacedDigit())
-                .foregroundStyle(tint)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .accessibilityLabel(percent.map { "\(current != nil ? "电量" : "上次电量") \(device.approximate ? "约" : "")\($0)%" } ?? "电量未知")
-            HarborLevelBar(percent: percent, color: tint, height: 3, width: 44)
         }
         .padding(.horizontal, 6)
         .frame(height: PanelMetrics.rowHeight)
-        .opacity(live ? 1 : 0.84)
         .help(DeviceOrder.rowHelp(device))
         .accessibilityElement(children: .combine)
     }
 
     private func updateLine(_ device: UIDevice) -> String {
+        if device.currentBatteryPercent == nil, device.earbudComponents != nil || device.airPodsFamily == .max {
+            return DeviceOrder.rowStatus(device) ?? device.caption
+        }
         if device.currentBatteryPercent == nil, device.viaAdvertisement {
-            if let detail = device.batteryDetail { return "上次读数 · \(detail)" }
+            if let detail = device.captionDetail { return "上次读数 · \(detail)" }
             return "蓝牙广播 · 上次读数"
         }
         if device.currentBatteryPercent == nil, device.id.hasPrefix("apple:personal:"),
            let offline = DeviceOrder.offlineState(device) {
             return offline.compact
         }
-        if device.currentBatteryPercent == nil, let detail = device.batteryDetail { return "上次电量 · \(detail)" }
+        if device.currentBatteryPercent == nil, let detail = device.captionDetail { return "上次电量 · \(detail)" }
         if let offline = DeviceOrder.offlineState(device) { return offline.compact }
         guard device.currentBatteryPercent != nil else { return "暂无电量读数" }
-        if let detail = device.batteryDetail { return detail }
+        if let detail = device.captionDetail { return detail }
         guard let updated = device.updated else { return "当前读数" }
         let clock = DateFormatter.localizedString(from: updated, dateStyle: .none, timeStyle: .short)
         return "\(clock) 更新"
@@ -482,11 +484,11 @@ struct StatusPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(HarborColor.ink)
+                    .foregroundStyle(HarborPanelInk.title)
                     .lineLimit(1)
                 Text(device.ddcStatus)
                     .font(.system(size: 9.5))
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
@@ -513,7 +515,7 @@ struct StatusPanel: View {
             Text("检查显示器菜单（OSD）的 DDC/CI 设置，或直连后刷新。")
         }
         .font(.system(size: 9.5))
-        .foregroundStyle(HarborColor.secondary)
+        .foregroundStyle(HarborPanelInk.text)
         .padding(.horizontal, 5)
         .frame(height: PanelMetrics.ddcHintHeight)
     }
@@ -523,10 +525,10 @@ struct StatusPanel: View {
             Text(title)
                 .font(.system(size: 9.5, weight: .semibold))
                 .tracking(0.3)
-                .foregroundStyle(HarborColor.secondary)
+                .foregroundStyle(HarborPanelInk.text)
             Text("\(count)")
                 .font(.system(size: 9, weight: .medium).monospacedDigit())
-                .foregroundStyle(HarborColor.tertiary)
+                .foregroundStyle(HarborPanelInk.muted)
             Spacer()
         }
         .padding(.leading, 4)
@@ -543,9 +545,9 @@ struct StatusPanel: View {
                     Text("打开主界面").font(.system(size: 10.5, weight: .medium))
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 7.5, weight: .bold))
-                        .foregroundStyle(HarborColor.tertiary)
+                        .foregroundStyle(HarborPanelInk.muted)
                 }
-                .foregroundStyle(HarborColor.ink)
+                .foregroundStyle(HarborPanelInk.title)
                 .padding(.horizontal, 9)
                 .frame(height: 24)
                 .background(Capsule().fill(HarborColor.surface.opacity(0.52)))
@@ -556,7 +558,7 @@ struct StatusPanel: View {
             panelButton(.settings, action: openSettings) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 12))
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
                     .frame(width: 24, height: 24)
             }
             .accessibilityLabel("打开通用设置")
@@ -564,7 +566,7 @@ struct StatusPanel: View {
             panelButton(.quit, action: quit) {
                 Text("退出")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(HarborColor.secondary)
+                    .foregroundStyle(HarborPanelInk.text)
                     .frame(height: 24)
             }
             .accessibilityLabel("退出 BatteryHarbor")
@@ -666,7 +668,7 @@ private struct PanelMiniSlider: View {
             } else {
                 column("—", available: false) {
                     Capsule()
-                        .fill(HarborColor.ink.opacity(0.13))
+                        .fill(HarborPanelInk.title.opacity(0.13))
                         .frame(height: 3)
                 }
                 .accessibilityElement(children: .ignore)
@@ -685,13 +687,13 @@ private struct PanelMiniSlider: View {
         VStack(spacing: 2) {
             Image(systemName: symbol)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(available ? HarborColor.secondary : HarborColor.tertiary)
+                .foregroundStyle(available ? HarborPanelInk.text : HarborPanelInk.muted)
                 .accessibilityHidden(true)
             track()
                 .frame(width: trackWidth, height: trackHeight)
             Text(text)
                 .font(.system(size: 9, weight: .medium).monospacedDigit())
-                .foregroundStyle(HarborColor.secondary)
+                .foregroundStyle(HarborPanelInk.text)
                 .accessibilityHidden(true)
         }
         .frame(width: 48)

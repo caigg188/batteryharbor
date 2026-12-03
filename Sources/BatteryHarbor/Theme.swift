@@ -88,7 +88,7 @@ extension EnvironmentValues {
         set { self[HarborOnBackdropKey.self] = newValue }
     }
 
-    /// Ambient animations (breathing bolt, watch bars) run only while their window is visible.
+    /// Ambient animations (charging sweep, watch bars) run only while their window is visible.
     var harborAnimationsEnabled: Bool {
         get { self[HarborAnimationsEnabledKey.self] }
         set { self[HarborAnimationsEnabledKey.self] = newValue }

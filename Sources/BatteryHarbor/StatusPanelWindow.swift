@@ -93,18 +93,13 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
 
     // MARK: surface
 
-    private static func makeSurface(content: NSView) -> NSView {
+    static func makeSurface(content: NSView) -> NSView {
         content.translatesAutoresizingMaskIntoConstraints = false
         let surface: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
             glass.cornerRadius = 26
-            glass.tintColor = NSColor(name: nil) { appearance in
-                appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                    ? NSColor(white: 0.05, alpha: 0.10)
-                    : NSColor(white: 1.0, alpha: 0.06)
-            }
             // NSGlassEffectView rounds its glass, but its hosted content and the
             // backing layer stay rectangular unless we clip them explicitly. Without
             // this, a square halo shows behind the rounded panel.

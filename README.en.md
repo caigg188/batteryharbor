@@ -106,7 +106,7 @@ The top shows online / total and a charge reminder (threshold 10 / 15 / 20 / 25 
 
 ## Performance and footprint
 
-BatteryHarbor is designed as a quiet menu bar utility: the HARBOR WATCH bars and charging bolt use Core Animation and stop drawing when the window is closed, minimized or occluded.
+Core Animation drives the HARBOR WATCH bars and the highlight inside a charging battery bar. They pause when the window is hidden, minimized or fully covered. Reduce Motion keeps the indicators static.
 
 Measured on a release build (Apple M4, macOS 27.2.1):
 

@@ -8,6 +8,7 @@ import IOKit.hid
 enum DemoData {
     enum Scene: String {
         case full, firstUse = "first-use", noDevices = "no-devices", permissions
+        case appleAudio = "apple-audio"
         case offlinePanel = "offline-panel", ddcPanel = "ddc-panel", partial
         /// A denied Input Monitoring grant that belongs to another signature — the state the
         /// reset suggestion exists for. Only reachable on a real Mac by re-signing the app.
@@ -114,6 +115,25 @@ enum DemoData {
             store.wireless = wireless
             store.bluetooth = bluetooth
             store.mediaKeysConfigured = true
+        case .appleAudio:
+            func pods(_ id: String, _ name: String, _ family: AirPodsFamily, _ levels: EarbudLevels) -> UIDevice {
+                var device = battery(id: id, kind: .bluetooth, name: name, category: "Headset", status: "已连接 · 系统蓝牙",
+                                     percent: [levels.left, levels.right, levels.caseLevel].compactMap { $0 }.min(),
+                                     mapped: false, selectable: false)
+                device.earbuds = levels
+                device.airPodsFamily = family
+                return device
+            }
+            store.bluetooth = [
+                pods("demo:pods", "Zhengge 的 AirPods", .standard,
+                     EarbudLevels(left: 100, right: 100, caseLevel: 90, leftCharging: true, rightCharging: true)),
+                pods("demo:pro", "AirPods Pro", .pro,
+                     EarbudLevels(left: 65, right: 80, caseLevel: 45, leftCharging: true, caseCharging: true)),
+                battery(id: "demo:watch", kind: .bluetooth, name: "Zhengge 的 Apple Watch", category: "Watch",
+                        status: "已连接", percent: 68, charging: true, mapped: false, selectable: false),
+                battery(id: "demo:phone", kind: .bluetooth, name: "iPhone", category: "Phone",
+                        status: "已连接", percent: 56, mapped: false, selectable: false)
+            ]
         case .firstUse, .permissions:
             store.wireless = [battery(id: "demo:unknown", kind: .wireless, name: "2.4G 接收器", category: "Accessory",
                                       status: "未识别该接收器的电量协议", percent: nil, mapped: false, selectable: false,

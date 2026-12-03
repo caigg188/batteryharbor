@@ -41,8 +41,19 @@ struct DeviceGlyph: View {
     var size: CGFloat = 24
     var tint: Color = Color(hex: 0x437EF7)
 
+    private var earphoneSymbol: String? {
+        device.airPodsFamily?.symbol ?? (device.earbuds == nil ? nil : "earbuds")
+    }
+
     var body: some View {
-        if let image = DeviceIcon.image(for: device.category) {
+        if let earphoneSymbol {
+            Image(systemName: earphoneSymbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(tint)
+                .opacity(device.isLive ? 1 : 0.5)
+                .accessibilityHidden(true)
+        } else if let image = DeviceIcon.image(for: device.category) {
             Image(nsImage: image)
                 .renderingMode(.template)
                 .resizable()
@@ -54,6 +65,7 @@ struct DeviceGlyph: View {
                 .accessibilityHidden(true)
         } else {
             Image(systemName: device.symbol)
+                .symbolRenderingMode(.monochrome)
                 .font(.system(size: size * 0.82))
                 .foregroundStyle(tint)
                 .opacity(device.isLive ? 1 : 0.5)

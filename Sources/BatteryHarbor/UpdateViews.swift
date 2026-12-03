@@ -435,7 +435,6 @@ private struct UpdateStepRow: View {
 struct UpdatePanelStrip: View {
     @ObservedObject var updates: UpdateStore
     let palette: ThemePalette
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 10) {
@@ -453,7 +452,7 @@ struct UpdatePanelStrip: View {
                     .foregroundStyle(panelTitleColor)
                 Text(panelSubtitle)
                     .font(.system(size: 9.5).monospacedDigit())
-                    .foregroundStyle(HarborColor.tertiary)
+                    .foregroundStyle(HarborPanelInk.muted)
             }
             Spacer(minLength: 8)
             Button(panelActionTitle) {
@@ -461,7 +460,7 @@ struct UpdatePanelStrip: View {
             }
             .buttonStyle(.plain)
             .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(palette.textColor(for: scheme))
+            .foregroundStyle(HarborPanelInk.text)
         }
         .padding(.horizontal, 14)
         .frame(height: 54)
@@ -483,16 +482,16 @@ struct UpdatePanelStrip: View {
                     .padding(1.5)
                 Text(updates.phase == .verifying ? "✓" : "\(Int(updates.progress * 100))%")
                     .font(.system(size: 7.5, weight: .bold).monospacedDigit())
-                    .foregroundStyle(palette.textColor(for: scheme))
+                    .foregroundStyle(HarborPanelInk.text)
             case .ready:
-                Circle().fill(Color.harborGreen.opacity(0.12))
+                Circle().fill(HarborPanelInk.green.opacity(0.12))
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.harborGreen)
+                    .foregroundStyle(HarborPanelInk.green)
             default:
                 Image(systemName: "arrow.up")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(palette.textColor(for: scheme))
+                    .foregroundStyle(HarborPanelInk.text)
             }
         }
         .frame(width: 30, height: 30)
@@ -520,8 +519,8 @@ struct UpdatePanelStrip: View {
     }
 
     private var panelTitleColor: Color {
-        if case .ready = updates.phase { return .harborGreen }
-        return HarborColor.ink
+        if case .ready = updates.phase { return HarborPanelInk.green }
+        return HarborPanelInk.title
     }
 
     private var panelActionTitle: String {

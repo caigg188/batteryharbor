@@ -132,121 +132,83 @@ final class HarborWatchBarsHostView: NSView {
     }
 }
 
-/// The breathing bolt counterpart. `HarborChargeBolt` still uses the SwiftUI `BoltShape`
-/// for the static state; this view is only instantiated while the bolt should breathe.
-struct HarborBoltPulse: NSViewRepresentable {
-    let size: CGFloat
-
-    func makeNSView(context: Context) -> HarborBoltPulseHostView {
-        let view = HarborBoltPulseHostView(size: size)
-        view.setAnimating(true)
-        return view
-    }
-
-    func updateNSView(_ nsView: HarborBoltPulseHostView, context: Context) {
-        nsView.update(size: size)
-        nsView.setAnimating(true)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: HarborBoltPulseHostView,
-                      context: Context) -> CGSize? {
-        nsView.intrinsicContentSize
-    }
+/// Moves a small band of light across the existing fill. The render server interpolates
+/// one layer position; SwiftUI does not receive animation ticks.
+struct HarborChargeSweep: NSViewRepresentable {
+    func makeNSView(context: Context) -> HarborChargeSweepHostView { HarborChargeSweepHostView() }
+    func updateNSView(_ view: HarborChargeSweepHostView, context: Context) {}
+    static func dismantleNSView(_ view: HarborChargeSweepHostView, coordinator: ()) { view.stop() }
 }
 
-final class HarborBoltPulseHostView: NSView {
-    private let imageView = NSImageView()
-    private var symbolSize: CGFloat
-    private var animating = false
+final class HarborChargeSweepHostView: NSView {
+    private let shine = CAGradientLayer()
+    private weak var observedClip: NSClipView?
+    private var runningSize: CGSize?
+    private static let key = "chargeSweep"
 
-    init(size: CGFloat) {
-        symbolSize = size
-        super.init(frame: .zero)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
         wantsLayer = true
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.wantsLayer = true
-        imageView.layer?.shadowOffset = .zero
-        addSubview(imageView)
-        applyImage()
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        layer?.masksToBounds = true
+        shine.startPoint = CGPoint(x: 0, y: 0.5)
+        shine.endPoint = CGPoint(x: 1, y: 0.5)
+        shine.colors = [0.0, 0.56, 0.0].map { NSColor.white.withAlphaComponent($0).cgColor }
+        layer?.addSublayer(shine)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var intrinsicContentSize: NSSize {
-        let imageSize = imageView.image?.size ?? NSSize(width: symbolSize, height: symbolSize)
-        return NSSize(width: ceil(imageSize.width), height: ceil(imageSize.height))
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self)
+        observedClip = window == nil ? nil : enclosingScrollView?.contentView
+        if let clip = observedClip {
+            clip.postsBoundsChangedNotifications = true
+            center.addObserver(self, selector: #selector(updateVisibility),
+                               name: NSView.boundsDidChangeNotification, object: clip)
+        }
+        if let window {
+            center.addObserver(self, selector: #selector(updateVisibility),
+                               name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        updateVisibility()
     }
 
     override func layout() {
         super.layout()
-        imageView.frame = bounds
+        updateVisibility()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyTint()
+    @objc private func updateVisibility() {
+        guard let window, window.isVisible, !window.isMiniaturized,
+              window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor,
+              !visibleRect.isEmpty, bounds.width > 0, bounds.height > 0 else { stop(); return }
+        guard runningSize != bounds.size else { return }
+        runningSize = bounds.size
+        let band = max(5, bounds.width * 0.58)
+        let start = -band / 2, end = bounds.width + band / 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.cornerRadius = min(bounds.width, bounds.height) / 2
+        shine.bounds = CGRect(x: 0, y: 0, width: band, height: bounds.height)
+        shine.position = CGPoint(x: start, y: bounds.midY)
+        let sweep = CAKeyframeAnimation(keyPath: "position.x")
+        sweep.values = [start, end, end]
+        sweep.keyTimes = [0, NSNumber(value: 1.35 / 3.20), 1]
+        sweep.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .linear)]
+        sweep.duration = 3.20
+        sweep.repeatCount = .infinity
+        shine.add(sweep, forKey: Self.key)
+        CATransaction.commit()
     }
 
-    func update(size: CGFloat) {
-        guard size != symbolSize else { return }
-        symbolSize = size
-        applyImage()
+    func stop() {
+        guard runningSize != nil else { return }
+        runningSize = nil
+        shine.removeAnimation(forKey: Self.key)
     }
 
-    func setAnimating(_ on: Bool) {
-        guard on != animating, let layer = imageView.layer else { return }
-        animating = on
-        if on {
-            layer.removeAnimation(forKey: "breathe")
-            let group = CAAnimationGroup()
-            group.animations = [scaleAnimation(), opacityAnimation()]
-            group.duration = 1.1
-            group.autoreverses = true
-            group.repeatCount = .infinity
-            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            layer.add(group, forKey: "breathe")
-        } else {
-            layer.removeAnimation(forKey: "breathe")
-            layer.opacity = 0.55
-            layer.transform = CATransform3DMakeScale(0.94, 0.94, 1)
-        }
-    }
-
-    /// Internal, for the Core Animation regression test.
-    var activeAnimationCount: Int {
-        imageView.layer?.animationKeys()?.count ?? 0
-    }
-
-    private func applyImage() {
-        let configuration = NSImage.SymbolConfiguration(pointSize: symbolSize, weight: .bold)
-        imageView.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration)
-        imageView.layer?.shadowRadius = symbolSize * 0.55
-        imageView.layer?.shadowOpacity = 0.85
-        imageView.layer?.shadowOffset = .zero
-        applyTint()
-        invalidateIntrinsicContentSize()
-    }
-
-    private func applyTint() {
-        let tint = NSColor(Color.harborGreen)
-        imageView.contentTintColor = tint
-        imageView.layer?.shadowColor = tint.cgColor
-    }
-
-    private func scaleAnimation() -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: "transform.scale")
-        animation.fromValue = 0.94
-        animation.toValue = 1.12
-        animation.duration = 1.1
-        return animation
-    }
-
-    private func opacityAnimation() -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: "opacity")
-        animation.fromValue = 0.55
-        animation.toValue = 1.0
-        animation.duration = 1.1
-        return animation
-    }
+    var activeAnimationCount: Int { shine.animationKeys()?.count ?? 0 }
 }

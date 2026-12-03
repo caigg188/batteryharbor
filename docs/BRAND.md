@@ -51,9 +51,9 @@ BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自�
 玻璃分三层：背景 → 材质（模糊 + tint）→ 高光 / 描边 / 阴影。只用在需要“浮起来”的层：
 
 - 主窗口：概览 hero、浮动按钮与侧栏走玻璃（`harborGlass`）；内容卡走纸感（`harborCard`），见上一节。顶部的「重新扫描 / 刷新全部」与布局切换器用接近实色的 surface + 阴影，任何壁纸下都保持可读。
-- 菜单栏面板：整个面板是一块玻璃；macOS 26 直接使用 `NSGlassEffectView(.regular)`，SwiftUI 内容保持透明，让桌面颜色真正透上来；14/15 回退 `NSVisualEffectView`（`.hudWindow` + behind-window）。面板 26pt 连续圆角、无箭头、无边框窗口，贴菜单栏下方 8pt。**不要再在 SwiftUI 内容里叠一层 material + 表面色**，那会把玻璃压成不透明的浅灰卡片。
+- 菜单栏面板使用一块原生玻璃。macOS 26 及以上使用 `NSGlassEffectView(.regular)`，14/15 使用 `NSVisualEffectView`（`.hudWindow` + behind-window）。内容区根据系统外观叠加半透明浅底或深底，开启「降低透明度」或「提高对比度」时使用实色底。面板保留 26pt 连续圆角、无箭头、无边框窗口，贴菜单栏下方 8pt。
 - 尊重“降低透明度 / 提高对比度 / 减少动态”，三条分支都要真的实现：
-  - **减少动态**：页面切换退化为纯淡入（`.opacity`），设备行错峰入场、圆环扫描、数字滚动、开关/段控弹簧、充电闪电呼吸全部关掉。
+  - 开启**减少动态**时，页面切换使用纯淡入（`.opacity`），设备行错峰入场、圆环扫描、数字滚动和开关/段控弹簧停用。充电条保留静态闪电，停止轨道内的柔光。
   - **降低透明度**：`harborCard` 与 `harborGlass` 改实色 surface，侧栏从 `NSVisualEffectView` 换成实色。
   - **提高对比度**：卡片描边换 `hairlineStrong` 并加粗到 1.5pt，玻璃渐变描边同步提亮，设置行分隔线加粗。
 - 离屏截图强制走材质分支（原生玻璃无法被 `cacheDisplay` 合成），并按实测覆盖度近似真机观感。

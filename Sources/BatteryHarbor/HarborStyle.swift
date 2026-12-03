@@ -36,6 +36,25 @@ enum HarborColor {
     }
 }
 
+/// Foregrounds shared by the glass panel and the compact device readouts.
+enum HarborPanelInk {
+    static let title = Color.adaptive(light: 0x121B23, dark: 0xF7F9FB)
+    static let text = Color.adaptive(light: 0x354352, dark: 0xD8E1E8)
+    static let muted = Color.adaptive(light: 0x475463, dark: 0xC1CFD8)
+    static let partLabel = Color.adaptive(light: 0x52606E, dark: 0xB5C3CD)
+    static let green = Color.adaptive(light: 0x075F3D, dark: 0x76E9AD)
+    static let amber = Color.adaptive(light: 0x794300, dark: 0xFFCF87)
+    static let red = Color.adaptive(light: 0x962839, dark: 0xFFA0A9)
+    static let track = Color.dynamic(light: NSColor(hex: 0x405457, alpha: 0.17),
+                                     dark: NSColor(hex: 0xA3BCC1, alpha: 0.26))
+
+    static func battery(percent: Int?) -> Color {
+        guard let percent else { return muted }
+        if percent < 20 { return red }
+        return percent <= 60 ? amber : green
+    }
+}
+
 extension Color {
     static func dynamic(light: NSColor, dark: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -497,24 +516,46 @@ struct HarborLevelBar: View {
     var color: Color
     var height: CGFloat = 4
     var width: CGFloat? = nil
+    var charge: ChargeState? = nil
+    var boltSize: CGFloat = 8
+    var track: Color = HarborColor.ink.opacity(0.075)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.harborAnimationsEnabled) private var animationsEnabled
+    @Environment(\.harborOffscreen) private var offscreen
+
+    func showsSweep(visible: Bool, reduceMotion: Bool, offscreen: Bool) -> Bool {
+        visible && !reduceMotion && !offscreen && charge == .charging && (1..<100).contains(percent ?? 0)
+    }
 
     var body: some View {
-        GeometryReader { geo in
-            let total = width ?? geo.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(HarborColor.ink.opacity(0.075))
-                if let percent {
-                    Capsule()
-                        .fill(LinearGradient(colors: [color.opacity(0.68), color],
-                                             startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(height, total * CGFloat(percent) / 100))
-                        .animation(reduceMotion ? nil : HarborMotion.selection, value: percent)
+        HStack(spacing: 2) {
+            ZStack {
+                if percent != nil, charge == .charging || charge == .full {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: boltSize, weight: .semibold))
+                        .foregroundStyle(color)
                 }
             }
-            .frame(width: total, height: height, alignment: .leading)
+            .frame(width: ceil(boltSize * 0.75), height: boltSize)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(track)
+                    if let percent, percent > 0 {
+                        Capsule()
+                            .fill(LinearGradient(colors: [color.opacity(0.76), color],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .overlay {
+                                if showsSweep(visible: animationsEnabled, reduceMotion: reduceMotion, offscreen: offscreen) {
+                                    HarborChargeSweep().allowsHitTesting(false)
+                                }
+                            }
+                            .frame(width: geo.size.width * CGFloat(min(percent, 100)) / 100)
+                    }
+                }
+            }
+            .frame(width: width, height: height)
         }
-        .frame(width: width, height: height)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityHidden(true)
     }
 }
@@ -834,61 +875,6 @@ extension HarborSectionHeader where Trailing == EmptyView {
         self.init(title, count: count) { EmptyView() }
     }
 }
-/// A single green bolt marking a device that is on power. No badge, no text: "正在充电" pulses
-/// (a slow breathing glow so it reads as live without being noisy), "已充满" is steady. Anything
-/// else — not charging, or a protocol that cannot report charge state — draws nothing at all.
-struct HarborChargeBolt: View {
-    let charge: ChargeState
-    var size: CGFloat = 12
-    /// Only the charging state breathes; "full" stays calm so a desk full of fully-charged gear
-    /// is not a field of pulsing lights.
-    private var breathing: Bool { charge == .charging }
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.harborAnimationsEnabled) private var animationsEnabled
-    @Environment(\.harborOffscreen) private var offscreen
-
-    private var animating: Bool { breathing && !reduceMotion && animationsEnabled }
-
-    var body: some View {
-        // The live path is a CALayer animation in AmbientAnimationViews.swift. The SwiftUI
-        // `repeatForever` this replaces invalidated the entire hosting view every frame; even
-        // a row of charging devices kept the window rendering non-stop.
-        Group {
-            if offscreen {
-                // ImageRenderer cannot capture NSViewRepresentable. Keep the static SwiftUI
-                // bolt (same glow as before) for README/CI snapshots.
-                HarborBoltGlow(size: size, progress: 0)
-            } else if animating {
-                HarborBoltPulse(size: size)
-            } else if breathing {
-                BoltShape(progress: 0, size: size)
-            } else {
-                HarborBoltGlow(size: size, progress: 0)
-            }
-        }
-        .help(charge == .charging ? "正在充电" : "已充满")
-    }
-}
-
-/// The breathing bolt with a fixed-radius glow. Opacity and scale are composite-only; animating
-/// `shadowRadius` instead forces an offscreen pass per device per frame, which is what a panel
-/// full of charging gear was doing.
-struct HarborBoltGlow: View {
-    var size: CGFloat = 12
-    /// 0 = trough, 1 = peak; same curve as `BoltShape` minus the radius swell.
-    var progress: Double = 0
-
-    var body: some View {
-        Image(systemName: "bolt.fill")
-            .font(.system(size: size, weight: .bold))
-            .foregroundStyle(Color.harborGreen)
-            .shadow(color: Color.harborGreen.opacity(0.85), radius: size * 0.55)
-            .opacity(0.55 + 0.45 * progress)
-            .scaleEffect(0.94 + 0.18 * progress)
-    }
-}
-
 /// The bolt's visual at a given 0…1 breathing progress, drawn without any animation so the same
 /// styling can be rendered at an exact phase (snapshots, GIF frames). `progress` == 0 is the dim
 /// trough, 1 the bright peak: opacity 0.55→1, glow 0.15→0.85, scale 0.94→1.12.

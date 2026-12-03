@@ -36,6 +36,15 @@ struct UIDevice: Identifiable, Equatable {
     var systemPublished = false
     var runtime: DeviceRuntime?
     var earbuds: EarbudLevels?
+    var airPodsFamily: AirPodsFamily?
+
+    var earbudComponents: (family: AirPodsFamily?, levels: EarbudLevels)? {
+        guard airPodsFamily != .max, let earbuds else { return nil }
+        return (airPodsFamily, earbuds)
+    }
+
+    /// Structured Apple audio already has its readings on the trailing side.
+    var captionDetail: String? { earbuds == nil && airPodsFamily == nil ? batteryDetail : nil }
     var reportedTime: BatteryTimeStatus?
     var runtimeEligible = true
     var sampledSince: Date?

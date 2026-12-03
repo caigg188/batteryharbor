@@ -431,8 +431,9 @@ final class AppleBatteryScanner: ObservableObject {
             let main = percent(info["device_batteryLevel"]) ?? percent(info["device_batteryLevelMain"])
             let components = [left, right, caseLevel].compactMap { $0 }
             guard !components.isEmpty || main != nil else { return nil }
-            let headline = components.min() ?? main ?? 0
-            let earbuds = (left != nil || right != nil || caseLevel != nil)
+            let family = AirPodsFamily.fromProfiler(info, name: name)
+            let headline = family == .max ? (main ?? components.max() ?? 0) : (components.min() ?? main ?? 0)
+            let earbuds = family != .max && !components.isEmpty
                 ? EarbudLevels(left: left, right: right, caseLevel: caseLevel) : nil
             let parts = detail(left: left, right: right, caseLevel: caseLevel)
             return UIDevice(
@@ -443,7 +444,7 @@ final class AppleBatteryScanner: ObservableObject {
                 updated: stamp, brightness: nil, volume: nil,
                 brightnessEnabled: false, volumeEnabled: false, scanning: false,
                 batteryDetail: parts.isEmpty ? main.map { "\($0)%" } : parts,
-                earbuds: earbuds, runtimeEligible: address != nil
+                earbuds: earbuds, airPodsFamily: family, runtimeEligible: address != nil
             )
 
         case .phone, .tablet, .watch:
@@ -633,7 +634,8 @@ final class AppleBatteryScanner: ObservableObject {
         let rightCharging = state.right.percentage != nil ? state.right.charging : base.earbuds?.rightCharging
         let caseCharging = state.caseLevel.percentage != nil ? state.caseLevel.charging : base.earbuds?.caseCharging
         let components = [left, right, caseLevel].compactMap { $0 }
-        let single = state.usesSingleBattery
+        if let model = state.modelName { device.airPodsFamily = AirPodsFamily.identify(model) }
+        let single = state.usesSingleBattery || device.airPodsFamily == .max
         let headline = single
             ? ([left, right].compactMap { $0 }.max() ?? caseLevel ?? base.percent)
             : (components.min() ?? base.percent)
@@ -646,7 +648,7 @@ final class AppleBatteryScanner: ObservableObject {
 
         device.percent = headline
         device.charging = charging
-        device.full = headline.map { $0 == 100 && charging != true }
+        device.full = nil // Proximity advertisements report on-power bits, but no full-charge state.
         device.fresh = fresh
         device.viaAdvertisement = true
         device.updated = reading.lastSeen
@@ -675,7 +677,8 @@ final class AppleBatteryScanner: ObservableObject {
         let rightCharging = state.right.charging
         let caseCharging = state.caseLevel.charging
         let components = [left, right, caseLevel].compactMap { $0 }
-        let single = state.usesSingleBattery
+        let family = AirPodsFamily.identify(state.modelName ?? reading.displayName)
+        let single = state.usesSingleBattery || family == .max
         let headline = single
             ? ([left, right].compactMap { $0 }.max() ?? caseLevel)
             : components.min()
@@ -691,7 +694,7 @@ final class AppleBatteryScanner: ObservableObject {
             id: id, kind: .bluetooth, name: reading.displayName, category: "Headset",
             status: fresh ? "蓝牙广播 · 附近" : "蓝牙广播 · 上次读数",
             percent: headline, charging: charging,
-            full: headline == 100 && charging != true,
+            full: nil,
             fresh: fresh, connected: false, mapped: false, selectable: false,
             updated: reading.lastSeen, brightness: nil, volume: nil,
             brightnessEnabled: false, volumeEnabled: false, scanning: false,
@@ -700,7 +703,7 @@ final class AppleBatteryScanner: ObservableObject {
                 left: left, right: right, caseLevel: caseLevel,
                 leftCharging: leftCharging, rightCharging: rightCharging, caseCharging: caseCharging
             ),
-            runtimeEligible: true,
+            airPodsFamily: family, runtimeEligible: true,
             viaAdvertisement: true
         )
     }

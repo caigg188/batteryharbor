@@ -1,4 +1,5 @@
 import AppKit
+import BatteryHarborCore
 import XCTest
 @testable import BatteryHarbor
 
@@ -20,14 +21,22 @@ final class AmbientAnimationTests: XCTestCase {
         XCTAssertEqual(view.activeAnimationCount, 0)
     }
 
-    func testBoltPulseStartsAndStopsItsLayerAnimation() {
-        let view = HarborBoltPulseHostView(size: 12)
-        XCTAssertEqual(view.activeAnimationCount, 0)
-
-        view.setAnimating(true)
-        XCTAssertEqual(view.activeAnimationCount, 1)
-
-        view.setAnimating(false)
-        XCTAssertEqual(view.activeAnimationCount, 0)
+    func testSweepRequiresCurrentChargingAndAnUnfinishedFill() {
+        let active = HarborLevelBar(percent: 68, color: .green, charge: .charging)
+        XCTAssertTrue(active.showsSweep(visible: true, reduceMotion: false, offscreen: false))
+        XCTAssertFalse(active.showsSweep(visible: false, reduceMotion: false, offscreen: false))
+        XCTAssertFalse(active.showsSweep(visible: true, reduceMotion: true, offscreen: false))
+        XCTAssertFalse(active.showsSweep(visible: true, reduceMotion: false, offscreen: true))
+        for percent in [nil, 0, 100, 101] as [Int?] {
+            let bar = HarborLevelBar(percent: percent, color: .green, charge: .charging)
+            XCTAssertFalse(bar.showsSweep(visible: true, reduceMotion: false, offscreen: false))
+        }
+        for state in [nil, .full, .discharging, .unknown] as [ChargeState?] {
+            let bar = HarborLevelBar(percent: 68, color: .green, charge: state)
+            XCTAssertFalse(bar.showsSweep(visible: true, reduceMotion: false, offscreen: false))
+        }
+        let detached = HarborChargeSweepHostView(frame: NSRect(x: 0, y: 0, width: 30, height: 3))
+        detached.layout()
+        XCTAssertEqual(detached.activeAnimationCount, 0)
     }
 }
