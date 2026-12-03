@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="./docs/assets/hero.png" width="960" alt="BatteryHarbor：每个设备都有泊位，所有电量汇入同一个港">
+  <a href="./docs/assets/hero.png"><img src="./docs/assets/hero.png" width="960" alt="BatteryHarbor 主窗口与深色菜单栏面板"></a>
 </p>
 
 <h1 align="center">BatteryHarbor</h1>
 
 <p align="center"><strong>Every battery, one harbor.</strong><br>
-2.4G 与蓝牙外设的电量、外接显示器的 DDC 控制，都在一个菜单栏应用里。</p>
+在 Mac 菜单栏查看键鼠、AirPods、iPhone、iPad 和 Apple Watch 的电量，也能调节外接显示器的亮度与音量。</p>
 
 <p align="center"><sub><a href="README.en.md">English</a> · 简体中文</sub></p>
 
@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.3 preview** · 菜单栏应用，不常驻 Dock。协议与界面仍在调整，欢迎带着实测数据提 issue。
+> **0.9.3 preview** · 菜单栏应用，不常驻 Dock。下文也介绍了此版本之后在 `main` 加入的 Apple 个人设备读取和电量界面更新。协议与界面仍在调整，欢迎带着实测数据提 issue。
 
 三条硬约束，写进代码也写进 review：
 
@@ -31,12 +31,12 @@
 ## 一眼看全
 
 <p align="center">
-  <img src="./docs/assets/demo.gif" width="820" alt="BatteryHarbor 主界面：概览、卡片布局与四套主题">
-  <br>
-  <sub>16 秒演示 · 应用离屏渲染 · 模拟数据（列表 → 卡片 → 四套主题）</sub>
+  <a href="./docs/assets/overview.png"><img src="./docs/assets/overview.png" width="820" alt="设备概览中的电量尺、显示器、键鼠和 Apple 设备"></a>
 </p>
 
-左侧工作台，右侧一页看完所有设备：接入台数与平均电量、按分组列出的设备电量、显示器亮度与音量。
+在概览中可以同时看到显示器控制、键鼠电量和 Apple 设备。顶部色条为每台电池设备留一格，无当前读数的格子呈灰色。悬停可查看设备详情。
+
+[观看 12 秒界面导览](./docs/assets/demo.gif)
 
 ## 目录
 
@@ -53,8 +53,8 @@
 **电量**
 
 - **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 与报告描述符匹配协议，只发只读查询。
-- **蓝牙外设**：BLE Battery Service `0x180F / 0x2A19`；AirPods / Beats 的左 / 右 / 盒电量由 `system_profiler` 补齐，未连接或盒盖合上后继续保留最近一次广播读数（15 分钟内算实时，7 天内标注「上次读数」）。广播只接受与本机已配对名称一致的设备，邻居的 AirPods 不会被收进来；iPhone / iPad / Watch / Mac 等个人设备不会进入蓝牙外设列表。只展示，不映射。
-- **Apple 个人设备**：本机已知的 iPhone / iPad 在附近时可通过 BLE Battery Service 读取电量；USB 连接或同一 Wi-Fi 下用内置 libimobiledevice 读取电量与充电状态。Apple Watch 经配对 iPhone 的 companion-proxy 读取。读数中断后保留 24 小时并标注「上次读数」。无需额外安装组件；首次 USB 连接需在 iPhone 上点「信任」。
+- **蓝牙外设与 Apple 耳机**：一般蓝牙配件通过 BLE Battery Service（`0x180F / 0x2A19`）读取电量。AirPods 和支持的 Beats 耳机还能结合 macOS 系统读数与已配对耳机的邻近广播，分别显示左耳、右耳和充电盒的电量及充电状态。广播读数在 15 分钟内视为当前值，之后最多保留 7 天并标注「上次读数」。
+- **iPhone、iPad 与 Apple Watch**：本机已知的 iPhone 和 iPad 可在附近通过蓝牙读取电量。应用内置的 libimobiledevice 可通过 USB 或已配对的 Wi-Fi 连接读取电量与充电状态。Apple Watch 通过配对的 iPhone 读取，设备行会标明来源。首次 USB 连接时在设备上确认「信任」，两条读取路径可在「通用设置 → Apple 设备」分别开关。失联后的读数最多保留 24 小时。
 - **剩余续航预估**：菜单栏、设备列表和卡片显示「约 X 小时」。支持的蓝牙设备优先使用硬件估计，其余按本机近期连接时的耗电速度学习。样本不足、离线或正在充电时收起小时数。左右耳分别估算，充电盒电量独立显示。
 - **系统电量映射**：每台 2.4G 设备行尾一枚状态徽标，右键菜单切换，把读数发布到 macOS 配件电源列表。
 - **低电量自动提醒**：设备低于充电提醒阈值时通过 macOS 通知中心发送本地通知；可在「通用设置 → 系统通知」开关、查看权限并发送测试通知。同一设备默认每 24 小时最多提醒一次。
@@ -70,9 +70,14 @@
 - **对不标准的回包宽容**：显示器回包常见填充、截断、换校验和基准；这些按分级接受并标记，数值不猜、越界不夹取（校验和坏了要连读两次一致才采信）。
 - **媒体键转发**：每台显示器独立映射亮度 / 音量 / 静音键，支持内建屏幕亮度同步。
 
+<p align="center">
+  <a href="./docs/assets/peripherals-and-display.png"><img src="./docs/assets/peripherals-and-display.png" width="820" alt="罗技和 ROG 键鼠电量，以及 ROG Swift OLED 显示器的亮度与音量控制"></a>
+</p>
+
 **界面**
 
-- **菜单栏面板**：无边框玻璃面板，汇总在线 / 总数与充电提醒，设备行显示更新时间，离线设备沉底。
+- **菜单栏面板**：浅色与深色桌面均有对应的玻璃底色和文字颜色。顶部汇总在线设备与电量提醒，下方按组展示设备和显示器控制。
+- **AirPods 布局**：菜单栏和主窗口列表将左耳、右耳与充电盒并排放在行尾，每列先显示百分比，再显示部件图标、简称和电量条。卡片将两只耳机并排放在第一行，充电盒独占第二行。AirPods 与 AirPods Pro 使用各自的图标，AirPods Max 显示单个电量。
 - **侧栏分组**：按连接方式或设备类型分组，只显示非空分组并按数量排序。
 - **概览首屏**：全宽设备电量尺，悬停分段查看设备名称、电量与类目。
 - **主题与布局**：四套主题色 + 8 个策展色 + 系统取色器，右侧整窗实时预览；跟随系统 / 浅色 / 深色三种外观模式；一行一台或一台一张卡片；即时生效。
@@ -83,13 +88,19 @@
 - **无障碍**：跟随系统「减少动态效果」「减少透明度」「增强对比度」；开启增强对比度时白字与主题色的对比自动提到 7:1。
 - **本地优先**：无账号、无遥测、无后台服务，设备状态不出这台 Mac；自动更新只请求公开的更新清单，可在设置中关闭。
 
+<p align="center">
+  <a href="./docs/assets/apple-devices.png"><img src="./docs/assets/apple-devices.png" width="820" alt="AirPods 4 和 AirPods Pro 3 的左右耳与盒电量，在卡片和列表中的排布"></a>
+</p>
+
+[完整设备列表](./docs/assets/apple-device-list.png) · [完整卡片视图](./docs/assets/main-window-cards.png)
+
 ## 菜单栏面板
 
 <p align="center">
-  <img src="./docs/assets/status-panel.png" width="360" alt="BatteryHarbor 菜单栏面板">
-  <br>
-  <sub>应用渲染图 · 模拟数据</sub>
+  <a href="./docs/assets/menu-battery-status.png"><img src="./docs/assets/menu-battery-status.png" width="820" alt="浅色和深色菜单栏面板，以及立即充电、电量关注和电量健康三种状态"></a>
 </p>
+
+[浅色面板原图](./docs/assets/status-panel.png) · [深色面板原图](./docs/assets/status-panel-dark.png)
 
 顶部左侧显示「在线 / 总数」。右侧只统计有当前电量读数的在线设备，AirPods 按最低部件电量计为一台。低于 20% 时用红色显示需立即充电的台数。没有红色提醒时，橙色显示 20%–39% 的台数。当前读数均达到 40% 时显示绿色「电量健康」，没有有效读数时留空。
 
@@ -100,9 +111,7 @@
 **低电量自动提醒**：设备低于「充电提醒阈值」时，BatteryHarbor 通过 macOS 通知中心发送本地通知。开关在「通用设置 → 系统通知」，首次开启时请求权限，也可以发送测试通知。只提醒在线、有当前读数且未充电的设备；同一设备默认每 24 小时最多一次。应用退出后不会继续监测，通知还会受系统通知设置与专注模式影响。
 
 <p align="center">
-  <img src="./docs/assets/settings-notifications.png" width="720" alt="BatteryHarbor 系统通知设置：低电量通知开关与通知权限">
-  <br>
-  <sub>通用设置 → 系统通知 · 应用渲染图</sub>
+  <a href="./docs/assets/settings-notifications.png"><img src="./docs/assets/settings-notifications.png" width="720" alt="通用设置中的 Apple 设备读取、低电量通知与通知权限"></a>
 </p>
 
 **剩余续航预估**：菜单栏、设备列表和卡片显示「约 X 小时」。支持的蓝牙设备优先使用硬件估计，其余按本机近期连接时的耗电速度学习；样本不足、离线或充电中会收起小时数。左右耳分别估算，充电盒电量独立显示。算法、边界和原型对照见 [外设剩余续航估算](docs/analysis/peripheral-runtime-estimate.md)。
@@ -122,26 +131,23 @@ HARBOR WATCH 小条和电量条内的充电柔光由 Core Animation 合成。窗
 ## 主题与外观
 
 <p align="center">
-  <img src="./docs/assets/themes.png" width="880" alt="BatteryHarbor 四套主题：港湾蓝、潟湖青、珊瑚粉、暮光紫">
-  <br>
-  <sub>同一组模拟数据在四套主题下 · 应用渲染图</sub>
+  <a href="./docs/assets/themes.png"><img src="./docs/assets/themes.png" width="880" alt="四套主题下的 Apple 设备卡片"></a>
 </p>
 
-主题作用于设备图标、进度条、滑块、开关、选中态与主按钮。电量颜色不跟主题走：低于 20% 红、20–60% 琥珀 `#FF9801`、60% 以上绿。
+主题色用于设备图标、滑块、开关和选中项。所有当前电量数字和进度条共用五档纯色，0%–19% 为红色，20%–39% 为橙色，40%–59% 为黄色，60%–79% 与 80%–100% 分别使用两档饱和绿。浅色、深色和增强对比度外观各有对应色值，数字和进度条均无描边。充电时，小闪电旁的电量条会从左向右扫过一道柔光。
 
 <p align="center">
-  <img src="./docs/assets/main-window-cards.png" width="420" alt="BatteryHarbor 卡片布局">
-  <img src="./docs/assets/appearance.png" width="420" alt="BatteryHarbor 外观与主题设置页">
-  <br>
-  <sub>卡片布局 · 外观与主题</sub>
+  <a href="./docs/assets/charging-pulse.gif"><img src="./docs/assets/charging-pulse.gif" width="376" alt="充电中的 G915 X LIGHTSPEED，柔光沿电量条从左向右移动"></a>
+</p>
+
+<p align="center">
+  <a href="./docs/assets/appearance.png"><img src="./docs/assets/appearance.png" width="720" alt="外观设置中的主题、强调色与实时预览"></a>
 </p>
 
 四款内置壁纸是成片而非渐变：统一调过黑位、高光滚降与胶片颗粒，浅色两款配浅色界面、深色两款配深色界面，侧栏与文字按壁纸实际明暗自动适配。
 
 <p align="center">
-  <img src="./docs/assets/wallpapers.png" width="880" alt="BatteryHarbor 四款内置壁纸：晨雾、沙丘、深海、极夜">
-  <br>
-  <sub>晨雾 · 沙丘 · 深海 · 极夜 · 应用渲染图</sub>
+  <a href="./docs/assets/wallpapers.png"><img src="./docs/assets/wallpapers.png" width="880" alt="同一设备列表在晨雾、沙丘、深海和极夜壁纸上的外观"></a>
 </p>
 
 ## 安装
@@ -351,7 +357,7 @@ BatteryHarbor --probe explain --record compx.pulsar
 "$APP" --hid                      # 枚举 HID 接口与协议识别结果
 "$APP" --hid --descriptors        # 另打印完整 HID 报告描述符
 "$APP" --ble 8                    # 列出已连接 BLE 设备的 GATT 服务与可读特征
-"$APP" --apple                    # 只解析 system_profiler：Apple 设备、音频广播允许列表与被隐藏的个人设备
+"$APP" --apple                    # 查看系统识别的 Apple 设备、允许读取的耳机与个人设备，以及 USB / Wi-Fi 组件状态
 "$APP" --idevice                  # 执行一次 USB / Wi-Fi / Watch 读取并打印解析结果
 "$APP" --keychron                 # Keychron Link 接收器只读诊断
 "$APP" --pmo                      # PMO80 2.4G 接收器电池探测

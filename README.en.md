@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="./docs/assets/hero.png" width="960" alt="BatteryHarbor: every battery gets a berth, every level flows into one harbor">
+  <a href="./docs/assets/hero.png"><img src="./docs/assets/hero.png" width="960" alt="BatteryHarbor main window and dark menu bar panel"></a>
 </p>
 
 <h1 align="center">BatteryHarbor</h1>
 
 <p align="center"><strong>Every battery, one harbor.</strong><br>
-2.4 GHz and Bluetooth peripherals, plus DDC control for external displays — one menu bar app.</p>
+See battery levels for your keyboard, mouse, AirPods, iPhone, iPad and Apple Watch in the Mac menu bar, alongside brightness and volume controls for external displays.</p>
 
 <p align="center"><sub><a href="README.md">简体中文</a> · English</sub></p>
 
@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.3 preview** · menu bar app, never in the Dock. Protocols and UI are still moving; issues with real hardware data are very welcome.
+> **0.9.3 preview** runs in the menu bar and stays out of the Dock. This README also covers Apple personal device support and battery UI updates added to `main` since that tag. Protocols and UI are still moving. Issues with real hardware data are welcome.
 
 Three hard rules, enforced in code and in review:
 
@@ -31,12 +31,12 @@ Three hard rules, enforced in code and in review:
 ## At a glance
 
 <p align="center">
-  <img src="./docs/assets/demo.gif" width="820" alt="BatteryHarbor main window: overview, card layout and four themes">
-  <br>
-  <sub>15-second tour · rendered offscreen by the app · simulated data (list → cards → four themes)</sub>
+  <a href="./docs/assets/overview.png"><img src="./docs/assets/overview.png" width="820" alt="Overview with the battery ruler, display controls, keyboards, mice and Apple devices"></a>
 </p>
 
-A workbench on the left, every device on one page on the right: device count and average level, battery per group, and display brightness and volume.
+The overview brings display controls, keyboards, mice and Apple devices into one window. Each segment of the battery ruler represents one battery-powered device and appears grey when its current level is unknown. Hover over a segment for details.
+
+[Watch the 12-second interface tour](./docs/assets/demo.gif)
 
 ## Contents
 
@@ -53,8 +53,8 @@ Three shortcuts:
 **Batteries**
 
 - **2.4 GHz peripherals** — enumerates USB HID receivers and matches a protocol by VID/PID, interface number, Usage Page and report-descriptor shape. Read-only queries only.
-- **Bluetooth peripherals** — BLE Battery Service `0x180F / 0x2A19`; left / right / case levels for AirPods and Beats come from `system_profiler`, and their BLE proximity advertisements add levels plus per-bud / case charging while disconnected or in a closed case (live for 15 minutes, then labelled "last reading" for 7 days). Advertisements are accepted only from names already paired with this Mac, so a neighbour's AirPods never appear. Personal devices (iPhone / iPad / Watch / Mac) never enter the Bluetooth accessory list. Shown, never mapped.
-- **Apple personal devices** — an iPhone or iPad this Mac already knows can expose its Battery Service over BLE while nearby; over USB or the paired Wi-Fi link the bundled libimobiledevice reads its level and charging state. Apple Watch is read through its paired iPhone's companion proxy. A dropped link keeps the last reading for 24 hours, labelled "last reading". No extra install is needed; the first USB connection needs "Trust" on the iPhone.
+- **Bluetooth peripherals and Apple audio** — Bluetooth accessories can report their level through the BLE Battery Service (`0x180F / 0x2A19`). AirPods and supported Beats models combine macOS readings with proximity advertisements from paired headphones to show individual earbud and case levels and charging states. An advertisement is current for 15 minutes. Older readings are labelled “last reading” and kept for up to seven days.
+- **iPhone, iPad and Apple Watch** — an iPhone or iPad already known to this Mac can report its level over Bluetooth while nearby. The bundled libimobiledevice reads battery level and charging state over USB or a paired Wi-Fi connection. Apple Watch readings come through its paired iPhone, which is named in the device row. Choose Trust on the first USB connection. The two sources have separate switches in General → Apple Devices. Last readings are kept for up to 24 hours after a connection drops.
 - **Estimated runtime** — the menu panel, device list and cards show remaining connected-use hours. Supported Bluetooth devices supply their own estimate. Other devices learn locally from recent discharge. Estimates appear once enough evidence is available and are hidden while offline or charging. The left and right earbuds learn independently. The case keeps its own percentage.
 - **System battery mapping** — each 2.4 GHz row carries a status badge; the context menu toggles it, publishing the reading to the macOS accessory power list.
 - **Low-battery notifications** — when a device drops below the charge-reminder threshold, BatteryHarbor sends a local notification through Notification Center. Toggle it, inspect permission and send a test notification under General → System Notifications. Each device is reminded at most once every 24 hours.
@@ -69,10 +69,15 @@ Three shortcuts:
 - **Tolerant of non-standard replies** — padding, truncation and different checksum bases are accepted and flagged by grade; values are never guessed and never clamped. A bad checksum must read the same twice before it is believed.
 - **Media keys** — per-display brightness / volume / mute mapping, with optional built-in display sync.
 
+<p align="center">
+  <a href="./docs/assets/peripherals-and-display.png"><img src="./docs/assets/peripherals-and-display.png" width="820" alt="Logitech and ROG peripheral batteries and ROG Swift OLED display controls"></a>
+</p>
+
 **Interface**
 
-- **Menu bar panel** — borderless glass panel with online / total counts, a charge reminder, per-row update time, and offline devices sinking to the bottom.
-- **Sidebar grouping** — by connection type or device type; empty groups are hidden and groups are ordered by count.
+- **Menu bar panel** — the glass background and text adapt to light and dark desktops. The header shows the online device count and charge status above the grouped devices and display controls.
+- **AirPods layouts** — the menu panel and main list place left earbud, right earbud and case together at the end of the row. Each percentage sits above its component icon, label and battery bar. In cards, the earbuds share the top row and the case spans the second. AirPods and AirPods Pro have distinct icons. AirPods Max show a single level.
+- **Sidebar grouping** — groups devices by connection or type and shows only nonempty groups, ordered by device count.
 - **Overview** — a full-width battery ruler; hover a segment to see the device, level and category.
 - **Themes and layout** — four theme colours, eight curated colours and the system colour picker, with a live full-window preview; follow system / light / dark; one row per device or one card per device; applied instantly.
 - **In-app wallpapers** — four curated images (Morning Mist · pearl satin, Deep Sea · teal glass, Dune · mist over sand, Polar Night · aurora snow, all colour-graded with film grain), or your own JPG / PNG / HEIC with adjustable blur and dimming. Sidebar and text adapt to the wallpaper's actual lightness.
@@ -82,13 +87,19 @@ Three shortcuts:
 - **Accessibility** — follows Reduce Motion, Reduce Transparency and Increase Contrast; with increased contrast, white text on theme fills is pushed to 7:1.
 - **Local first** — no account, no telemetry, no background service.
 
+<p align="center">
+  <a href="./docs/assets/apple-devices.png"><img src="./docs/assets/apple-devices.png" width="820" alt="Left earbud, right earbud and case levels for AirPods 4 and AirPods Pro 3 in cards and in the list"></a>
+</p>
+
+[Full device list](./docs/assets/apple-device-list.png) · [Full card view](./docs/assets/main-window-cards.png)
+
 ## Menu bar panel
 
 <p align="center">
-  <img src="./docs/assets/status-panel.png" width="360" alt="BatteryHarbor menu bar panel">
-  <br>
-  <sub>Rendered by the app · simulated data</sub>
+  <a href="./docs/assets/menu-battery-status.png"><img src="./docs/assets/menu-battery-status.png" width="820" alt="Light and dark panels with the urgent, attention and healthy charge badges"></a>
 </p>
+
+[Full light panel](./docs/assets/status-panel.png) · [Full dark panel](./docs/assets/status-panel-dark.png)
 
 The header shows the online and total device counts. The charge badge uses only current readings from online devices. AirPods count as one device at the lowest reported component level. Red shows how many devices are below 20%. If none are below 20%, orange counts those at 20–39%. Green means every current reading is at least 40%. The badge is hidden when no current readings are available.
 
@@ -99,9 +110,7 @@ Device rows show when they were last read, and display rows embed brightness and
 **Low-battery notifications** — when a device drops below the charge-reminder threshold, BatteryHarbor sends a local notification through macOS Notification Center. The switch lives under General → System Notifications; the first enable asks for permission, and a test notification can be sent from the same row. Only online devices with a current reading and no charging indication are notified; each device is reminded at most once every 24 hours. Monitoring stops when the app quits, and notifications obey macOS Notification and Focus settings.
 
 <p align="center">
-  <img src="./docs/assets/settings-notifications.png" width="720" alt="BatteryHarbor system notification settings">
-  <br>
-  <sub>General → System Notifications · rendered by the app</sub>
+  <a href="./docs/assets/settings-notifications.png"><img src="./docs/assets/settings-notifications.png" width="720" alt="General settings for Apple device readings, low-battery notifications and notification permission"></a>
 </p>
 
 **Estimated runtime** — the menu bar panel, device list and cards show remaining connected-use hours. Supported Bluetooth devices use their own estimate; other devices learn from recent local discharge. Estimates are hidden when there is not enough evidence, the device is offline or it is charging. See [the runtime estimate notes](docs/analysis/peripheral-runtime-estimate.md) (Chinese) for the model and limits.
@@ -121,26 +130,23 @@ Re-run locally with [scripts/perf_window_cpu.sh](scripts/perf_window_cpu.sh); nu
 ## Themes and appearance
 
 <p align="center">
-  <img src="./docs/assets/themes.png" width="880" alt="BatteryHarbor in four themes: harbor blue, lagoon teal, coral pink, twilight purple">
-  <br>
-  <sub>Same simulated data in four themes · rendered by the app</sub>
+  <a href="./docs/assets/themes.png"><img src="./docs/assets/themes.png" width="880" alt="Apple device cards in the four built-in themes"></a>
 </p>
 
-Themes colour device icons, progress bars, sliders, toggles, selection and primary buttons. Battery colours deliberately do not follow the theme: below 20% red, 20–60% amber `#FF9801`, above 60% green.
+Themes colour device icons, sliders, toggles and selections. Battery percentages and bars share five solid bands. Levels of 0–19% are red, 20–39% orange and 40–59% yellow. Levels of 60–79% and 80–100% use two shades of saturated green. Each band has light, dark and increased-contrast colours. Numbers and bars have no outlines. When charging, a soft pulse moves left to right along the bar beside a small bolt.
 
 <p align="center">
-  <img src="./docs/assets/main-window-cards.png" width="420" alt="BatteryHarbor card layout">
-  <img src="./docs/assets/appearance.png" width="420" alt="BatteryHarbor appearance and theme settings">
-  <br>
-  <sub>Card layout · Appearance and themes</sub>
+  <a href="./docs/assets/charging-pulse.gif"><img src="./docs/assets/charging-pulse.gif" width="376" alt="A charging G915 X LIGHTSPEED with the highlight moving along the battery bar"></a>
+</p>
+
+<p align="center">
+  <a href="./docs/assets/appearance.png"><img src="./docs/assets/appearance.png" width="720" alt="Appearance settings with the live preview, themes and accent colours"></a>
 </p>
 
 The four built-in wallpapers are finished images rather than gradients: black level, highlight roll-off and film grain are graded consistently, the two light ones pair with the light UI and the two dark ones with the dark UI, and the sidebar and text adapt to the actual lightness of the image.
 
 <p align="center">
-  <img src="./docs/assets/wallpapers.png" width="880" alt="BatteryHarbor's four built-in wallpapers: mist, dune, deep sea, polar night">
-  <br>
-  <sub>Morning Mist · Dune · Deep Sea · Polar Night · rendered by the app</sub>
+  <a href="./docs/assets/wallpapers.png"><img src="./docs/assets/wallpapers.png" width="880" alt="The same device list on Morning Mist, Dune, Deep Sea and Polar Night wallpapers"></a>
 </p>
 
 ## Install
@@ -356,7 +362,7 @@ These still work locally. **Do not paste the output of `--dump`, `--hid` (includ
 "$APP" --hid                      # enumerate HID interfaces and recognition results
 "$APP" --hid --descriptors        # also print the full HID report descriptors
 "$APP" --ble 8                    # list GATT services and readable characteristics of connected BLE devices
-"$APP" --apple                    # parse system_profiler only: Apple rows, audio allowlist, hidden personal devices
+"$APP" --apple                    # show known Apple devices, audio and personal-device allowlists, and USB / Wi-Fi bridge availability
 "$APP" --idevice                  # run one USB / Wi-Fi / Watch poll and print the parsed readings
 "$APP" --keychron                 # Keychron Link receiver, read-only
 "$APP" --pmo                      # PMO80 2.4 GHz receiver battery probe
