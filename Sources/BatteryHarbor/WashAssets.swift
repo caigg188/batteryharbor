@@ -10,6 +10,7 @@ import AppKit
 @MainActor
 enum HarborWashAssets {
     private static var thumbs: [BackgroundWash: NSImage] = [:]
+    private static var samples: [BackgroundWash: HarborImageSample] = [:]
     /// Full-size artwork, keyed by wash. Bounded by `select(_:)`, which drops every wash that
     /// is not the one behind the window: a redraw must never re-decode 17 MB, but browsing the
     /// gallery must not pin all four either.
@@ -17,6 +18,15 @@ enum HarborWashAssets {
 
     /// The cached full-size artwork for `wash`, if it is resident.
     static func cachedImage(for wash: BackgroundWash) -> NSImage? { full[wash] }
+
+    static func sample(for wash: BackgroundWash) -> HarborImageSample? {
+        if let cached = samples[wash] { return cached }
+        guard let url = url(for: wash, thumb: false),
+              let image = HarborImageIO.downsample(url: url, maxPixelSize: 160) else { return nil }
+        let sample = HarborLuminance.sample(image)
+        samples[wash] = sample
+        return sample
+    }
 
     /// Marks `wash` as the one whose full-size artwork should stay resident.
     static func select(_ wash: BackgroundWash?) {

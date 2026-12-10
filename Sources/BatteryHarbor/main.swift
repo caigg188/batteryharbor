@@ -351,12 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (index, step) in steps.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * interval) {
                 let elapsed = Date().timeIntervalSince(start)
-                // Same transaction the sidebar's own selection uses, so the pill
-                // animates exactly as it does for a click.
-                withAnimation(HarborMotion.selection) {
-                    self.router.section = step.0
-                    self.router.group = step.1
-                }
+                self.router.select(step.0, group: step.1)
                 let stamp = String(format: "page-cycle %d %@ t=%.3f\n", index,
                                    step.0.rawValue, elapsed)
                 FileHandle.standardError.write(stamp.data(using: .utf8)!)
@@ -443,10 +438,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showSettings() { showWindow(section: .general) }
 
     func showWindow(section: MainSection) {
-        router.section = section
-        if section == .devices, router.group == nil {
-            router.group = store.groups(for: appearance.grouping).first?.key
-        }
+        let group = section == .devices
+            ? router.route.group ?? store.groups(for: appearance.grouping).first?.key : nil
+        router.select(section, group: group)
         NSApp.setActivationPolicy(.regular)
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
@@ -621,9 +615,10 @@ if arguments.contains("--image-tone") {
         exit(1)
     }
     let luminance = prepared.luminance
-    let dim = Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30
+    let dim = min(max(Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30, 0), 0.7)
     let effective = luminance * (1 - dim)
-    print("luminance=\(String(format: "%.3f", luminance)) dim=\(dim) effective=\(String(format: "%.3f", effective)) tone=\(effective > AppearanceStore.darkInkThreshold ? "light" : "dark")")
+    let tone = BackdropTone.resolve(luminance: luminance, dim: dim)
+    print("luminance=\(String(format: "%.3f", luminance)) dim=\(dim) effective=\(String(format: "%.3f", effective)) tone=\(tone.rawValue)")
     exit(0)
 }
 if arguments.contains("--login-status") {    // Diagnostics for the login item: the system's answer plus the stored intent.
@@ -696,10 +691,11 @@ if arguments.contains("--snapshot-wallpaper-demo") {
     let store = DeviceStore(demo: .full)
     let appearance = AppearanceStore(preset: theme, layout: layout, persist: false,
                                      previewBackground: WallpaperPipeline.prepareImmediately(
-                                         url: URL(fileURLWithPath: wallpaperPath)))
+                                         url: URL(fileURLWithPath: wallpaperPath)),
+                                     mode: AppearanceMode(rawValue: argument(after: "--mode", fallback: "system")) ?? .system)
     appearance.setBackgroundBlur(Double(argument(after: "--blur", fallback: "0")) ?? 0)
     appearance.setBackgroundDim(Double(argument(after: "--dim", fallback: "0.30")) ?? 0.30)
-    print("wallpaper tone=\(appearance.backdropTone) luminance=\(String(format: "%.3f", appearance.backgroundLuminance))")
+    print("wallpaper tone=\(appearance.backdropTone?.rawValue ?? "none") luminance=\(String(format: "%.3f", appearance.backgroundLuminance))")
     let router = AppRouter(section: section)
     let view = SnapshotChrome(content: RootView(store: store, appearance: appearance, router: router)
         .environmentObject(appearance)

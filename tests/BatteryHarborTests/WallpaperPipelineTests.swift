@@ -114,8 +114,48 @@ final class WallpaperPipelineTests: XCTestCase {
     }
 
     @MainActor
-    func testDarkInkThresholdIsTheDocumentedValue() {
-        // The diagnostic CLI shares this constant; if it moves, both move together.
-        XCTAssertEqual(AppearanceStore.darkInkThreshold, 0.40, accuracy: 0.0001)
+    func testAutomaticWindowAppearanceUsesWallpaperAndHonorsPinnedModes() {
+        let automatic = AppearanceStore(persist: false)
+        XCTAssertNil(automatic.mainWindowColorScheme)
+        automatic.setWash(.dune)
+        automatic.setBackgroundDim(0)
+        XCTAssertEqual(automatic.mainWindowColorScheme, .light)
+        automatic.setBackgroundDim(0.7)
+        XCTAssertEqual(automatic.mainWindowColorScheme, .dark)
+        automatic.setWash(.deepSea)
+        automatic.setBackgroundDim(0)
+        XCTAssertEqual(automatic.mainWindowColorScheme, .dark)
+        automatic.clearAnyBackground()
+        XCTAssertNil(automatic.mainWindowColorScheme)
+
+        let pinnedLight = AppearanceStore(persist: false, mode: .light, wash: .deepSea)
+        let pinnedDark = AppearanceStore(persist: false, mode: .dark, wash: .dune)
+        XCTAssertEqual(pinnedLight.mainWindowColorScheme, .light)
+        XCTAssertEqual(pinnedDark.mainWindowColorScheme, .dark)
+    }
+
+    func testWallpaperVeilProtectsMutedTextOverHighlightsAndShadows() {
+        let sample = HarborImageSample(luminance: 0.45, averageColor: .gray,
+                                      colors: [0x000000, 0xFCEACA, 0x123B80, 0xFFFFFF])
+        for dark in [false, true] {
+            let text = dark ? HarborColor.darkTertiary : HarborColor.lightTertiary
+            let veil: UInt32 = dark ? 0x000000 : 0xFFFFFF
+            for increasedContrast in [false, true] {
+                let opacity = sample.veilOpacity(dim: 0.3, dark: dark, increasedContrast: increasedContrast)
+                for pixel in sample.colors {
+                    let dimmed = ThemePalette.mix(pixel, with: 0x000000, amount: 0.3)
+                    let surface = ThemePalette.mix(dimmed, with: veil, amount: opacity)
+                    XCTAssertGreaterThanOrEqual(ThemePalette.contrast(text, surface),
+                                                increasedContrast ? 7 : 4.5)
+                }
+            }
+        }
+    }
+
+    func testLegibleWallpaperNeedsNoExtraVeil() {
+        let light = HarborImageSample(luminance: 0.9, averageColor: .white, colors: [0xF5EBD2])
+        let dark = HarborImageSample(luminance: 0.1, averageColor: .black, colors: [0x051624])
+        XCTAssertEqual(light.veilOpacity(dim: 0, dark: false, increasedContrast: false), 0)
+        XCTAssertEqual(dark.veilOpacity(dim: 0.3, dark: true, increasedContrast: false), 0)
     }
 }

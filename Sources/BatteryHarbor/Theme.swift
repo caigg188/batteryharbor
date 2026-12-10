@@ -45,48 +45,8 @@ private struct HarborAnimationsEnabledKey: EnvironmentKey {
     static let defaultValue = true
 }
 
-/// The three ink levels a surface needs, resolved once per page. Over a wallpaper the page
-/// chrome sits directly on a photo, where the adaptive `HarborColor` greys lose their contrast:
-/// a light photo needs near-black secondary text, a dark one needs 70 % white.
-struct HarborInk {
-    var primary: Color
-    var secondary: Color
-    var tertiary: Color
-    var hairline: Color
-    var shadow: Color
-
-    /// Normal window background: everything follows the system appearance.
-    static let standard = HarborInk(primary: HarborColor.ink,
-                                    secondary: HarborColor.secondary,
-                                    tertiary: HarborColor.tertiary,
-                                    hairline: HarborColor.hairline,
-                                    shadow: .clear)
-
-    /// Bright wallpaper behind: fixed dark ink, no shadow needed.
-    static let onLightBackdrop = HarborInk(primary: Color(hex: 0x121212),
-                                           secondary: Color(hex: 0x3A3A3C),
-                                           tertiary: Color(hex: 0x55555A),
-                                           hairline: Color(hex: 0x121212).opacity(0.14),
-                                           // A white halo, not a dark one: dark ink on a busy
-                                           // photo needs light behind it to stay crisp.
-                                           shadow: .white.opacity(0.90))
-
-    /// Dark wallpaper behind: white ink with a soft shadow for the busiest photos.
-    static let onDarkBackdrop = HarborInk(primary: .white,
-                                          secondary: .white.opacity(0.86),
-                                          tertiary: .white.opacity(0.70),
-                                          hairline: .white.opacity(0.16),
-                                          shadow: .black.opacity(0.55))
-}
-
-private struct HarborInkKey: EnvironmentKey {
-    static let defaultValue = HarborInk.standard
-}
-
 extension EnvironmentValues {
-    /// True while any wallpaper (photo or built-in wash) is behind the window. Cards and
-    /// controls use it to raise their veil: over a bright wallpaper in dark mode a 0.56
-    /// surface turns into grey soup, so the content layer has to be more opaque than usual.
+    /// A wallpaper is part of the window, so its surfaces can tint the image directly.
     var harborOnBackdrop: Bool {
         get { self[HarborOnBackdropKey.self] }
         set { self[HarborOnBackdropKey.self] = newValue }
@@ -96,12 +56,6 @@ extension EnvironmentValues {
     var harborAnimationsEnabled: Bool {
         get { self[HarborAnimationsEnabledKey.self] }
         set { self[HarborAnimationsEnabledKey.self] = newValue }
-    }
-
-    /// Ink for anything drawn directly on the page background rather than inside a card.
-    var harborInk: HarborInk {
-        get { self[HarborInkKey.self] }
-        set { self[HarborInkKey.self] = newValue }
     }
 }
 
@@ -311,9 +265,9 @@ enum ThemePreset: String, CaseIterable, Identifiable {
 
 extension Color {
     /// The accent is a moving target; these are semantic and never themed.
-    static let harborGreen = Color.adaptive(light: 0x009040, dark: 0x55BA82)
+    static let harborGreen = Color.adaptive(light: 0x087238, dark: 0x75DCA2)
     /// Warning text used for permissions, incomplete readings and other status messages.
-    static let harborAmberText = Color.adaptive(light: 0xC46A00, dark: 0xFFB340)
+    static let harborAmberText = Color.adaptive(light: 0x8D4B00, dark: 0xFFBD72)
 }
 
 // MARK: - Layout / navigation
@@ -363,7 +317,7 @@ enum DeviceGrouping: String, CaseIterable, Identifiable {
     }
 }
 
-/// Follow the system, or pin the whole app to one appearance.
+/// Automatically resolve the window's appearance, or pin the whole app to one appearance.
 enum AppearanceMode: String, CaseIterable, Identifiable {
     case system
     case light
@@ -373,11 +327,13 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .system: return "跟随系统"
+        case .system: return "自动"
         case .light: return "浅色"
         case .dark: return "深色"
         }
     }
+
+    static let help = "自动模式下，主窗口有壁纸时随壁纸明暗调整，无壁纸时跟随系统。也可以固定为浅色或深色。"
 
     var symbol: String {
         switch self {
@@ -574,58 +530,39 @@ enum MainSection: String, CaseIterable, Identifiable {
     var isPreference: Bool { self == .appearance || self == .general }
 }
 
-@MainActor
-final class AppRouter: ObservableObject {
-    @Published var section: MainSection
-    /// Only meaningful while `section == .devices`; display groups use `.displays`.
-    @Published var group: DeviceGroupKey?
+struct MainRoute: Equatable {
+    let section: MainSection
+    let group: DeviceGroupKey?
 
     init(section: MainSection = .overview, group: DeviceGroupKey? = nil) {
         self.section = section
-        self.group = group
+        self.group = section == .devices ? group : nil
+    }
+}
+
+@MainActor
+final class AppRouter: ObservableObject {
+    @Published private(set) var route: MainRoute
+
+    init(section: MainSection = .overview) {
+        route = MainRoute(section: section)
+    }
+
+    func select(_ section: MainSection, group: DeviceGroupKey? = nil) {
+        let next = MainRoute(section: section, group: group)
+        guard next != route else { return }
+        route = next
     }
 }
 
 // MARK: - Appearance store
 
-/// Which ink a backdrop needs. A photo is not automatically dark: a bright sky needs dark
-/// text, and the old "any image ⇒ white ink" rule is what made the appearance page unreadable
-/// over a light wallpaper.
-enum BackdropTone {
+enum BackdropTone: String {
     case light
     case dark
 
-    var needsLightInk: Bool { self == .dark }
-}
-
-extension NSImage {
-    /// Relative luminance (0…1) of the image, sampled on a 12×12 grid. Cheap enough to run
-    /// once when a wallpaper is chosen, accurate enough to pick an ink colour.
-    func harborLuminance() -> Double {
-        guard let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0.5 }
-        let side = 12
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let space = CGColorSpaceCreateDeviceRGB()
-        let info = CGImageAlphaInfo.premultipliedLast.rawValue
-        let luminance: Double? = pixels.withUnsafeMutableBytes { buffer -> Double? in
-            guard let base = buffer.baseAddress,
-                  let context = CGContext(data: base, width: side, height: side,
-                                          bitsPerComponent: 8, bytesPerRow: side * 4,
-                                          space: space, bitmapInfo: info) else { return nil }
-            context.interpolationQuality = .medium
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
-            let bytes = buffer.bindMemory(to: UInt8.self)
-            var total = 0.0
-            for index in 0..<(side * side) {
-                let offset = index * 4
-                let r = Double(bytes[offset]) / 255
-                let g = Double(bytes[offset + 1]) / 255
-                let b = Double(bytes[offset + 2]) / 255
-                total += 0.2126 * r + 0.7152 * g + 0.0722 * b
-            }
-            return total / Double(side * side)
-        }
-        return luminance ?? 0.5
+    static func resolve(luminance: Double, dim: Double) -> Self {
+        luminance * (1 - dim) > 0.40 ? .light : .dark
     }
 }
 
@@ -720,44 +657,23 @@ final class AppearanceStore: ObservableObject {
     /// A photo wins over a built-in wash; the wash is the fallback that ships with the app.
     var hasBackground: Bool { background != nil || wash != nil }
 
-    /// The tone of whatever is behind the window. For a photo it comes from the measured
-    /// luminance; for a built-in wash from the artwork's known luminance. Both are dimmed by
-    /// the same amount the view applies, so the ink follows the actual backdrop instead of
-    /// assuming every image is dark.
-    /// Above this effective luminance the window uses dark ink. 0.40, not 0.50: with the
-    /// header scrim in place the dark-ink path is safe from here up, while white ink on a
-    /// mid-grey backdrop is the case that actually fails. Shared with `--image-tone` so the
-    /// diagnostic cannot drift from the runtime decision again.
-    static let darkInkThreshold: Double = 0.40
-
-    var backdropTone: BackdropTone {
-        let luminance: Double
-        if background != nil {
-            luminance = backgroundLuminance
-        } else if let wash {
-            luminance = wash.nominalLuminance
-        } else {
-            return .light
-        }
-        let effective = luminance * (1 - backgroundDim)
-        return effective > Self.darkInkThreshold ? .light : .dark
+    var wallpaperSample: HarborImageSample? {
+        background?.sample ?? wash.flatMap { HarborWashAssets.sample(for: $0) }
     }
 
-    /// True when the background is dark enough that page chrome has to switch to white ink.
-    var needsLightInk: Bool { backdropTone.needsLightInk }
+    var backdropTone: BackdropTone? {
+        guard let luminance = wallpaperSample?.luminance ?? wash?.nominalLuminance else { return nil }
+        return .resolve(luminance: luminance, dim: backgroundDim)
+    }
 
-    /// The window's base color. With a wallpaper this is the photo's average tone, so a
-    /// rebuilt backdrop never flashes the near-white `canvas` between frames; without one
-    /// it stays the normal canvas.
-    var backdropFallbackColor: Color {
-        guard hasBackground else { return HarborColor.canvas }
-        if let background {
-            return Color(nsColor: background.averageColor.harborDimmed(by: backgroundDim))
+    /// An explicit light or dark selection applies to the entire app. The automatic mode
+    /// uses the wallpaper for the main window and lets macOS decide when there is no image.
+    var mainWindowColorScheme: ColorScheme? {
+        switch mode {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return backdropTone.map { $0 == .dark ? .dark : .light }
         }
-        if let wash {
-            return wash.fallbackColor
-        }
-        return HarborColor.canvas
     }
 
     func setMode(_ mode: AppearanceMode) {

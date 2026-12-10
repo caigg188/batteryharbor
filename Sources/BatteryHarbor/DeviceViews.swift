@@ -1074,17 +1074,9 @@ struct HarborDeviceCollection: View {
     var mapping: MappingAffordance = .menu
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Offline devices always sit below the live ones inside the same section.
-    private var ordered: [UIDevice] { DeviceOrder.sorted(devices) }
-
-    private var columns: [GridItem] {
-        if ordered.count == 1 {
-            return [GridItem(.flexible())]
-        }
-        return [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-    }
-
     var body: some View {
+        // Offline devices always sit below the live ones inside the same section.
+        let ordered = DeviceOrder.sorted(devices)
         Group {
             if ordered.isEmpty {
                 HarborEmptyState(symbol: "dot.radiowaves.left.and.right",
@@ -1102,15 +1094,17 @@ struct HarborDeviceCollection: View {
                 }
                 .harborCard()
             } else {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
+                                    count: ordered.count == 1 ? 1 : 2)
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, device in
+                    ForEach(ordered) { device in
                         HarborDeviceCard(store: store, device: device, palette: palette,
                                          showMapping: showMapping, mapping: mapping)
                     }
                 }
             }
         }
-        .animation(HarborMotion.list, value: ordered.map(\.id))
+        .animation(reduceMotion ? nil : HarborMotion.list, value: ordered.map(\.id))
         .animation(reduceMotion ? nil : HarborMotion.selection, value: layout)
     }
 }

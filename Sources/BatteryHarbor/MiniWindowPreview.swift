@@ -17,28 +17,13 @@ struct HarborMiniWindow: View {
     var image: NSImage?
     var dim: Double = 0.30
     var blur: Double = 0
-    /// Tone of the backdrop, measured by the store for a photo and declared for a wash.
-    var tone: BackdropTone = .light
+    var sample: HarborImageSample?
     var width: CGFloat = 392
     var height: CGFloat = 248
 
     private var accent: Color { palette.accent }
-    private var onPhoto: Bool { image != nil || wash != nil }
-    private var lightInk: Bool { onPhoto && tone == .dark }
-    private var ink: Color {
-        if lightInk { return .white }
-        return scheme == .dark && !onPhoto ? .white : Color(hex: 0x121212)
-    }
-    private var canvas: Color { scheme == .dark ? Color(hex: 0x121214) : Color(hex: 0xF4F5F7) }
-    private var surface: Color { scheme == .dark ? Color(hex: 0x26262B) : .white }
-    private var sidebarInk: Color { onPhoto ? ink : (scheme == .dark ? .white : ink) }
-    /// Text that sits inside a row or card follows the app appearance, exactly like the real
-    /// cards; only the page chrome follows the wallpaper's tone.
-    private var contentInk: Color { scheme == .dark ? .white : Color(hex: 0x121212) }
-    private var rowFill: Color {
-        (scheme == .dark ? Color(hex: 0x26262B) : Color.white).opacity(0.88)
-    }
-    private var sidebarSub: Color { sidebarInk.opacity(0.62) }
+    private var hasWallpaper: Bool { image != nil || wash != nil }
+    private var rowFill: Color { HarborColor.surface.opacity(scheme == .dark ? 0.78 : 0.84) }
     private var sidebarWidth: CGFloat { (width * 0.26).rounded() }
 
     /// Real devices when the store has them, otherwise a plausible sample so the preview
@@ -67,21 +52,13 @@ struct HarborMiniWindow: View {
 
     @ViewBuilder
     private var backdrop: some View {
-        ZStack {
-            canvas
-            if let image {
-                Image(nsImage: image).resizable().scaledToFill()
-                    .frame(width: width, height: height).clipped()
-                    .blur(radius: blur)
-                    .overlay(Color.black.opacity(dim))
-            } else if let wash {
-                HarborWashArtwork(wash: wash, detailed: false)
-            } else {
-                RadialGradient(colors: [accent.opacity(scheme == .dark ? 0.20 : 0.15), .clear],
-                               center: .topLeading, startRadius: 6, endRadius: width * 1.1)
-                RadialGradient(colors: [Color(hex: 0x1BB4CE).opacity(0.10), .clear],
-                               center: .topTrailing, startRadius: 4, endRadius: width * 0.9)
-            }
+        if hasWallpaper {
+            HarborWallpaperBackdrop(image: image, wash: wash, sample: sample, blur: blur, dim: dim,
+                                    miniature: true)
+        } else {
+            RadialGradient(colors: [accent.opacity(scheme == .dark ? 0.20 : 0.15), .clear],
+                           center: .topLeading, startRadius: 6, endRadius: width * 1.1)
+                .background(HarborColor.canvas)
         }
     }
 
@@ -110,10 +87,10 @@ struct HarborMiniWindow: View {
                     Text("BatteryHarbor")
                         .font(.system(size: 7, weight: .bold))
                         .lineLimit(1).minimumScaleFactor(0.8)
-                        .foregroundStyle(sidebarInk)
+                        .foregroundStyle(HarborColor.ink)
                     Text("ONE HARBOR")
                         .font(.system(size: 4.5, weight: .semibold)).tracking(0.4)
-                        .foregroundStyle(sidebarSub)
+                        .foregroundStyle(HarborColor.tertiary)
                 }
                 Spacer(minLength: 0)
             }
@@ -133,28 +110,17 @@ struct HarborMiniWindow: View {
         }
         .frame(width: sidebarWidth)
         .background {
-            if onPhoto {
-                // Same rule as the real sidebar: a tinted sheet over the backdrop, chosen by
-                // the measured tone, never a material (which would sample the desktop).
-                ZStack {
-                    Rectangle().fill(tone == .dark ? Color.black.opacity(0.42)
-                                                   : Color.white.opacity(0.55))
-                    LinearGradient(colors: [.white.opacity(tone == .dark ? 0.10 : 0.22), .clear],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
-            } else {
-                Rectangle().fill(scheme == .dark ? Color.white.opacity(0.05) : Color.white.opacity(0.55))
-            }
+            HarborColor.surface.opacity(scheme == .dark ? 0.30 : 0.45)
         }
         .overlay(alignment: .trailing) {
-            Rectangle().fill(ink.opacity(0.07)).frame(width: 0.5)
+            Rectangle().fill(HarborColor.hairlineStrong).frame(width: 0.5)
         }
     }
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 5, weight: .semibold)).tracking(0.4)
-            .foregroundStyle(sidebarSub)
+            .foregroundStyle(HarborColor.tertiary)
             .padding(.leading, 9)
             .padding(.bottom, 3)
     }
@@ -164,7 +130,7 @@ struct HarborMiniWindow: View {
             Group {
                 if symbol == "bluetooth" {
                     BluetoothRune()
-                        .stroke(selected ? Color.white : sidebarSub,
+                        .stroke(selected ? Color.white : HarborColor.secondary,
                                 style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
                         .frame(width: 6.5, height: 9.5)
                 } else {
@@ -177,16 +143,16 @@ struct HarborMiniWindow: View {
             if let count {
                 Text("\(count)")
                     .font(.system(size: 5.8, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(selected ? .white.opacity(0.82) : sidebarSub)
+                    .foregroundStyle(selected ? Color.white : HarborColor.tertiary)
             }
         }
-        .foregroundStyle(selected ? .white : sidebarSub)
+        .foregroundStyle(selected ? Color.white : HarborColor.secondary)
         .padding(.horizontal, 5)
         .frame(height: 17)
         .background {
             if selected {
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(accent)
+                    .fill(palette.selectionFill(for: scheme))
                     .shadow(color: accent.opacity(0.35), radius: 3.5, y: 1.5)
             }
         }
@@ -198,7 +164,7 @@ struct HarborMiniWindow: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("外观与主题").font(.system(size: 11, weight: .bold)).foregroundStyle(ink)
+            Text("外观与主题").font(.system(size: 11, weight: .bold)).foregroundStyle(HarborColor.ink)
             HStack(spacing: 5) {
                 swatchDot(accent, selected: true)
                 swatchDot(Color(hex: 0x1BB4CE), selected: false)
@@ -243,7 +209,7 @@ struct HarborMiniWindow: View {
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(device.name)
                     .font(.system(size: 6.6, weight: .medium))
-                    .foregroundStyle(contentInk)
+                    .foregroundStyle(HarborColor.ink)
                     .lineLimit(1)
                 HarborBatteryRail(percent: device.percent, width: 56, height: 2,
                                   isCurrent: device.currentBatteryPercent != nil)
@@ -258,7 +224,7 @@ struct HarborMiniWindow: View {
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .fill(rowFill))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .strokeBorder(ink.opacity(0.05), lineWidth: 0.5))
+            .strokeBorder(HarborColor.hairline, lineWidth: 0.5))
     }
 
     private func miniCard(_ device: UIDevice) -> some View {
@@ -267,7 +233,7 @@ struct HarborMiniWindow: View {
                 .fill(accent.opacity(0.14))
                 .frame(width: 17, height: 17)
                 .overlay(DeviceGlyph(device: device, size: 10, tint: accent))
-            Text(device.name).font(.system(size: 6.6, weight: .medium)).foregroundStyle(contentInk).lineLimit(1)
+            Text(device.name).font(.system(size: 6.6, weight: .medium)).foregroundStyle(HarborColor.ink).lineLimit(1)
             Text(device.percent.map { "\($0)%" } ?? "—")
                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                 .foregroundStyle(batteryPalette.ink(for: device.currentBatteryPercent))
@@ -279,6 +245,6 @@ struct HarborMiniWindow: View {
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .fill(rowFill))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .strokeBorder(ink.opacity(0.05), lineWidth: 0.5))
+            .strokeBorder(HarborColor.hairline, lineWidth: 0.5))
     }
 }

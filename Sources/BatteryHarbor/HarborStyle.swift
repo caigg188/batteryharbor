@@ -10,8 +10,10 @@ enum HarborColor {
     static let surfaceSubtle = Color.adaptive(light: 0xF7F8FA, dark: 0x26262B)
     static let surfaceRaised = Color.adaptive(light: 0xFFFFFF, dark: 0x2B2B31)
     static let ink = Color.adaptive(light: 0x121212, dark: 0xF5F5F5)
-    static let secondary = Color.adaptive(light: 0x5C5C5C, dark: 0xA8A8A8)
-    static let tertiary = Color.adaptive(light: 0x8A8A8E, dark: 0x8A8A8E)
+    static let secondary = Color.adaptive(light: 0x33363E, dark: 0xD5D7DD)
+    static let lightTertiary: UInt32 = 0x464951
+    static let darkTertiary: UInt32 = 0xB8BDC7
+    static let tertiary = Color.adaptive(light: lightTertiary, dark: darkTertiary)
     static let hairline = Color.dynamic(light: NSColor(hex: 0x121212, alpha: 0.08),
                                        dark: NSColor(hex: 0xFFFFFF, alpha: 0.14))
     static let hairlineStrong = Color.dynamic(light: NSColor(hex: 0x121212, alpha: 0.14),
@@ -259,53 +261,43 @@ struct HarborAurora: View {
     }
 }
 
-/// A user-selected photo behind the whole window. A scrim and a palette wash keep the
-/// glass cards and sidebar readable over busy photographs.
-struct HarborCustomBackground: View {
-    let image: NSImage
+/// The same wallpaper treatment sits behind every main-window surface and its preview.
+struct HarborWallpaperBackdrop: View {
+    let image: NSImage?
+    let wash: BackgroundWash?
+    let sample: HarborImageSample?
     let blur: Double
     let dim: Double
-    let palette: ThemePalette
+    var miniature = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let dark = scheme == .dark
+        let opacity = (sample ?? .fallback).veilOpacity(dim: dim, dark: dark,
+                                                        increasedContrast: contrast == .increased)
         GeometryReader { geo in
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
-                .blur(radius: blur)
-                .overlay(Color.black.opacity(dim))
-                .overlay {
-                    LinearGradient(colors: [palette.accent.opacity(0.10), .clear,
-                                            Color.black.opacity(0.12)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+            let width = geo.size.width + blur * 2
+            let height = geo.size.height + blur * 2
+            Group {
+                if let image {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else if let wash {
+                    HarborWashArtwork(wash: wash, detailed: !miniature)
                 }
+            }
+            // Overscan so the blur never fades the window edges.
+            .frame(width: width, height: height)
+            .clipped()
+            .blur(radius: blur)
+            .offset(x: -blur, y: -blur)
         }
         .clipped()
-        .ignoresSafeArea()
-    }
-}
-
-/// A built-in wallpaper behind the whole window. The artwork carries its own contrast budget
-/// (graded black point, vignette, grain), so no extra scrim is layered on; the blur and dim
-/// the user set in the gallery apply here exactly as they do to a custom photo.
-struct HarborWashBackground: View {
-    let wash: BackgroundWash
-    var blur: Double = 0
-    var dim: Double = 0
-
-    var body: some View {
-        GeometryReader { geo in
-            HarborWashArtwork(wash: wash)
-                // Overscan so a heavy blur never fades the window edges.
-                .frame(width: geo.size.width + blur * 2, height: geo.size.height + blur * 2)
-                .offset(x: -blur, y: -blur)
-                .blur(radius: blur)
-                .overlay(Color.black.opacity(dim))
-        }
-        .clipped()
-        .ignoresSafeArea()
+        .background(sample.map { Color(nsColor: $0.averageColor) } ?? wash?.fallbackColor ?? HarborColor.canvas)
+        .overlay(Color.black.opacity(dark ? dim + (1 - dim) * opacity : dim))
+        .overlay(Color.white.opacity(dark ? 0 : opacity))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -328,49 +320,37 @@ struct HarborGlass: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
+            .clipShape(shape)
             .background {
-                if #available(macOS 26.0, *), !materialOnly, !reduceTransparency {
-                    shape
-                        .fill(.clear)
-                        .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-                        .overlay {
-                            // Over a wallpaper the veil has to be heavier than usual: a bright
-                            // photo behind 0.18 of surface turns white ink into grey soup.
-                            shape.fill(HarborColor.surface.opacity(onBackdrop
-                                                                   ? (scheme == .dark ? 0.34 : 0.40)
-                                                                   : (scheme == .dark ? 0.24 : 0.32)))
-                        }
-                        .overlay {
-                            shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.25 : tintOpacity * 0.30))
-                        }
-                } else if reduceTransparency {
-                    ZStack {
+                Group {
+                    if reduceTransparency {
                         shape.fill(HarborColor.surface)
-                        shape.fill(tint.opacity(0.10))
-                    }
-                } else if materialOnly {
-                    // Offscreen snapshots cannot composite a material, so the card is drawn
-                    // with a measured fill that matches how the glass reads on screen.
-                    // Without this the dark pages render as flat grey plastic.
-                    ZStack {
-                        shape.fill(HarborColor.surface.opacity(scheme == .dark
-                                                               ? (onBackdrop ? 0.74 : 0.60)
-                                                               : (onBackdrop ? 0.88 : 0.82)))
-                        shape.fill(Color.white.opacity(scheme == .dark ? 0.04 : 0.08))
-                    }
-                } else {
-                    ZStack {
-                        shape.fill(.ultraThinMaterial)
-                        // Over a wallpaper the card keeps its glass but carries a heavier
-                        // veil, so the scene shows through without washing the ink out.
-                        shape.fill(HarborColor.surface.opacity(onBackdrop
-                                                               ? (scheme == .dark ? 0.32 : 0.36)
-                                                               : (scheme == .dark ? 0.22 : 0.30)))
-                        shape.fill(tint.opacity(onBackdrop
-                                                ? (scheme == .dark ? tintOpacity * 0.14 : tintOpacity * 0.18)
-                                                : (scheme == .dark ? tintOpacity * 0.32 : tintOpacity)))
+                    } else if onBackdrop {
+                        shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.68 : 0.79))
+                    } else if #available(macOS 26.0, *), !materialOnly {
+                        shape
+                            .fill(.clear)
+                            .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                            .overlay {
+                                shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.24 : 0.32))
+                            }
+                            .overlay {
+                                shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.25 : tintOpacity * 0.30))
+                            }
+                    } else if materialOnly {
+                        ZStack {
+                            shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.60 : 0.82))
+                            shape.fill(Color.white.opacity(scheme == .dark ? 0.04 : 0.08))
+                        }
+                    } else {
+                        ZStack {
+                            shape.fill(.ultraThinMaterial)
+                            shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.22 : 0.30))
+                            shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.32 : tintOpacity))
+                        }
                     }
                 }
+                .shadow(color: .black.opacity(shadow), radius: shadow * 160, y: shadow * 72)
             }
             .overlay {
                 shape.strokeBorder(
@@ -390,8 +370,6 @@ struct HarborGlass: ViewModifier {
                     .padding(.horizontal, radius * 0.85)
                     .padding(.top, 1)
             }
-            .clipShape(shape)
-            .shadow(color: .black.opacity(shadow), radius: shadow * 160, y: shadow * 72)
     }
 }
 
@@ -407,38 +385,32 @@ struct HarborPaper: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    /// How much of the surface colour sits on top of the material. Over a wallpaper the card
-    /// has to stay a card: at the old 0.52 in dark mode a bright photo turned it pale grey
-    /// while the ink stayed light, which is exactly the unreadable state this fixes.
-    private var veil: Double {
-        if onBackdrop { return scheme == .dark ? 0.80 : 0.84 }
-        return scheme == .dark ? 0.56 : 0.72
-    }
-
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
+            .clipShape(shape)
             .background {
                 ZStack {
                     if reduceTransparency {
                         shape.fill(base)
+                    } else if onBackdrop {
+                        shape.fill(base.opacity(scheme == .dark ? 0.78 : 0.84))
                     } else if materialOnly {
                         // Offscreen snapshots cannot composite a material.
-                        shape.fill(base.opacity(onBackdrop ? (scheme == .dark ? 0.88 : 0.92) : 0.90))
+                        shape.fill(base.opacity(0.90))
                         shape.fill(Color.white.opacity(scheme == .dark ? 0.03 : 0.04))
                     } else {
                         shape.fill(.ultraThinMaterial)
-                        shape.fill(base.opacity(veil))
+                        shape.fill(base.opacity(scheme == .dark ? 0.56 : 0.72))
                         shape.fill(Color.white.opacity(scheme == .dark ? 0.03 : 0.05))
                     }
                 }
+                .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
             }
             .overlay {
                 shape.strokeBorder(contrast == .increased ? HarborColor.hairlineStrong : HarborColor.hairline,
                                    lineWidth: contrast == .increased ? 1.5 : 1)
             }
-            .clipShape(shape)
-            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
     }
 }
 
@@ -809,7 +781,6 @@ struct HarborSectionHeader<Trailing: View>: View {
     let title: String
     var count: Int? = nil
     @ViewBuilder var trailing: () -> Trailing
-    @Environment(\.harborInk) private var ink
 
     init(_ title: String, count: Int? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
         self.title = title
@@ -820,14 +791,13 @@ struct HarborSectionHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 7) {
             Text(title).font(HarborType.section)
-                .foregroundStyle(ink.primary)
-                .shadow(color: ink.shadow, radius: 7, y: 1)
+                .foregroundStyle(HarborColor.ink)
             if let count {
                 Text("\(count)")
                     .font(HarborType.chipSemibold.monospacedDigit())
-                    .foregroundStyle(ink.secondary)
+                    .foregroundStyle(HarborColor.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 1.5)
-                    .background(Capsule().fill(ink.primary.opacity(0.10)))
+                    .background(Capsule().fill(HarborColor.ink.opacity(0.06)))
             }
             Spacer()
             HStack(spacing: 6) { trailing() }
@@ -1155,21 +1125,19 @@ struct HarborSettingsDivider: View {
 struct HarborSettingsSectionLabel: View {
     let title: String
     var detail: String? = nil
-    @Environment(\.harborInk) private var ink
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
                 .font(HarborType.section)
-                .foregroundStyle(ink.primary)
+                .foregroundStyle(HarborColor.ink)
             if let detail {
                 Text(detail)
                     .font(HarborType.caption)
-                    .foregroundStyle(ink.secondary)
+                    .foregroundStyle(HarborColor.secondary)
             }
             Spacer(minLength: 0)
         }
-        .shadow(color: ink.shadow, radius: 5, y: 0)
         .padding(.horizontal, 2)
     }
 }

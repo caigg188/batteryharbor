@@ -1,7 +1,26 @@
+import Combine
 import XCTest
 @testable import BatteryHarbor
 
 final class PresentationStateTests: XCTestCase {
+    func testNavigationPublishesOneRoutePerSelection() async {
+        await MainActor.run {
+            let router = AppRouter()
+            var routes: [MainRoute] = []
+            let observation = router.$route.dropFirst().sink { routes.append($0) }
+            defer { observation.cancel() }
+
+            router.select(.devices, group: .wireless)
+            router.select(.devices, group: .wireless)
+            router.select(.devices, group: .bluetooth)
+            router.select(.general)
+
+            XCTAssertEqual(routes, [MainRoute(section: .devices, group: .wireless),
+                                    MainRoute(section: .devices, group: .bluetooth),
+                                    MainRoute(section: .general)])
+        }
+    }
+
     func testOnlyOnlineRevealDoesNotChangeTheSavedScope() async {
         await MainActor.run {
             let store = DeviceStore(demo: .offlinePanel)

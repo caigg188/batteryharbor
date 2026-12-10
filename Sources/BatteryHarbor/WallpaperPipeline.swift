@@ -42,20 +42,47 @@ enum HarborImageIO {
     }
 }
 
-/// Average tone of a wallpaper: luminance decides the ink, the color is the window's
-/// fallback so a rebuilt backdrop never flashes the near-white canvas.
+/// Cached sRGB measurements. The mean resolves the automatic appearance, while the
+/// individual samples keep bright or dark areas from disappearing into the text.
 struct HarborImageSample {
     let luminance: Double
     let averageColor: NSColor
+    let colors: [UInt32]
+
+    static let fallback = Self(luminance: 0.5, averageColor: .black, colors: [0x000000, 0xFFFFFF])
+
+    func veilOpacity(dim: Double, dark: Bool, increasedContrast: Bool) -> Double {
+        let ink = ThemePalette.luminance(dark ? HarborColor.darkTertiary : HarborColor.lightTertiary)
+        let target = increasedContrast ? 7.0 : 4.9
+        let limit = dark ? (ink + 0.05) / target - 0.05 : (ink + 0.05) * target - 0.05
+        let veil: UInt32 = dark ? 0x000000 : 0xFFFFFF
+        let dimmed = colors.map { ThemePalette.mix($0, with: 0x000000, amount: dim) }
+
+        func hasContrast(_ opacity: Double) -> Bool {
+            dimmed.allSatisfy { color in
+                let luminance = ThemePalette.luminance(ThemePalette.mix(color, with: veil, amount: opacity))
+                return dark ? luminance <= limit : luminance >= limit
+            }
+        }
+
+        guard !hasContrast(0) else { return 0 }
+        var low = 0.0
+        var high = 1.0
+        for _ in 0..<8 {
+            let opacity = (low + high) / 2
+            if hasContrast(opacity) { high = opacity } else { low = opacity }
+        }
+        // Leave room for detail averaged out by sampling and for display rounding.
+        return min(1, high + 0.025)
+    }
 }
 
-/// Relative luminance (0…1) and average RGB on a 12×12 grid. Runs on an already-small image,
-/// so the cost is the context, not the decode.
+/// Encoded brightness and color samples on a small grid from the downsampled image.
 enum HarborLuminance {
     static func sample(_ image: CGImage) -> HarborImageSample {
-        let side = 12
+        let side = 16
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let space = CGColorSpaceCreateDeviceRGB()
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let info = CGImageAlphaInfo.premultipliedLast.rawValue
         let sample: HarborImageSample? = pixels.withUnsafeMutableBytes { buffer -> HarborImageSample? in
             guard let base = buffer.baseAddress,
@@ -69,8 +96,11 @@ enum HarborLuminance {
             var red = 0.0
             var green = 0.0
             var blue = 0.0
+            var colors: [UInt32] = []
+            colors.reserveCapacity(side * side)
             for index in 0..<(side * side) {
                 let offset = index * 4
+                colors.append(UInt32(bytes[offset]) << 16 | UInt32(bytes[offset + 1]) << 8 | UInt32(bytes[offset + 2]))
                 let r = Double(bytes[offset]) / 255
                 let g = Double(bytes[offset + 1]) / 255
                 let b = Double(bytes[offset + 2]) / 255
@@ -84,21 +114,10 @@ enum HarborLuminance {
                                      averageColor: NSColor(srgbRed: red / count,
                                                            green: green / count,
                                                            blue: blue / count,
-                                                           alpha: 1))
+                                                           alpha: 1),
+                                     colors: colors)
         }
-        return sample ?? HarborImageSample(luminance: 0.5, averageColor: .black)
-    }
-}
-
-extension NSColor {
-    /// The color the view actually shows after its black dim overlay.
-    func harborDimmed(by fraction: Double) -> NSColor {
-        guard let rgb = usingColorSpace(.sRGB) else { return self }
-        let scale = 1 - min(max(fraction, 0), 1)
-        return NSColor(srgbRed: rgb.redComponent * scale,
-                       green: rgb.greenComponent * scale,
-                       blue: rgb.blueComponent * scale,
-                       alpha: 1)
+        return sample ?? .fallback
     }
 }
 
@@ -111,14 +130,12 @@ extension NSColor {
 /// reload the wallpaper on any body pass (a section switch re-evaluates the whole window),
 /// which showed up as a one-frame white flash over the photo.
 final class WallpaperImage: @unchecked Sendable {
-    /// Behind the window: ≤2560 px long edge.
+    /// Behind the window: ≤2400 px long edge.
     let proxy: CGImage
     /// Gallery tile and mini-window preview: ≤800 px long edge.
     let thumb: CGImage
-    /// Average luminance of the thumbnail; drives the ink choice.
-    let luminance: Double
-    /// Average RGB of the thumbnail; the window's fallback behind the photo.
-    let averageColor: NSColor
+    let sample: HarborImageSample
+    var luminance: Double { sample.luminance }
 
     /// Built once on first use, on the main thread that draws it.
     private(set) lazy var proxyImage = NSImage(cgImage: proxy,
@@ -126,11 +143,10 @@ final class WallpaperImage: @unchecked Sendable {
     private(set) lazy var thumbImage = NSImage(cgImage: thumb,
                                                size: NSSize(width: thumb.width, height: thumb.height))
 
-    init(proxy: CGImage, thumb: CGImage, luminance: Double, averageColor: NSColor) {
+    init(proxy: CGImage, thumb: CGImage, sample: HarborImageSample) {
         self.proxy = proxy
         self.thumb = thumb
-        self.luminance = luminance
-        self.averageColor = averageColor
+        self.sample = sample
     }
 
     /// Decoded bytes this instance keeps alive.
@@ -141,13 +157,8 @@ enum WallpaperPipeline {
     /// Decodes off the main thread. Both sizes and the luminance come from one pass, so the
     /// file is read once per selection instead of once per size.
     static func prepare(url: URL) async -> WallpaperImage? {
-        await Task.detached(priority: .userInitiated) { () -> WallpaperImage? in
-            guard let proxy = HarborImageIO.downsample(url: url, maxPixelSize: HarborImageIO.backgroundMaxPixelSize),
-                  let thumb = HarborImageIO.downsample(url: url, maxPixelSize: HarborImageIO.thumbMaxPixelSize)
-            else { return nil }
-            let sample = HarborLuminance.sample(thumb)
-            return WallpaperImage(proxy: proxy, thumb: thumb,
-                                  luminance: sample.luminance, averageColor: sample.averageColor)
+        await Task.detached(priority: .userInitiated) {
+            prepareImmediately(url: url)
         }.value
     }
 
@@ -157,8 +168,6 @@ enum WallpaperPipeline {
         guard let proxy = HarborImageIO.downsample(url: url, maxPixelSize: HarborImageIO.backgroundMaxPixelSize),
               let thumb = HarborImageIO.downsample(url: url, maxPixelSize: HarborImageIO.thumbMaxPixelSize)
         else { return nil }
-        let sample = HarborLuminance.sample(thumb)
-        return WallpaperImage(proxy: proxy, thumb: thumb,
-                              luminance: sample.luminance, averageColor: sample.averageColor)
+        return WallpaperImage(proxy: proxy, thumb: thumb, sample: HarborLuminance.sample(thumb))
     }
 }

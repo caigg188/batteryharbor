@@ -12,27 +12,21 @@ import BatteryHarborCore
 struct HarborAppearancePage: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore
+    let width: CGFloat
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.harborInk) private var ink
 
     var body: some View {
-        HarborScrollSurface {
-            VStack(alignment: .leading, spacing: HarborType.sectionGap) {
-                header
-                if appearance.pageStyle == .preview {
-                    appearanceEditor
-                    wallpaperGallery
-                    layoutPicker
-                } else {
-                    compactGroups
-                    resetRow
-                }
+        LazyVStack(alignment: .leading, spacing: HarborType.sectionGap) {
+            header
+            if appearance.pageStyle == .preview {
+                appearanceEditor
+                wallpaperGallery
+                layoutPicker
+            } else {
+                compactGroups
+                resetRow
             }
-            .padding(.horizontal, 26)
-            .padding(.top, 18)
-            .padding(.bottom, 28)
         }
-        .scrollIndicators(.hidden)
     }
 
     // MARK: header
@@ -81,45 +75,22 @@ struct HarborAppearancePage: View {
 
     // MARK: editor
 
-    /// One card, one preview. The page used to draw the same miniature twice — once in the
-    /// hero and once beside the palette — which doubled what had to be laid out on every
-    /// visit and made the second copy look like a different window.
-    /// One card, one preview. The page used to draw the same miniature twice — once in the
-    /// hero and once beside the palette — which doubled what had to be laid out on every
-    /// visit and made the second copy look like a different window.
-    ///
-    /// The preview is a fixed-size drawing, so the card has two arrangements: beside the
-    /// controls when the window can hold both, above them when it cannot. Without the
-    /// second one the palette ran off the right edge of the default 1000pt window.
-    /// One card, one preview. The page used to draw the same miniature twice — once in the
-    /// hero and once beside the palette — which doubled what had to be laid out on every
-    /// visit and made the second copy look like a different window.
-    ///
-    /// The preview is a fixed-size drawing, so the card has two arrangements: beside the
-    /// controls when the window can hold both, above them when it cannot. Without the
-    /// second one the palette ran off the right edge of the default 1000pt window.
     private var appearanceEditor: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 20) {
-                editorPreview(380, 240)
-                VStack(alignment: .leading, spacing: 13) {
+        // The viewport already knows which arrangement fits, so lay out one preview.
+        let wide = width >= 760
+        let editor = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+                          : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+        let controls = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 13))
+                            : AnyLayout(HStackLayout(alignment: .top, spacing: 28))
+        return editor {
+            editorPreview(wide ? 380 : 430, wide ? 240 : 272)
+                .frame(maxWidth: wide ? nil : .infinity)
+            controls {
+                VStack(alignment: .leading, spacing: 9) {
                     liveBadge
                     modeControl
-                    paletteBlock
-                    Spacer(minLength: 0)
                 }
-            }
-            VStack(alignment: .leading, spacing: 14) {
-                editorPreview(430, 272)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                HStack(alignment: .top, spacing: 28) {
-                    VStack(alignment: .leading, spacing: 13) {
-                        liveBadge
-                        modeControl
-                    }
-                    paletteBlock
-                    Spacer(minLength: 0)
-                }
+                paletteBlock
             }
         }
         .padding(16)
@@ -131,7 +102,7 @@ struct HarborAppearancePage: View {
         HarborMiniWindow(palette: appearance.palette, layout: appearance.layout,
                          devices: store.all, wash: appearance.wash, image: appearance.backgroundThumbImage,
                          dim: appearance.backgroundDim, blur: appearance.backgroundBlur * 0.5,
-                         tone: appearance.backdropTone, width: width, height: height)
+                         sample: appearance.wallpaperSample, width: width, height: height)
     }
 
     private var liveBadge: some View {
@@ -181,6 +152,7 @@ struct HarborAppearancePage: View {
                             label: { $0.title },
                             tint: appearance.palette.selectionFill(for: scheme),
                             height: 24)
+                .help(AppearanceMode.help)
         }
     }
 
@@ -351,11 +323,11 @@ struct HarborAppearancePage: View {
     }
 
     private var imageTile: some View {
-        let selected = appearance.backgroundImage != nil
+        let selected = appearance.backgroundThumbImage != nil
         return Button { chooseBackground() } label: {
             VStack(spacing: 6) {
                 ZStack {
-                    if let image = appearance.backgroundImage {
+                    if let image = appearance.backgroundThumbImage {
                         Image(nsImage: image).resizable().scaledToFill()
                             .frame(maxWidth: .infinity).frame(height: 62).clipped()
                             .overlay(Color.black.opacity(appearance.backgroundDim * 0.7))
@@ -384,14 +356,14 @@ struct HarborAppearancePage: View {
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(selected ? appearance.palette.accent.opacity(0.85) : .white.opacity(0.5),
                                   lineWidth: selected ? 2 : 1))
-                Text(appearance.backgroundImage == nil ? "选择图片…" : "更换图片…")
+                Text(selected ? "更换图片…" : "选择图片…")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(HarborColor.secondary)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(appearance.backgroundImage == nil ? "选择壁纸图片" : "更换壁纸图片")
+        .accessibilityLabel(selected ? "更换壁纸图片" : "选择壁纸图片")
     }
 
     private func chooseBackground() {
@@ -451,7 +423,7 @@ struct HarborAppearancePage: View {
     private var compactGroups: some View {
         VStack(alignment: .leading, spacing: HarborType.sectionGap) {
             HarborSettingsGroup {
-                HarborSettingsRow(title: "外观模式", help: "跟随系统，或固定为浅色 / 深色。") {
+                HarborSettingsRow(title: "外观模式", help: AppearanceMode.help) {
                     HarborSegmented(items: AppearanceMode.allCases,
                                     selection: Binding(get: { appearance.mode },
                                                        set: { appearance.setMode($0) }),
@@ -676,72 +648,66 @@ struct HarborGeneralPage: View {
     ]
 
     var body: some View {
-        HarborScrollSurface {
-            VStack(alignment: .leading, spacing: HarborType.sectionGap) {
-                HarborPageHeader("通用设置", "后台刷新、通知、启动与权限") {
-                    HarborRefreshButton(store: store)
-                }
-                groupingSection
-
-                HarborSettingsSectionLabel(title: "菜单栏")
-                HarborSettingsGroup {
-                    HarborSettingsRow(title: "菜单栏图标",
-                                      help: "有在线设备的当前电量低于 20% 时，黑白图标显示三角警示，彩色图标变为蜜桃红。") {
-                        HarborSegmented(items: MenuBarIconStyle.allCases,
-                                        selection: Binding(get: { store.menuBarIconStyle },
-                                                           set: { store.setMenuBarIconStyle($0) }),
-                                        label: { $0.title },
-                                        tint: appearance.palette.selectionFill(for: scheme),
-                                        height: 24)
-                    }
-                    HarborSettingsDivider()
-                    HarborSettingsRow(title: "面板显示范围",
-                                      help: "选择面板里列出的设备。顶部始终显示在线数和总数，电量提醒只统计有当前读数的在线设备。") {
-                        HarborSegmented(items: PanelDeviceScope.allCases,
-                                        selection: Binding(get: { store.panelScope },
-                                                           set: { store.setPanelScope($0) }),
-                                        label: { $0.title },
-                                        tint: appearance.palette.selectionFill(for: scheme),
-                                        height: 24)
-                    }
-                }
-
-                notificationsSection
-
-                HarborSettingsSectionLabel(title: "刷新与启动")
-                HarborSettingsGroup {
-                    HarborSettingsRow(title: "自动更新周期",
-                                      help: "后台按这个周期重新查询电量。手动刷新随时可用，不受周期限制。") {
-                        HarborPopup(items: intervals.map(\.1),
-                                    selection: Binding(get: { store.reportInterval },
-                                                       set: { store.setInterval($0) }),
-                                    label: { value in intervals.first { $0.1 == value }?.0 ?? "" },
-                                    width: 110)
-                    }
-                    HarborSettingsDivider()
-                    HarborSettingsRow(title: "登录时启动", detail: autoStartDetail,
-                                      detailTint: autoStartNeedsAttention ? Color.harborAmberText : nil) {
-                        HStack(spacing: 10) {
-                            if store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart) {
-                                Button("打开系统设置") { store.openLoginItems() }
-                                    .buttonStyle(HarborGlassButtonStyle(height: 24))
-                            }
-                            HarborSwitch(isOn: Binding(get: { store.autoStart },
-                                                       set: { store.setAutoStart($0) }),
-                                         tint: appearance.palette.accent, label: "登录时启动")
-                        }
-                    }
-                }
-
-                permissionsSection
-                updateSection
-                aboutSection
+        LazyVStack(alignment: .leading, spacing: HarborType.sectionGap) {
+            HarborPageHeader("通用设置", "后台刷新、通知、启动与权限") {
+                HarborRefreshButton(store: store)
             }
-            .padding(.horizontal, 26)
-            .padding(.top, 18)
-            .padding(.bottom, 28)
+            groupingSection
+
+            HarborSettingsSectionLabel(title: "菜单栏")
+            HarborSettingsGroup {
+                HarborSettingsRow(title: "菜单栏图标",
+                                  help: "有在线设备的当前电量低于 20% 时，黑白图标显示三角警示，彩色图标变为蜜桃红。") {
+                    HarborSegmented(items: MenuBarIconStyle.allCases,
+                                    selection: Binding(get: { store.menuBarIconStyle },
+                                                       set: { store.setMenuBarIconStyle($0) }),
+                                    label: { $0.title },
+                                    tint: appearance.palette.selectionFill(for: scheme),
+                                    height: 24)
+                }
+                HarborSettingsDivider()
+                HarborSettingsRow(title: "面板显示范围",
+                                  help: "选择面板里列出的设备。顶部始终显示在线数和总数，电量提醒只统计有当前读数的在线设备。") {
+                    HarborSegmented(items: PanelDeviceScope.allCases,
+                                    selection: Binding(get: { store.panelScope },
+                                                       set: { store.setPanelScope($0) }),
+                                    label: { $0.title },
+                                    tint: appearance.palette.selectionFill(for: scheme),
+                                    height: 24)
+                }
+            }
+
+            notificationsSection
+
+            HarborSettingsSectionLabel(title: "刷新与启动")
+            HarborSettingsGroup {
+                HarborSettingsRow(title: "自动更新周期",
+                                  help: "后台按这个周期重新查询电量。手动刷新随时可用，不受周期限制。") {
+                    HarborPopup(items: intervals.map(\.1),
+                                selection: Binding(get: { store.reportInterval },
+                                                   set: { store.setInterval($0) }),
+                                label: { value in intervals.first { $0.1 == value }?.0 ?? "" },
+                                width: 110)
+                }
+                HarborSettingsDivider()
+                HarborSettingsRow(title: "登录时启动", detail: autoStartDetail,
+                                  detailTint: autoStartNeedsAttention ? Color.harborAmberText : nil) {
+                    HStack(spacing: 10) {
+                        if store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart) {
+                            Button("打开系统设置") { store.openLoginItems() }
+                                .buttonStyle(HarborGlassButtonStyle(height: 24))
+                        }
+                        HarborSwitch(isOn: Binding(get: { store.autoStart },
+                                                   set: { store.setAutoStart($0) }),
+                                     tint: appearance.palette.accent, label: "登录时启动")
+                    }
+                }
+            }
+
+            permissionsSection
+            updateSection
+            aboutSection
         }
-        .scrollIndicators(.hidden)
     }
 
     /// Why the login switch may not take effect right away. macOS owns the login item, so
