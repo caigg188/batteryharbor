@@ -216,9 +216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Lives only in the real app bundle; demo and headless paths never construct it.
     private lazy var chargeReminder = ChargeReminderService()
     private var statusItem: NSStatusItem!
+    private var statusTooltip: StatusItemTooltip?
+    private var statusMenuIsOpen = false
     private var window: NSWindow?
     private var panelController: StatusPanelController!
-    private var timer: Timer?
     private var stallWatchdog: DispatchSourceTimer?
     private var cycleStart = Date()
 
@@ -239,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = Self.menuBarImage()
         statusItem.button?.image?.isTemplate = true
         statusItem.button?.setAccessibilityLabel("BatteryHarbor")
+        statusItem.button?.setAccessibilityHelp("查看设备状态与显示器控制")
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -263,6 +265,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             quit: { NSApp.terminate(nil) }
         )
+        statusTooltip = StatusItemTooltip(statusItem: statusItem, canShow: { [weak self] in
+            guard let self else { return false }
+            return !self.panelController.isShown && !self.statusMenuIsOpen
+        }, text: { [weak self] in self?.statusTooltipText ?? "BatteryHarbor" })
 
         chargeReminder.configure()
         chargeReminder.onOpen = { [weak self] in
@@ -271,11 +277,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.attachNotificationService(chargeReminder)
 
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.updateTooltip() }
-        }
-        RunLoop.main.add(timer!, forMode: .common)
-        updateTooltip()
         if CommandLine.arguments.contains("--show-panel") {
             // Verification hook: opens the status panel and reports whether it is on screen.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -383,11 +384,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func resumeEstimates(_ note: Notification) { runtimes.interrupt(acceptNewerThan: Date()) }
 
     func applicationWillTerminate(_ notification: Notification) {
+        statusTooltip?.dismiss()
         runtimes.flush()
         engine.stop()
         displays.stop()
         bluetooth.stop()
-        timer?.invalidate()
     }
 
     /// The Berth mark ships as a 4x template PNG; the system tints it for either menu bar.
@@ -423,7 +424,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dot.removeFromSuperview()
             updateDot = nil
         }
-        updateTooltip()
     }
 
     @objc func checkForUpdates() {
@@ -431,13 +431,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await updates.checkForUpdates(manual: true) }
     }
 
-    private func updateTooltip() {
-        let interval = ReportPolicy.label(Preferences.interval)
+    private var statusTooltipText: String {
         if updates.hasUpdateBadge, let version = updates.manifest?.version {
-            statusItem?.button?.toolTip = "BatteryHarbor \(version) 可用 · 点击查看菜单栏面板"
-        } else {
-            statusItem?.button?.toolTip = "BatteryHarbor \(appVersion) · 设备状态与显示器控制 · 每\(interval)上报"
+            return "BatteryHarbor \(version) 可用 · 点击查看菜单栏面板"
         }
+        let interval = ReportPolicy.label(Preferences.interval)
+        return "BatteryHarbor \(appVersion) · 设备状态与显示器控制 · 每\(interval)上报"
     }
 
     // MARK: window
@@ -511,12 +510,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func togglePanel() {
         guard let button = statusItem.button else { return }
+        statusTooltip?.dismiss()
         let event = NSApp.currentEvent
         // Platform habit: left click opens the panel, right (or ctrl-click) shows a
         // small context menu. NSStatusItem.menu is not usable here because setting it
         // swallows left clicks too.
         if event?.type == .rightMouseUp
             || (event?.type == .leftMouseUp && event?.modifierFlags.contains(.control) == true) {
+            statusMenuIsOpen = true
+            defer { statusMenuIsOpen = false }
             statusItemMenu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
             return
         }
