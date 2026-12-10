@@ -46,9 +46,11 @@ struct HarborEarbudReadout: View {
                 .symbolRenderingMode(.monochrome)
                 .resizable().scaledToFit().frame(width: sizes.glyph, height: sizes.glyph)
                 .foregroundStyle(HarborPanelInk.text)
-            Text(part.label)
-                .font(.system(size: sizes.label, weight: .medium))
-                .foregroundStyle(HarborPanelInk.partLabel)
+            if let partLabel = part.label {
+                Text(partLabel)
+                    .font(.system(size: sizes.label, weight: .bold, design: .rounded))
+                    .foregroundStyle(HarborPanelInk.partLabel)
+            }
         }
         .fixedSize()
 
@@ -66,15 +68,16 @@ struct HarborEarbudReadout: View {
         let bar = HarborLevelBar(percent: value, height: menu ? 2.5 : 3,
                                  width: placement == .card ? nil : (menu ? 18 : 25),
                                  charge: onPower ? .charging : nil,
-                                 boltSize: placement == .list ? 7 : 6, isCurrent: current)
+                                 boltSize: placement == .list ? 7 : 6, isCurrent: current,
+                                 reservesBoltSpace: placement == .card)
         return Group {
             if placement == .card {
                 VStack(spacing: 0.5) {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         label
-                        Spacer(minLength: 3)
                         percentage
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     bar
                 }
             } else {
@@ -85,6 +88,7 @@ struct HarborEarbudReadout: View {
                         bar
                     }
                     .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }

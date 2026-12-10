@@ -80,8 +80,12 @@ enum EarbudPart: CaseIterable {
         if #available(macOS 26.0, *) { return "earbud." + suffix }
         return "earbuds"
     }
-    var label: String {
-        switch self { case .left: "左"; case .right: "右"; case .chargingCase: "盒" }
+    var label: String? {
+        switch self {
+        case .left: "L"
+        case .right: "R"
+        case .chargingCase: nil
+        }
     }
     var name: String {
         switch self { case .left: "左耳"; case .right: "右耳"; case .chargingCase: "充电盒" }

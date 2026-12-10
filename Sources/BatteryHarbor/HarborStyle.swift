@@ -498,6 +498,7 @@ struct HarborLevelBar: View {
     var charge: ChargeState? = nil
     var boltSize: CGFloat = 8
     var isCurrent = true
+    var reservesBoltSpace = true
     @Environment(\.harborBatteryPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.harborAnimationsEnabled) private var animationsEnabled
@@ -508,15 +509,18 @@ struct HarborLevelBar: View {
     }
 
     var body: some View {
+        let showsBolt = isCurrent && percent != nil && (charge == .charging || charge == .full)
         HStack(spacing: 2) {
-            ZStack {
-                if isCurrent, percent != nil, charge == .charging || charge == .full {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: boltSize, weight: .semibold))
-                        .foregroundStyle(palette.fill(for: percent))
+            if showsBolt || reservesBoltSpace {
+                ZStack {
+                    if showsBolt {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: boltSize, weight: .semibold))
+                            .foregroundStyle(palette.fill(for: percent))
+                    }
                 }
+                .frame(width: ceil(boltSize * 0.75), height: boltSize)
             }
-            .frame(width: ceil(boltSize * 0.75), height: boltSize)
             GeometryReader { geo in
                 HarborBatteryRail(percent: percent, width: geo.size.width, height: height,
                                   track: HarborPanelInk.track, isCurrent: isCurrent,
