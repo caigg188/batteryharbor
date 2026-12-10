@@ -6,7 +6,7 @@ BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自�
 
 - 1024 母版：`design/brand/final/harbor-monochrome-1024.png`（squircle 半径 22.37%，纸白 `#FFFFFF → #FBFBFB`，近黑 `#050505`）
 - 内置图标：`Assets/AppIcon.icns`
-- 菜单栏：`Assets/MenuBarIcon.png`（template，只有 alpha）
+- 菜单栏：`Assets/MenuBarIcon.png` 和 `Assets/MenuBarWarningIcon.png`（template，只有 alpha）
 
 ## 配色
 
@@ -173,7 +173,7 @@ BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自�
 | `Assets/AppIcon.icns` | App 图标，含 16–1024 全尺寸 |
 | `design/brand/final/harbor-monochrome-1024.png` | 1024 母版（icns 的再生成源） |
 | `design/brand/final/reference-2026-11.png` | 定稿参考图（描边电池 + 实心海面 + 双帆小船） |
-| `Assets/MenuBarIcon.png` | 菜单栏 template，72×72（18pt @4x） |
+| `Assets/MenuBarIcon.png`、`Assets/MenuBarWarningIcon.png` | 菜单栏普通与低电 template，72×72（18pt @4x） |
 | `Assets/DeviceIcons/*.png` | 9 个设备类别字形，256×256，线性 Harbor Blue |
 | `design/brand/device-icons/*.svg` | 设备图标矢量源（24 格） |
 
@@ -181,9 +181,10 @@ App 图标与主题色无关：它只使用纸白底与近黑字形，放到浅�
 
 ### 菜单栏
 
-- **15.5 × 8.5pt 的可见墨迹**（画布 18pt），template image：系统只取 alpha，浅色/深色自动着色，不需要两套资源。
-- 结构：横向电池轮廓 + 右端端子 + 下半部实心海面带波浪顶边。线宽 1.4pt。18pt 下船会糊成一个点，因此菜单栏版本省略船，只保留电池与海面。
-- 设计稿：`design/brand/icons/menubar/menu-plain-72.png`（上线稿）与 `menu-boat-72.png`（带船对照）；`menu-proof.png` 含浅色/深色 2× 实际尺寸。这些是本地设计源，不随仓库分发，可由 `menubar.swift` 重新生成。
+- 18pt 画布内将图形等比放大约 11%。字形由电池轮廓、右端端子和内部海浪组成。
+- 「通用设置 → 菜单栏」可选黑白（默认）或彩色。任一在线设备的当前读数低于 20% 时进入低电状态，与面板顶部的低电判断一致。
+- 黑白图标由系统着色。低电时用居中的三角感叹号替换海浪。彩色图标沿用海浪字形，正常为绿色 `#16804F` / `#68D5A0`，低电为蜜桃红 `#D45C50` / `#FF9382`，分别适配浅色与深色菜单栏。
+- `menubar.swift` 生成两张模板及 `menu-proof.png`，用于核对浅色和深色背景上的 2× 实际尺寸。
 - 类别图标在菜单栏里不使用彩色版本。
 
 ### 设备类别
@@ -217,6 +218,7 @@ iconutil -c icns design/brand/final/AppIcon.iconset -o Assets/AppIcon.icns
 # 菜单栏 template（72 / 36 px）与光学尺寸对比板
 swift design/brand/tools/menubar.swift design/brand/icons/menubar
 cp design/brand/icons/menubar/menu-plain-72.png Assets/MenuBarIcon.png
+cp design/brand/icons/menubar/menu-warning-72.png Assets/MenuBarWarningIcon.png
 
 # README 截图（在图形会话中；加 --offscreen 可脱离窗口渲染，滑块与玻璃改用静态绘制）
 # $APP --snapshot-demo /tmp/batteryharbor-main-window.png --scene full --size 1000x800

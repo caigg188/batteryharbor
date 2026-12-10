@@ -207,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let router = AppRouter()
     private let updates = UpdateStore.shared
     private var updateCancellable: AnyCancellable?
+    private var statusIconCancellable: AnyCancellable?
     private var updateDot: NSView?
     /// Only the main window drives this gate. The menu panel tracks its own visibility.
     private let windowActivity = HarborWindowActivity()
@@ -237,13 +238,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppearanceModeApplier.apply(appearance.mode)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = Self.menuBarImage()
-        statusItem.button?.image?.isTemplate = true
-        statusItem.button?.setAccessibilityLabel("BatteryHarbor")
-        statusItem.button?.setAccessibilityHelp("查看设备状态与显示器控制")
-        statusItem.button?.target = self
-        statusItem.button?.action = #selector(togglePanel)
-        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        if let button = statusItem.button {
+            button.setAccessibilityHelp("查看设备状态与显示器控制")
+            button.target = self
+            button.action = #selector(togglePanel)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            statusIconCancellable = store.$menuBarIconStyle.combineLatest(store.$wireless, store.$bluetooth)
+                .map { style, wireless, bluetooth in
+                    MenuBarIcon(style: style, status: PanelBatteryStatus(devices: wireless + bluetooth))
+                }
+                .removeDuplicates()
+                .sink { [weak button] icon in
+                    button?.image = icon.image
+                    button?.setAccessibilityLabel(icon.needsCharge ? "BatteryHarbor，设备电量低于 20%" : "BatteryHarbor")
+                }
+        }
         updates.start()
         updateCancellable = updates.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.refreshUpdateIndicators() }
@@ -389,16 +398,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.stop()
         displays.stop()
         bluetooth.stop()
-    }
-
-    /// The Berth mark ships as a 4x template PNG; the system tints it for either menu bar.
-    private static func menuBarImage() -> NSImage? {
-        if let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
-           let image = NSImage(contentsOf: url) {
-            image.size = NSSize(width: 18, height: 18)
-            return image
-        }
-        return NSImage(systemSymbolName: "battery.75percent", accessibilityDescription: "BatteryHarbor")
     }
 
     private func refreshUpdateIndicators() {

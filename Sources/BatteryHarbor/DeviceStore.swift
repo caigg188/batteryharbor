@@ -280,6 +280,7 @@ final class DeviceStore: ObservableObject {
     /// system can deny or revoke it without changing this preference.
     @Published private(set) var notificationsEnabled = false
     @Published private(set) var notificationPermission: SystemNotificationPermission = .notDetermined
+    @Published private(set) var menuBarIconStyle: MenuBarIconStyle = .monochrome
     @Published var panelScope: PanelDeviceScope = .all
     @Published private(set) var panelShowsOfflineRecords = false
     var effectivePanelScope: PanelDeviceScope { panelShowsOfflineRecords ? .all : panelScope }
@@ -310,6 +311,7 @@ final class DeviceStore: ObservableObject {
         self.displayController = displayController
         self.bluetoothBattery = bluetoothBattery
         self.isDemo = false
+        menuBarIconStyle = Preferences.menuBarIconStyle.flatMap(MenuBarIconStyle.init(rawValue:)) ?? .monochrome
         Preferences.migrateHiddenDevicesIfNeeded()
         if let runtimeStore {
             func wireless(_ rows: [WirelessRow]) {
@@ -788,6 +790,12 @@ final class DeviceStore: ObservableObject {
     func applyNotificationPreviewState(enabled: Bool, permission: SystemNotificationPermission) {
         notificationsEnabled = enabled
         notificationPermission = permission
+    }
+
+    func setMenuBarIconStyle(_ style: MenuBarIconStyle) {
+        guard menuBarIconStyle != style else { return }
+        if !isDemo { Preferences.menuBarIconStyle = style.rawValue }
+        menuBarIconStyle = style
     }
 
     func setPanelScope(_ scope: PanelDeviceScope) {

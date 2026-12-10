@@ -116,9 +116,10 @@ cp "${binary}" "${bundle}/Contents/MacOS/BatteryHarbor"
 icon_source="${project_dir}/Assets/AppIcon.icns"
 [[ -f "${icon_source}" ]] && cp "${icon_source}" "${bundle}/Contents/Resources/AppIcon.icns"
 
-# Menu bar template: a transparent glyph the system tints for either appearance.
-menu_icon_source="${project_dir}/Assets/MenuBarIcon.png"
-[[ -f "${menu_icon_source}" ]] && cp "${menu_icon_source}" "${bundle}/Contents/Resources/MenuBarIcon.png"
+# Menu bar templates for regular and low-battery states.
+for menu_icon in MenuBarIcon.png MenuBarWarningIcon.png; do
+  cp "${project_dir}/Assets/${menu_icon}" "${bundle}/Contents/Resources/${menu_icon}"
+done
 
 # Built-in wallpapers: four graded 2560×1707 HEICs plus their 640×400 gallery crops.
 wallpapers="${project_dir}/Sources/BatteryHarbor/Resources/Wallpapers"

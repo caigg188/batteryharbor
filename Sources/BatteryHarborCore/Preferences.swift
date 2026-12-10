@@ -20,6 +20,7 @@ public enum Preferences {
     public static let systemNotificationsEnabledKey = "SystemNotificationsEnabled"
     public static let chargeReminderStateKey = "ChargeReminderState"
     public static let panelScopeKey = "PanelDeviceScope"
+    public static let menuBarIconStyleKey = "MenuBarIconStyle"
     /// Legacy key; migrated into `deletedDevices` on launch.
     public static let hiddenDevicesKey = "HiddenDeviceIDs"
     public static let deletedDevicesKey = "DeletedDevices"
@@ -70,7 +71,7 @@ public enum Preferences {
         get { UserDefaults.standard.string(forKey: deviceGroupingKey) ?? "connection" }
         set { UserDefaults.standard.set(newValue, forKey: deviceGroupingKey) }
     }
-    /// Devices below this percentage are counted in the menu bar panel as "needs charging".
+    /// Threshold for macOS low-battery notifications.
     public static var chargeReminderThreshold: Int {
         get {
             let value = UserDefaults.standard.integer(forKey: chargeThresholdKey)
@@ -87,6 +88,10 @@ public enum Preferences {
     public static var panelScope: String {
         get { UserDefaults.standard.string(forKey: panelScopeKey) ?? "all" }
         set { UserDefaults.standard.set(newValue, forKey: panelScopeKey) }
+    }
+    public static var menuBarIconStyle: String? {
+        get { UserDefaults.standard.string(forKey: menuBarIconStyleKey) }
+        set { UserDefaults.standard.set(newValue, forKey: menuBarIconStyleKey) }
     }
     /// Devices removed by the user, keyed by stable identity.
     /// `true`  = deleted while connected: an explicit rescan may restore it.

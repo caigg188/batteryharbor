@@ -683,8 +683,18 @@ struct HarborGeneralPage: View {
                 }
                 groupingSection
 
-                HarborSettingsSectionLabel(title: "菜单栏面板")
+                HarborSettingsSectionLabel(title: "菜单栏")
                 HarborSettingsGroup {
+                    HarborSettingsRow(title: "菜单栏图标",
+                                      help: "有在线设备的当前电量低于 20% 时，黑白图标显示三角警示，彩色图标变为蜜桃红。") {
+                        HarborSegmented(items: MenuBarIconStyle.allCases,
+                                        selection: Binding(get: { store.menuBarIconStyle },
+                                                           set: { store.setMenuBarIconStyle($0) }),
+                                        label: { $0.title },
+                                        tint: appearance.palette.selectionFill(for: scheme),
+                                        height: 24)
+                    }
+                    HarborSettingsDivider()
                     HarborSettingsRow(title: "面板显示范围",
                                       help: "选择面板里列出的设备。顶部始终显示在线数和总数，电量提醒只统计有当前读数的在线设备。") {
                         HarborSegmented(items: PanelDeviceScope.allCases,

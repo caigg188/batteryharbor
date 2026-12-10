@@ -113,7 +113,7 @@ def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False,
                 re.findall(r"(?m)^\s*minos\s+(\S+)\s*$", build_info) != [MINIMUM]:
             raise ReleaseError(f"Slice {arch} must target macOS {MINIMUM}")
 
-    assets = [(ASSETS, ASSETS / name) for name in ("AppIcon.icns", "MenuBarIcon.png")]
+    assets = [(ASSETS, ASSETS / name) for name in ("AppIcon.icns", "MenuBarIcon.png", "MenuBarWarningIcon.png")]
     for root, pattern in ((ASSETS, "DeviceIcons/*.png"), (WALLPAPERS, "Wallpapers/*.heic")):
         matches = sorted(root.glob(pattern))
         if not matches:

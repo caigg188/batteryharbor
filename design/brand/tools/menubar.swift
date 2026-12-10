@@ -1,7 +1,6 @@
 import AppKit
 
-// Renders the menu bar template for the BatteryHarbor mark: an outlined battery with a
-// filled sea and (optionally) a tiny sailboat, plus an optical-size proof sheet.
+// Renders the BatteryHarbor menu bar templates and an optical-size proof sheet.
 // Usage: swift menubar.swift <output-dir>
 
 let outputDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
@@ -38,18 +37,21 @@ func save(_ image: NSImage, _ name: String) {
 // MARK: - mark
 
 /// Geometry lives in an 18 × 18 pt optical box; `rect.width / 18` is the scale.
-struct Mark {
-    var boat: Bool
+enum Mark {
+    case plain
+    case warning
+    case boat
 }
 
 func drawMark(_ mark: Mark, in rect: NSRect, color: NSColor) {
-    let scale = rect.width / 18
+    // Enlarge the ink in place so the status item keeps its existing 18 pt canvas.
+    let scale = rect.width / 18 * (20.0 / 18)
+    let inset = (rect.width - 18 * scale) / 2
     func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
-        NSPoint(x: rect.minX + x * scale, y: rect.minY + y * scale)
+        NSPoint(x: rect.minX + inset + x * scale, y: rect.minY + inset + y * scale)
     }
     func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
-        NSRect(x: rect.minX + x * scale, y: rect.minY + y * scale,
-               width: w * scale, height: h * scale)
+        NSRect(origin: p(x, y), size: NSSize(width: w * scale, height: h * scale))
     }
 
     color.setStroke()
@@ -62,6 +64,23 @@ func drawMark(_ mark: Mark, in rect: NSRect, color: NSColor) {
     body.stroke()
     NSBezierPath(roundedRect: r(14.9, 7.2, 1.7, 3.0),
                  xRadius: 0.55 * scale, yRadius: 0.55 * scale).fill()
+
+    if mark == .warning {
+        // The exclamation mark is cut out so the artwork tints as one template.
+        let triangle = NSBezierPath()
+        triangle.move(to: p(7.76, 11.08))
+        triangle.curve(to: p(8.64, 11.08), controlPoint1: p(8.05, 11.42), controlPoint2: p(8.35, 11.42))
+        triangle.line(to: p(11.375, 7.18))
+        triangle.curve(to: p(11.025, 6.56), controlPoint1: p(11.55, 6.77), controlPoint2: p(11.44, 6.56))
+        triangle.line(to: p(5.375, 6.56))
+        triangle.curve(to: p(5.025, 7.18), controlPoint1: p(4.96, 6.56), controlPoint2: p(4.85, 6.77))
+        triangle.close()
+        triangle.appendRoundedRect(r(7.765, 8.71, 0.87, 1.32), xRadius: 0.435 * scale, yRadius: 0.435 * scale)
+        triangle.appendOval(in: r(7.765, 7.37, 0.87, 0.87))
+        triangle.windingRule = .evenOdd
+        triangle.fill()
+        return
+    }
 
     // The sea and boat are clipped to the cavity so they never touch the outline.
     NSGraphicsContext.saveGraphicsState()
@@ -77,7 +96,7 @@ func drawMark(_ mark: Mark, in rect: NSRect, color: NSColor) {
     sea.close()
     sea.fill()
 
-    if mark.boat {
+    if mark == .boat {
         let hull = NSBezierPath()
         hull.move(to: p(6.1, 8.6))
         hull.line(to: p(9.9, 8.6))
@@ -104,8 +123,9 @@ func drawMark(_ mark: Mark, in rect: NSRect, color: NSColor) {
 }
 
 let variants: [(String, Mark)] = [
-    ("boat", Mark(boat: true)),
-    ("plain", Mark(boat: false)),
+    ("plain", .plain),
+    ("warning", .warning),
+    ("boat", .boat),
 ]
 
 for (name, mark) in variants {
@@ -181,12 +201,12 @@ let proof = pointCanvas(900) {
 
     // Current asset for comparison.
     if let old = NSImage(contentsOfFile: "Assets/MenuBarIcon.png") {
-        text("current asset", NSPoint(x: 36, y: 340), 13, .medium, ink)
+        text("current asset", NSPoint(x: 36, y: 230), 13, .medium, ink)
         barLight.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 36, y: 274, width: 310, height: 48),
+        NSBezierPath(roundedRect: NSRect(x: 36, y: 164, width: 310, height: 48),
                      xRadius: 8, yRadius: 8).fill()
         old.size = NSSize(width: 36, height: 36)
-        old.draw(in: NSRect(x: 54, y: 280, width: 36, height: 36))
+        old.draw(in: NSRect(x: 54, y: 170, width: 36, height: 36))
     }
 }
 

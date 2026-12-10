@@ -14,10 +14,7 @@ extension Color {
     }
 
     static func adaptive(light: UInt32, dark: UInt32, opacity: Double = 1) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return NSColor(hex: isDark ? dark : light, alpha: opacity)
-        })
+        Color(nsColor: .adaptive(light: light, dark: dark, alpha: opacity))
     }
 }
 
@@ -27,6 +24,13 @@ extension NSColor {
                   green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255,
                   alpha: alpha)
+    }
+
+    static func adaptive(light: UInt32, dark: UInt32, alpha: CGFloat = 1) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return NSColor(hex: isDark ? dark : light, alpha: alpha)
+        }
     }
 }
 

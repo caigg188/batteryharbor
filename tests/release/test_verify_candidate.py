@@ -37,7 +37,7 @@ class VerifyCandidateTests(unittest.TestCase):
         binary.write_bytes(b"synthetic binary; never executed")
         # Wallpapers moved into the executable target's SwiftPM resources, so the verifier
         # reads them from there while the bundle keeps the flat Contents/Resources layout.
-        for name in ("AppIcon.icns", "MenuBarIcon.png", "DeviceIcons/mouse.png"):
+        for name in ("AppIcon.icns", "MenuBarIcon.png", "MenuBarWarningIcon.png", "DeviceIcons/mouse.png"):
             for resource in (self.assets / name, self.app / "Contents/Resources" / name):
                 resource.parent.mkdir(parents=True, exist_ok=True)
                 resource.write_bytes(name.encode())
