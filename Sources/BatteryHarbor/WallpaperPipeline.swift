@@ -83,6 +83,7 @@ struct HarborWallpaperGrid: Sendable {
 struct HarborWallpaperInk: Equatable, Sendable {
     let primary: UInt32
     let secondary: UInt32
+    var usesLightInk: Bool { primary == 0xFFFFFF }
 
     init(luminances: [Double], minimumContrast: Double) {
         let darkest = luminances.min() ?? 0

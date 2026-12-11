@@ -365,39 +365,40 @@ extension View {
     }
 }
 
-private struct HarborHeadingPlacement: Equatable, Sendable {
+private struct HarborWallpaperPlacement: Equatable, Sendable {
     let frame: CGRect
     let canvas: CGSize
 }
 
-/// Labels directly over wallpaper choose ink from the pixels under their own heading.
-struct HarborWallpaperHeading<Content: View>: View {
+/// Samples the wallpaper beneath the view so headings and glass controls can share a palette.
+private struct HarborWallpaperForeground<Content: View>: View {
     @Environment(\.harborWallpaperTextSource) private var source
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var placement: HarborHeadingPlacement?
-    @ViewBuilder var content: (_ primary: Color, _ secondary: Color) -> Content
+    @State private var placement: HarborWallpaperPlacement?
+    var horizontalInset: CGFloat = 0
+    @ViewBuilder var content: (_ ink: HarborWallpaperInk?) -> Content
 
     var body: some View {
         if let source {
-            let ink = headingInk(from: source)
-            content(Color(hex: ink.primary), Color(hex: ink.secondary))
-                .onGeometryChange(for: HarborHeadingPlacement?.self) { geometry in
+            content(ink(from: source))
+                .onGeometryChange(for: HarborWallpaperPlacement?.self) { geometry in
                     let space = NamedCoordinateSpace.named(HarborWallpaperSpace.canvas)
                     guard let bounds = geometry.bounds(of: space), !bounds.isEmpty else { return nil }
                     // A few points of scroll movement within the same sample don't need a redraw.
                     let frame = geometry.frame(in: space)
                     let origin = CGPoint(x: (frame.minX / 4).rounded() * 4, y: (frame.minY / 4).rounded() * 4)
-                    return HarborHeadingPlacement(frame: CGRect(origin: origin, size: frame.size), canvas: bounds.size)
+                    return HarborWallpaperPlacement(frame: CGRect(origin: origin, size: frame.size), canvas: bounds.size)
                 } action: { placement = $0 }
         } else {
-            content(HarborColor.ink, HarborColor.secondary)
+            content(nil)
         }
     }
 
-    private func headingInk(from source: HarborWallpaperTextSource) -> HarborWallpaperInk {
+    private func ink(from source: HarborWallpaperTextSource) -> HarborWallpaperInk {
         var luminances: [Double] = []
         if let placement, let grid = source.sample?.grid {
-            luminances = grid.luminances(behind: placement.frame, in: placement.canvas,
+            let textFrame = placement.frame.insetBy(dx: horizontalInset, dy: 0)
+            luminances = grid.luminances(behind: textFrame, in: placement.canvas,
                                          blur: source.blur, dim: source.dim)
         }
         if luminances.isEmpty {
@@ -406,6 +407,17 @@ struct HarborWallpaperHeading<Content: View>: View {
             luminances = [ThemePalette.luminance(gray)]
         }
         return HarborWallpaperInk(luminances: luminances, minimumContrast: contrast == .increased ? 7 : 4.5)
+    }
+}
+
+struct HarborWallpaperHeading<Content: View>: View {
+    @ViewBuilder var content: (_ primary: Color, _ secondary: Color) -> Content
+
+    var body: some View {
+        HarborWallpaperForeground { ink in
+            content(ink.map { Color(hex: $0.primary) } ?? HarborColor.ink,
+                    ink.map { Color(hex: $0.secondary) } ?? HarborColor.secondary)
+        }
     }
 }
 
@@ -691,13 +703,21 @@ struct HarborGlassButtonStyle: ButtonStyle {
     @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
         if #available(macOS 26.0, *), inChrome, surfaceMaterial == .liquidGlass {
-            configuration.label
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 13)
-                .frame(height: height)
-                .contentShape(Capsule())
-                .glassEffect(.regular.interactive(!reduceMotion), in: Capsule())
+            let horizontalPadding: CGFloat = 13
+            HarborWallpaperForeground(horizontalInset: horizontalPadding) { ink in
+                // The regular glass keeps its window appearance. Tint its surface to
+                // match the locally selected ink even inside a pinned light or dark window.
+                let glassTint = ink.map {
+                    $0.usesLightInk ? Color.black.opacity(0.50) : Color.white.opacity(0.40)
+                }
+                configuration.label
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ink.map { Color(hex: $0.primary) } ?? Color.primary)
+                    .padding(.horizontal, horizontalPadding)
+                    .frame(height: height)
+                    .contentShape(Capsule())
+                    .glassEffect(.regular.tint(glassTint).interactive(!reduceMotion), in: Capsule())
+            }
         } else {
             materialButton(configuration)
         }
