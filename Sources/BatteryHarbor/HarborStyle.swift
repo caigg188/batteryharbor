@@ -74,6 +74,7 @@ extension EnvironmentValues {
 /// out and clipped at the top of the viewport, for static offscreen snapshots only.
 struct HarborScrollSurface<Content: View>: View {
     @Environment(\.harborOffscreen) private var offscreen
+    var compactScroller = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -87,7 +88,7 @@ struct HarborScrollSurface<Content: View>: View {
         } else {
             ScrollView {
                 content()
-                    .background(HarborScrollViewConfigurator())
+                    .background(HarborScrollViewConfigurator(compactScroller: compactScroller))
             }
         }
     }
@@ -98,15 +99,21 @@ struct HarborScrollSurface<Content: View>: View {
 /// surface as a white band over the wallpaper; clear the flag as soon as the host joins the
 /// hierarchy. Zero-sized and invisible: it exists only to reach the ancestor scroll view.
 private struct HarborScrollViewConfigurator: NSViewRepresentable {
+    let compactScroller: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async { [weak view] in
+        let coordinator = context.coordinator
+        DispatchQueue.main.async { [weak view, weak coordinator] in
             guard let view else { return }
             var ancestor = view.superview
             while let current = ancestor {
                 if let scroll = current as? NSScrollView {
                     scroll.drawsBackground = false
                     scroll.backgroundColor = .clear
+                    if compactScroller { coordinator?.useCompactScroller(in: scroll) }
                     break
                 }
                 ancestor = current.superview
@@ -116,6 +123,33 @@ private struct HarborScrollViewConfigurator: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+
+    @MainActor
+    final class Coordinator {
+        private var styleObservation: NSKeyValueObservation?
+
+        func useCompactScroller(in scroll: NSScrollView) {
+            // The hosting scroll view can restore the system style after its initial layout.
+            styleObservation = scroll.observe(\.scrollerStyle) { scroll, _ in
+                DispatchQueue.main.async { [weak scroll] in
+                    if let scroll { Self.applyCompactStyle(to: scroll) }
+                }
+            }
+            Self.applyCompactStyle(to: scroll)
+        }
+
+        private static func applyCompactStyle(to scroll: NSScrollView) {
+            let alwaysVisible = UserDefaults.standard.string(forKey: "AppleShowScrollBars") == "Always"
+            let style: NSScroller.Style = alwaysVisible ? .legacy : .overlay
+            if scroll.scrollerStyle != style {
+                scroll.scrollerStyle = style
+            }
+            if let scroller = scroll.verticalScroller, scroller.controlSize != .small {
+                scroller.controlSize = .small
+                scroll.tile()
+            }
+        }
+    }
 }
 
 /// Holds the value a DDC slider is showing while the hardware is still catching up.

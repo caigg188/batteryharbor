@@ -90,7 +90,7 @@ private struct HarborMainPage: View {
         GeometryReader { viewport in
             ScrollViewReader { scroll in
                 // Keep the native viewport mounted and reset its position between sections.
-                HarborScrollSurface {
+                HarborScrollSurface(compactScroller: true) {
                     VStack(spacing: 0) {
                         Color.clear.frame(height: 0).id(ScrollAnchor.top)
                             .accessibilityHidden(true)
@@ -100,7 +100,6 @@ private struct HarborMainPage: View {
                             .padding(.bottom, 28)
                     }
                 }
-                .scrollIndicators(.hidden)
                 .onChange(of: route.section) { _, _ in
                     scroll.scrollTo(ScrollAnchor.top, anchor: .top)
                 }
