@@ -481,6 +481,14 @@ enum BackgroundWash: String, CaseIterable, Identifiable {
     }
 }
 
+enum InterfaceMaterial: String, CaseIterable {
+    case system, solid
+
+    var title: String {
+        self == .system ? "跟随系统" : "实色"
+    }
+}
+
 /// How the appearance page is laid out. `preview` puts a live window at the top,
 /// `compact` is the System Settings-style row card for people who want less chrome.
 enum AppearancePageStyle: String, CaseIterable, Identifiable {
@@ -594,6 +602,7 @@ final class AppearanceStore: ObservableObject {
     var backgroundLuminance: Double { background?.luminance ?? 0.5 }
     @Published private(set) var wash: BackgroundWash?
     @Published private(set) var mode: AppearanceMode
+    @Published private(set) var interfaceMaterial: InterfaceMaterial
     @Published var pageStyle: AppearancePageStyle {
         didSet { persistPageStyle() }
     }
@@ -619,13 +628,14 @@ final class AppearanceStore: ObservableObject {
          grouping: DeviceGrouping = .connection, customHex: UInt32? = nil,
          persist: Bool = true, previewBackground: WallpaperImage? = nil,
          mode: AppearanceMode = .system, wash: BackgroundWash? = nil,
-         pageStyle: AppearancePageStyle = .preview) {
+         pageStyle: AppearancePageStyle = .preview, interfaceMaterial: InterfaceMaterial = .system) {
         self.persists = persist
         self.preset = preset
         self.layout = layout
         self.grouping = grouping
         self.customHex = customHex
         self.mode = mode
+        self.interfaceMaterial = interfaceMaterial
         self.wash = wash
         HarborWashAssets.select(wash)
         self.pageStyle = pageStyle
@@ -651,7 +661,8 @@ final class AppearanceStore: ObservableObject {
                   customHex: Preferences.themeCustomHex,
                   mode: AppearanceMode(rawValue: Preferences.appearanceMode) ?? .system,
                   wash: Preferences.backgroundWash.flatMap(BackgroundWash.init(rawValue:)),
-                  pageStyle: AppearancePageStyle(rawValue: Preferences.appearancePageStyle) ?? .preview)
+                  pageStyle: AppearancePageStyle(rawValue: Preferences.appearancePageStyle) ?? .preview,
+                  interfaceMaterial: InterfaceMaterial(rawValue: Preferences.interfaceMaterial) ?? .system)
     }
 
     /// A photo wins over a built-in wash; the wash is the fallback that ships with the app.
@@ -681,6 +692,12 @@ final class AppearanceStore: ObservableObject {
         self.mode = mode
         persistMode()
         AppearanceModeApplier.apply(mode)
+    }
+
+    func setInterfaceMaterial(_ material: InterfaceMaterial) {
+        guard interfaceMaterial != material else { return }
+        interfaceMaterial = material
+        if persists { Preferences.interfaceMaterial = material.rawValue }
     }
 
     func setWash(_ wash: BackgroundWash?) {

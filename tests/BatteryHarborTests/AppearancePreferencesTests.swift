@@ -19,6 +19,18 @@ final class AppearancePreferencesTests: XCTestCase {
         XCTAssertEqual(preferences.deviceLayout, "cards")
     }
 
+    func testInterfaceMaterialPreferenceCanBeReadByANewStore() {
+        let defaults = MemoryPreferenceValues()
+        let preferences = StoredAppearance(defaults: defaults)
+        XCTAssertEqual(preferences.interfaceMaterial, "system")
+
+        preferences.interfaceMaterial = "solid"
+        XCTAssertEqual(StoredAppearance(defaults: defaults).interfaceMaterial, "solid")
+
+        preferences.interfaceMaterial = "system"
+        XCTAssertEqual(StoredAppearance(defaults: defaults).interfaceMaterial, "system")
+    }
+
     func testUnknownStoredValuesAreReadBackVerbatim() {
         // The app validates and falls back to defaults; preferences only store strings.
         let preferences = StoredAppearance(defaults: MemoryPreferenceValues())

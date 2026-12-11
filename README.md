@@ -130,6 +130,8 @@ HARBOR WATCH 小条和电量条内的充电柔光由 Core Animation 合成。窗
 
 ## 主题与外观
 
+「外观与主题 → 界面材质」默认跟随系统，也可以选「实色」。macOS 26 及以上的菜单栏面板、主窗口侧栏和顶部操作使用原生液态玻璃。玻璃程度可在 macOS 26.1 及以上的「系统设置 → 外观」调整。macOS 14 和 15 自动使用经典材质，开启「减少透明度」时使用实色。
+
 <p align="center">
   <a href="./docs/assets/themes.png"><img src="./docs/assets/themes.png" width="880" alt="四套主题下的 Apple 设备卡片"></a>
 </p>
@@ -207,7 +209,7 @@ brew install --cask --no-quarantine batteryharbor
 
 ### 从源码构建
 
-应用声明的最低运行系统是 **macOS 14**；从源码构建需要 **Xcode 26+（macOS 26 SDK 或更新）** 及其支持的 macOS。液态玻璃材质在 macOS 26 以下回退为 `NSVisualEffectView` / `ultraThinMaterial`，两处 `#available` 分支之外没有其他版本依赖。
+应用声明的最低运行系统是 **macOS 14**。从源码构建需要 **Xcode 26+（macOS 26 SDK 或更新）** 及其支持的 macOS。原生液态玻璃 API 通过运行版本检查启用，旧系统使用 `NSVisualEffectView` 和 SwiftUI Material。
 
 发布候选是 **universal 二进制**（`arm64` + `x86_64`，两个切片的最低系统都是 14.0）：
 

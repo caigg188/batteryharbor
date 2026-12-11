@@ -124,7 +124,7 @@ struct HarborHeroCard: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
-        .harborGlass(radius: 20, tint: .white, tintOpacity: 0.44, shadow: 0.10)
+        .harborCard(radius: 18)
         // Safety net: a pointer that leaves the card in one jump (or while the window
         // activates) can skip a segment's exit event and leave its badge up.
         .onHover { hovering in

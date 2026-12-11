@@ -129,6 +129,8 @@ Re-run locally with [scripts/perf_window_cpu.sh](scripts/perf_window_cpu.sh); nu
 
 ## Themes and appearance
 
+Under Appearance & Themes → Interface Material, follow the system or choose a solid appearance. On macOS 26 and later, the menu bar panel, main sidebar and header actions use native Liquid Glass. Adjust the glass appearance in System Settings → Appearance on macOS 26.1 and later. macOS 14 and 15 use classic materials automatically, and Reduce Transparency selects solid surfaces.
+
 <p align="center">
   <a href="./docs/assets/themes.png"><img src="./docs/assets/themes.png" width="880" alt="Apple device cards in the four built-in themes"></a>
 </p>
@@ -206,7 +208,7 @@ The published build is signed with a fixed certificate, so updates keep the gran
 
 ### Build from source
 
-The app targets **macOS 14**; building it needs **Xcode 26+ (macOS 26 SDK or newer)** and a macOS version that Xcode supports. The liquid-glass material falls back to `NSVisualEffectView` / `ultraThinMaterial` below macOS 26; apart from those two `#available` branches there is no other version dependency.
+The app targets **macOS 14**. Building it needs **Xcode 26+ (macOS 26 SDK or newer)** and a macOS version that Xcode supports. The app checks for native Liquid Glass at runtime and uses `NSVisualEffectView` and SwiftUI materials on earlier releases.
 
 Release candidates are **universal binaries** (`arm64` + `x86_64`, both slices with a 14.0 deployment target):
 

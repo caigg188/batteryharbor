@@ -11,8 +11,15 @@ struct RootView: View {
     let router: AppRouter
     @ObservedObject private var updates = UpdateStore.shared
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.harborMaterialOnly) private var materialOnly
+    @Environment(\.harborOffscreen) private var offscreen
 
     var body: some View {
+        let material = HarborSurfaceMaterial(preference: appearance.interfaceMaterial,
+                                             reduceTransparency: reduceTransparency,
+                                             supportsLiquidGlass: HarborSurfaceMaterial.supportsLiquidGlass
+                                                 && !materialOnly && !offscreen)
         MainWindowView(store: store, appearance: appearance, router: router)
             .frame(minWidth: 920, minHeight: 640)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -30,6 +37,7 @@ struct RootView: View {
             .environmentObject(appearance)
             .environment(\.colorScheme, appearance.mainWindowColorScheme ?? systemScheme)
             .environment(\.harborOnBackdrop, appearance.hasBackground)
+            .environment(\.harborSurfaceMaterial, material)
     }
 }
 
@@ -148,7 +156,8 @@ struct HarborSidebar: View {
     @State private var hovered: String?
     @Environment(\.harborOffscreen) private var offscreen
     @Environment(\.harborOnBackdrop) private var onBackdrop
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.harborSurfaceMaterial) private var surfaceMaterial
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var groups: [DeviceGroup] { store.groups(for: appearance.grouping) }
     private var preferences: [MainSection] { [.appearance, .general] }
@@ -171,8 +180,15 @@ struct HarborSidebar: View {
         .frame(width: 218)
         .frame(maxHeight: .infinity)
         .background {
-            if reduceTransparency {
+            if surfaceMaterial == .solid {
                 HarborColor.surface
+            } else if #available(macOS 26.0, *), surfaceMaterial == .liquidGlass {
+                Rectangle()
+                    .fill(.clear)
+                    .glassEffect(.regular, in: Rectangle())
+                    .overlay(HarborColor.surface.opacity(scheme == .dark ? 0.20 : 0.22))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             } else if onBackdrop {
                 HarborColor.surface.opacity(scheme == .dark ? 0.30 : 0.45)
             } else if offscreen {
@@ -192,7 +208,10 @@ struct HarborSidebar: View {
             }
         }
         .overlay(alignment: .trailing) {
-            Rectangle().fill(HarborColor.hairlineStrong).frame(width: 1)
+            Rectangle().fill(HarborColor.hairlineStrong)
+                .frame(width: contrast == .increased ? 1.5 : 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -429,6 +448,7 @@ private struct HarborWatchBars: View {
 struct HarborPageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
+    @Environment(\.harborSurfaceMaterial) private var surfaceMaterial
     @ViewBuilder var trailing: () -> Trailing
 
     init(_ title: String, _ subtitle: String, @ViewBuilder trailing: @escaping () -> Trailing) {
@@ -448,7 +468,13 @@ struct HarborPageHeader<Trailing: View>: View {
                     .foregroundStyle(HarborColor.secondary)
             }
             Spacer(minLength: 12)
-            HStack(spacing: 8) { trailing() }
+            if #available(macOS 26.0, *), surfaceMaterial == .liquidGlass {
+                GlassEffectContainer(spacing: 0) {
+                    HStack(spacing: 8) { trailing() }
+                }
+            } else {
+                HStack(spacing: 8) { trailing() }
+            }
         }
     }
 }
@@ -478,7 +504,7 @@ struct HarborRefreshButton: View {
                 Text("刷新全部").font(.system(size: 11, weight: .medium))
             }
         }
-        .buttonStyle(HarborGlassButtonStyle())
+        .buttonStyle(HarborGlassButtonStyle(inChrome: true))
         .help("重新读取全部设备电量与显示器状态")
     }
 }
@@ -502,7 +528,7 @@ struct HarborRescanButton: View {
                 Text("重新扫描").font(.system(size: 11, weight: .medium))
             }
         }
-        .buttonStyle(HarborGlassButtonStyle())
+        .buttonStyle(HarborGlassButtonStyle(inChrome: true))
         .help("重新发现设备；只恢复当前在线、已删除的设备")
     }
 }

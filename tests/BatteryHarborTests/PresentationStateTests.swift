@@ -3,6 +3,21 @@ import XCTest
 @testable import BatteryHarbor
 
 final class PresentationStateTests: XCTestCase {
+    func testInterfaceMaterialRespectsSystemAvailabilityAndAccessibility() {
+        XCTAssertEqual(HarborSurfaceMaterial(preference: .system, reduceTransparency: false,
+                                             supportsLiquidGlass: true), .liquidGlass)
+        XCTAssertEqual(HarborSurfaceMaterial(preference: .system, reduceTransparency: false,
+                                             supportsLiquidGlass: false), .classic)
+        XCTAssertEqual(HarborSurfaceMaterial(preference: .system, reduceTransparency: true,
+                                             supportsLiquidGlass: true), .solid)
+        XCTAssertEqual(HarborSurfaceMaterial(preference: .system, reduceTransparency: true,
+                                             supportsLiquidGlass: false), .solid)
+        XCTAssertEqual(HarborSurfaceMaterial(preference: .solid, reduceTransparency: false,
+                                             supportsLiquidGlass: true), .solid)
+        XCTAssertEqual(HarborSurfaceMaterial(preference: .solid, reduceTransparency: false,
+                                             supportsLiquidGlass: false), .solid)
+    }
+
     func testNavigationPublishesOneRoutePerSelection() async {
         await MainActor.run {
             let router = AppRouter()

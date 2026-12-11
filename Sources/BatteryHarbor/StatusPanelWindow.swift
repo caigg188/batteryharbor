@@ -8,6 +8,27 @@ final class HarborPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// A native background sibling leaves the hosted controls in place when the material changes.
+struct StatusPanelBackdrop: NSViewRepresentable {
+    let material: HarborSurfaceMaterial
+
+    func makeNSView(context: Context) -> NSView {
+        if #available(macOS 26.0, *), material == .liquidGlass {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = PanelMetrics.cornerRadius
+            return glass
+        }
+        let effect = NSVisualEffectView()
+        effect.material = .hudWindow
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        return effect
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 /// A borderless, non-activating glass panel anchored under the status item. Replaces
 /// NSPopover so the whole surface can be one Liquid Glass block.
 @MainActor
@@ -94,66 +115,16 @@ final class StatusPanelController: NSWindowController, NSWindowDelegate {
     // MARK: surface
 
     static func makeSurface(content: NSView) -> NSView {
-        content.translatesAutoresizingMaskIntoConstraints = false
-        let surface: NSView
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = 26
-            // NSGlassEffectView rounds its glass, but its hosted content and the
-            // backing layer stay rectangular unless we clip them explicitly. Without
-            // this, a square halo shows behind the rounded panel.
-            glass.wantsLayer = true
-            glass.layer?.cornerRadius = 26
-            glass.layer?.cornerCurve = .continuous
-            glass.layer?.masksToBounds = true
-            glass.contentView = content
-            content.wantsLayer = true
-            content.layer?.cornerRadius = 26
-            content.layer?.cornerCurve = .continuous
-            content.layer?.masksToBounds = true
-            NSLayoutConstraint.activate([
-                content.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
-                content.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-                content.topAnchor.constraint(equalTo: glass.topAnchor),
-                content.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
-            ])
-            surface = glass
-        } else {
-            let effect = NSVisualEffectView()
-            effect.material = .hudWindow
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.layer?.cornerRadius = 26
-            effect.layer?.cornerCurve = .continuous
-            effect.layer?.masksToBounds = true
-            effect.addSubview(content)
-            NSLayoutConstraint.activate([
-                content.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-                content.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-                content.topAnchor.constraint(equalTo: effect.topAnchor),
-                content.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-            ])
-            surface = effect
-        }
-
-        // The window's content view is the animation container: scaling it scales the
-        // glass surface and the SwiftUI content together, so nothing can lag behind.
+        // Clip the whole layer to the same contour as the glass, including while animating.
         let container = NSView(frame: NSRect(origin: .zero, size: Self.maxPanelSize))
         container.wantsLayer = true
-        container.layer?.cornerRadius = 26
+        container.layer?.cornerRadius = PanelMetrics.cornerRadius
         container.layer?.cornerCurve = .continuous
         container.layer?.masksToBounds = true
         container.autoresizingMask = [.width, .height]
-        surface.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(surface)
-        NSLayoutConstraint.activate([
-            surface.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            surface.topAnchor.constraint(equalTo: container.topAnchor),
-            surface.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
+        content.frame = container.bounds
+        content.autoresizingMask = [.width, .height]
+        container.addSubview(content)
         return container
     }
 

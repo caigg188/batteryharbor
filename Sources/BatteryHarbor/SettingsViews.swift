@@ -20,6 +20,7 @@ struct HarborAppearancePage: View {
             header
             if appearance.pageStyle == .preview {
                 appearanceEditor
+                HarborSettingsGroup { materialRow }
                 wallpaperGallery
                 layoutPicker
             } else {
@@ -60,8 +61,8 @@ struct HarborAppearancePage: View {
                 Text("恢复默认")
             }
         }
-        .buttonStyle(HarborGlassButtonStyle(height: HarborType.headerControlHeight))
-        .help("港湾蓝 · 每台设备一行 · 无应用内壁纸 · 跟随系统外观")
+        .buttonStyle(HarborGlassButtonStyle(height: HarborType.headerControlHeight, inChrome: true))
+        .help("港湾蓝 · 每台设备一行 · 无应用内壁纸 · 跟随系统外观与材质")
     }
 
     private func resetAppearance() {
@@ -71,6 +72,24 @@ struct HarborAppearancePage: View {
         appearance.setBackgroundBlur(0)
         appearance.setBackgroundDim(Preferences.backgroundDimDefault)
         appearance.setMode(.system)
+        appearance.setInterfaceMaterial(.system)
+    }
+
+    private var materialRow: some View {
+        HarborSettingsRow(title: "界面材质", detail: materialDetail) {
+            HarborSegmented(items: InterfaceMaterial.allCases,
+                            selection: Binding(get: { appearance.interfaceMaterial },
+                                               set: { appearance.setInterfaceMaterial($0) }),
+                            label: { $0.title },
+                            tint: appearance.palette.selectionFill(for: scheme), height: 24)
+                .accessibilityLabel("界面材质")
+        }
+    }
+
+    private var materialDetail: String? {
+        if #available(macOS 26.1, *) { return "玻璃透明度随 macOS 外观设置调整" }
+        if #available(macOS 26.0, *) { return nil }
+        return "跟随系统时使用经典模糊材质"
     }
 
     // MARK: editor
@@ -431,6 +450,8 @@ struct HarborAppearancePage: View {
                                     tint: appearance.palette.selectionFill(for: scheme),
                                     height: 24)
                 }
+                HarborSettingsDivider()
+                materialRow
                 HarborSettingsDivider()
                 HarborSettingsRow(title: "主题色",
                                   detail: appearance.isCustom

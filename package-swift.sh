@@ -5,6 +5,7 @@
 # Only the candidate mode packs a DMG. It is not a notarized or public release.
 set -eu
 project_dir="${0:A:h}"
+minimum_macos=14.0
 
 # RELEASE=1 builds candidates, and a candidate is published as-is. It may be signed ad hoc
 # (the default, and what CI does) or with a self-signed certificate: a certificate keeps the
@@ -29,7 +30,7 @@ sdk_version=$(xcrun --sdk macosx --show-sdk-version) || {
 }
 sdk_major="${sdk_version%%.*}"
 if [[ "${sdk_major}" != <-> ]] || (( sdk_major < 26 )); then
-  print -u2 "The macOS 26 SDK or newer is required to build (found ${sdk_version}). The app still targets macOS 14+."
+  print -u2 "The macOS 26 SDK or newer is required to build (found ${sdk_version}). The app still targets macOS ${minimum_macos}+."
   exit 1
 fi
 
@@ -50,6 +51,11 @@ output_dir="${output_dir:A}"
 swift_flags=()
 if [[ "${SWIFTPM_DISABLE_SANDBOX:-0}" == "1" ]]; then
   swift_flags+=(--disable-sandbox)
+fi
+# Xcode 27's Swift Build can record the deployment target as the SDK version.
+# AppKit uses the linked SDK to opt in to updated behavior, so pass both explicitly.
+if (( sdk_major >= 27 )); then
+  swift_flags+=(-Xlinker -platform_version -Xlinker macos -Xlinker "${minimum_macos}" -Xlinker "${sdk_version}")
 fi
 
 # Architectures. Developer builds stay native (fast); release candidates are universal so
@@ -135,7 +141,7 @@ device_icons="${project_dir}/Assets/DeviceIcons"
 idevice_bundle="${project_dir}/Sources/BatteryHarbor/Resources/libimobiledevice"
 [[ -d "${idevice_bundle}" ]] && cp -R "${idevice_bundle}" "${bundle}/Contents/Resources/libimobiledevice"
 
-python3 - "${bundle}/Contents/Info.plist" <<'PY'
+python3 - "${bundle}/Contents/Info.plist" "${minimum_macos}" <<'PY'
 import os, plistlib, sys
 p = {
     # Keep in sync with Preferences.bundleIdentifier.
@@ -146,7 +152,7 @@ p = {
     'CFBundlePackageType': 'APPL',
     'CFBundleShortVersionString': os.environ.get('BATTERYHARBOR_VERSION', '0.9.4'),
     'CFBundleVersion': os.environ.get('BATTERYHARBOR_BUILD', '33'),
-    'LSMinimumSystemVersion': '14.0',
+    'LSMinimumSystemVersion': sys.argv[2],
     'LSUIElement': True,
     'CFBundleIconFile': 'AppIcon',
     'NSHighResolutionCapable': True,

@@ -6,6 +6,7 @@ import BatteryHarborCore
 @MainActor
 struct PanelMetrics {
     static let width: CGFloat = 368
+    static let cornerRadius: CGFloat = 26
     static let maxHeight: CGFloat = 560
     static let headerHeight: CGFloat = 47
     static let statusHeight: CGFloat = 32
@@ -135,9 +136,6 @@ enum PanelBatteryStatus: Equatable {
     }
 }
 
-/// The menu bar dropdown. The glass itself is hosted by `StatusPanelWindow`; this view
-/// only draws content, so it can also be rendered offscreen for visual checks.
-///
 /// The panel deliberately has no entrance animation of its own: the host animates the
 /// whole surface (glass + content) as a single layer, so nothing inside can arrive late.
 struct StatusPanel: View {
@@ -151,6 +149,7 @@ struct StatusPanel: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.harborOffscreen) private var offscreen
+    @Environment(\.harborMaterialOnly) private var materialOnly
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.harborBatteryPalette) private var batteryPalette
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -161,6 +160,11 @@ struct StatusPanel: View {
 
     var body: some View {
         let layout = PanelMetrics(store: store, updateStore: updates)
+        let material = HarborSurfaceMaterial(preference: appearance.interfaceMaterial,
+                                             reduceTransparency: reduceTransparency || contrast == .increased,
+                                             supportsLiquidGlass: HarborSurfaceMaterial.supportsLiquidGlass
+                                                 && !previewGlass && !materialOnly && !offscreen)
+        let shape = RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 14)
@@ -182,11 +186,13 @@ struct StatusPanel: View {
         }
         .frame(width: PanelMetrics.width, height: previewGlass ? layout.height : nil)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
             let base: Color = scheme == .dark ? Color(nsColor: NSColor(hex: 0x162128)) : .white
-            if reduceTransparency || contrast == .increased {
+            switch material {
+            case .solid:
                 shape.fill(base)
-            } else {
+            case .liquidGlass:
+                shape.inset(by: 0.85).fill(base.opacity(scheme == .dark ? 0.24 : 0.28))
+            case .classic:
                 if previewGlass && !offscreen { shape.fill(.regularMaterial) }
                 shape.inset(by: 0.85)
                     .fill(LinearGradient(colors: [base.opacity(scheme == .dark ? 0.77 : 0.70),
@@ -194,26 +200,39 @@ struct StatusPanel: View {
                                          startPoint: .top, endPoint: .bottom))
             }
         }
+        .background {
+            if material != .solid && !previewGlass && !offscreen {
+                StatusPanelBackdrop(material: material)
+                    .id(material)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [.white.opacity(0.72), .white.opacity(0.10),
-                                                      .black.opacity(0.05)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing),
-                              lineWidth: 1)
+            if material == .classic {
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.72), .white.opacity(0.10),
+                                                            .black.opacity(0.05)],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                                   lineWidth: 1)
+            } else if contrast == .increased {
+                shape.strokeBorder(HarborPanelInk.muted, lineWidth: 1.5)
+            }
         }
         .overlay(alignment: .topLeading) {
-            Capsule()
-                .fill(LinearGradient(colors: [.white.opacity(0.52), .white.opacity(0)],
-                                     startPoint: .leading, endPoint: .trailing))
-                .frame(height: 1)
-                .padding(.horizontal, 42).padding(.top, 1)
+            if material == .classic {
+                Capsule()
+                    .fill(LinearGradient(colors: [.white.opacity(0.52), .white.opacity(0)],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 1)
+                    .padding(.horizontal, 42).padding(.top, 1)
+            }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .clipShape(shape)
     }
 
     private var divider: some View {
         Rectangle()
-            .fill(HarborColor.hairlineStrong)
+            .fill(contrast == .increased ? HarborPanelInk.muted : HarborColor.hairlineStrong)
             .frame(height: PanelMetrics.dividerHeight)
             .padding(.horizontal, 14)
             .accessibilityHidden(true)
@@ -728,8 +747,7 @@ private struct PanelMiniSlider: View {
     }
 }
 
-/// Snapshot-only wrapper: the real panel is hosted by NSGlassEffectView, which cannot be
-/// captured with `cacheDisplay`; this shows the same content over a representative backdrop.
+/// Snapshot-only wrapper with a representative backdrop that works with bitmap rendering.
 struct StatusPanelSnapshot: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var appearance: AppearanceStore

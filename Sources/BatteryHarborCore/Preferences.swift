@@ -30,6 +30,7 @@ public enum Preferences {
     public static let backgroundDimKey = "BackgroundDim"
     public static let backgroundWashKey = "BackgroundWash"
     public static let appearanceModeKey = "AppearanceMode"
+    public static let interfaceMaterialKey = "InterfaceMaterial"
     public static let appearancePageStyleKey = "AppearancePageStyle"
     public static let updateAutoCheckKey = "UpdateAutoCheckEnabled"
     public static let updateChannelKey = "UpdateChannel"
@@ -152,6 +153,10 @@ public enum Preferences {
         get { UserDefaults.standard.string(forKey: appearanceModeKey) ?? "system" }
         set { UserDefaults.standard.set(newValue, forKey: appearanceModeKey) }
     }
+    public static var interfaceMaterial: String {
+        get { StoredAppearance.system.interfaceMaterial }
+        set { StoredAppearance.system.interfaceMaterial = newValue }
+    }
     /// Which layout the appearance page uses: `preview` (hero + sections) or `compact` (rows).
     public static var appearancePageStyle: String {
         get { UserDefaults.standard.string(forKey: appearancePageStyleKey) ?? "preview" }
@@ -216,6 +221,10 @@ struct StoredAppearance {
     var deviceLayout: String {
         get { string(Preferences.deviceLayoutKey) ?? "list" }
         nonmutating set { defaults.set(newValue, forKey: Preferences.deviceLayoutKey) }
+    }
+    var interfaceMaterial: String {
+        get { string(Preferences.interfaceMaterialKey) ?? "system" }
+        nonmutating set { defaults.set(newValue, forKey: Preferences.interfaceMaterialKey) }
     }
 }
 

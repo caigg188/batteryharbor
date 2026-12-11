@@ -301,80 +301,37 @@ struct HarborWallpaperBackdrop: View {
     }
 }
 
-// MARK: - Glass
+// MARK: - Surface material
 
-struct HarborGlass: ViewModifier {
-    var radius: CGFloat = 20
-    var tint: Color = .white
-    var tintOpacity: Double = 0.34
-    var shadow: Double = 0.10
-    var borderOpacity: Double = 1
-    var interactive = false
+enum HarborSurfaceMaterial: Hashable {
+    case liquidGlass, classic, solid
 
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.harborMaterialOnly) private var materialOnly
-    @Environment(\.harborOnBackdrop) private var onBackdrop
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
+    static var supportsLiquidGlass: Bool {
+        if #available(macOS 26.0, *) { return true }
+        return false
+    }
 
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content
-            .clipShape(shape)
-            .background {
-                Group {
-                    if reduceTransparency {
-                        shape.fill(HarborColor.surface)
-                    } else if onBackdrop {
-                        shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.68 : 0.79))
-                    } else if #available(macOS 26.0, *), !materialOnly {
-                        shape
-                            .fill(.clear)
-                            .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-                            .overlay {
-                                shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.24 : 0.32))
-                            }
-                            .overlay {
-                                shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.25 : tintOpacity * 0.30))
-                            }
-                    } else if materialOnly {
-                        ZStack {
-                            shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.60 : 0.82))
-                            shape.fill(Color.white.opacity(scheme == .dark ? 0.04 : 0.08))
-                        }
-                    } else {
-                        ZStack {
-                            shape.fill(.ultraThinMaterial)
-                            shape.fill(HarborColor.surface.opacity(scheme == .dark ? 0.22 : 0.30))
-                            shape.fill(tint.opacity(scheme == .dark ? tintOpacity * 0.32 : tintOpacity))
-                        }
-                    }
-                }
-                .shadow(color: .black.opacity(shadow), radius: shadow * 160, y: shadow * 72)
-            }
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(colors: contrast == .increased
-                                   ? [.white.opacity(0.95), .white.opacity(0.5), .black.opacity(0.2)]
-                                   : [.white.opacity(0.82), .white.opacity(0.14), .black.opacity(0.05)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: contrast == .increased ? 1.5 : 1
-                )
-                .opacity(borderOpacity)
-            }
-            .overlay(alignment: .topLeading) {
-                Capsule()
-                    .fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0)],
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(height: 1)
-                    .padding(.horizontal, radius * 0.85)
-                    .padding(.top, 1)
-            }
+    init(preference: InterfaceMaterial, reduceTransparency: Bool, supportsLiquidGlass: Bool) {
+        if preference == .solid || reduceTransparency {
+            self = .solid
+        } else {
+            self = supportsLiquidGlass ? .liquidGlass : .classic
+        }
     }
 }
 
-/// See `harborCard`: material + strong veil + hairline, no gradient stroke and no top
-/// highlight. Those two flourishes are what made a dark page look like grey plastic.
+private struct HarborSurfaceMaterialKey: EnvironmentKey {
+    static let defaultValue: HarborSurfaceMaterial = .classic
+}
+
+extension EnvironmentValues {
+    var harborSurfaceMaterial: HarborSurfaceMaterial {
+        get { self[HarborSurfaceMaterialKey.self] }
+        set { self[HarborSurfaceMaterialKey.self] = newValue }
+    }
+}
+
+/// The data layer uses a denser material with a quiet border so values remain readable.
 struct HarborPaper: ViewModifier {
     var radius: CGFloat = 16
     var base: Color = HarborColor.surface
@@ -382,6 +339,7 @@ struct HarborPaper: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.harborMaterialOnly) private var materialOnly
     @Environment(\.harborOnBackdrop) private var onBackdrop
+    @Environment(\.harborSurfaceMaterial) private var surfaceMaterial
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -391,7 +349,7 @@ struct HarborPaper: ViewModifier {
             .clipShape(shape)
             .background {
                 ZStack {
-                    if reduceTransparency {
+                    if reduceTransparency || surfaceMaterial == .solid {
                         shape.fill(base)
                     } else if onBackdrop {
                         shape.fill(base.opacity(scheme == .dark ? 0.78 : 0.84))
@@ -415,16 +373,6 @@ struct HarborPaper: ViewModifier {
 }
 
 extension View {
-    func harborGlass(radius: CGFloat = 20, tint: Color = .white, tintOpacity: Double = 0.34,
-                     shadow: Double = 0.10, borderOpacity: Double = 1, interactive: Bool = false) -> some View {
-        modifier(HarborGlass(radius: radius, tint: tint, tintOpacity: tintOpacity,
-                             shadow: shadow, borderOpacity: borderOpacity, interactive: interactive))
-    }
-
-    /// Content-layer card. Glass is the language of the chrome layer (sidebar, menu bar
-    /// panel, hero, floating buttons); a settings page or a device list is content, so it
-    /// gets a material with a strong veil and a hairline instead of the full glass stack.
-    /// The result is the same card in both appearances and over a wallpaper.
     func harborCard(radius: CGFloat = 16, fill: Color = HarborColor.surface) -> some View {
         modifier(HarborPaper(radius: radius, base: fill))
     }
@@ -656,25 +604,46 @@ struct HarborRing: View {
 struct HarborGlassButtonStyle: ButtonStyle {
     var tint: Color = .white
     var height: CGFloat = 30
+    var inChrome = false
     @Environment(\.harborOnBackdrop) private var onBackdrop
+    @Environment(\.harborSurfaceMaterial) private var surfaceMaterial
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
+    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        if #available(macOS 26.0, *), inChrome, surfaceMaterial == .liquidGlass {
+            configuration.label
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 13)
+                .frame(height: height)
+                .contentShape(Capsule())
+                .glassEffect(.regular.interactive(!reduceMotion), in: Capsule())
+        } else {
+            materialButton(configuration)
+        }
+    }
+
+    private func materialButton(_ configuration: Configuration) -> some View {
+        let opaque = onBackdrop || surfaceMaterial == .solid
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return configuration.label
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(HarborColor.ink)
             .padding(.horizontal, 11)
             .frame(height: height)
             .background {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(HarborColor.surface.opacity(onBackdrop ? 1 : 0.96))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(tint.opacity(onBackdrop ? 0.04 : 0.10)))
+                shape
+                    .fill(HarborColor.surface.opacity(opaque ? 1 : 0.96))
+                    .overlay(shape.fill(tint.opacity(opaque ? 0.04 : 0.10)))
                     .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
             }
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(HarborColor.hairline, lineWidth: 1))
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+            .overlay(shape.strokeBorder(contrast == .increased ? HarborColor.hairlineStrong : HarborColor.hairline,
+                                        lineWidth: contrast == .increased ? 1.5 : 1))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8),
+                       value: configuration.isPressed)
     }
 }
 

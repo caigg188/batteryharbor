@@ -10,6 +10,7 @@ import BatteryHarborCore
 struct HarborMiniWindow: View {
     let palette: ThemePalette
     @Environment(\.harborBatteryPalette) private var batteryPalette
+    @Environment(\.harborSurfaceMaterial) private var surfaceMaterial
     @Environment(\.colorScheme) private var scheme
     var layout: DeviceLayout = .list
     var devices: [UIDevice] = []
@@ -23,7 +24,9 @@ struct HarborMiniWindow: View {
 
     private var accent: Color { palette.accent }
     private var hasWallpaper: Bool { image != nil || wash != nil }
-    private var rowFill: Color { HarborColor.surface.opacity(scheme == .dark ? 0.78 : 0.84) }
+    private var rowFill: Color {
+        surfaceMaterial == .solid ? HarborColor.surface : HarborColor.surface.opacity(scheme == .dark ? 0.78 : 0.84)
+    }
     private var sidebarWidth: CGFloat { (width * 0.26).rounded() }
 
     /// Real devices when the store has them, otherwise a plausible sample so the preview
@@ -110,7 +113,11 @@ struct HarborMiniWindow: View {
         }
         .frame(width: sidebarWidth)
         .background {
-            HarborColor.surface.opacity(scheme == .dark ? 0.30 : 0.45)
+            if surfaceMaterial == .solid {
+                HarborColor.surface
+            } else {
+                HarborColor.surface.opacity(scheme == .dark ? 0.30 : 0.45)
+            }
         }
         .overlay(alignment: .trailing) {
             Rectangle().fill(HarborColor.hairlineStrong).frame(width: 0.5)
