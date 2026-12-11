@@ -279,7 +279,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 ## 真机测试
 
-**14 组实测、11 台设备**，包括设备型号、适用的 VID:PID、测试条件和读数。[兼容性与真机实测](docs/COMPATIBILITY.md)
+**15 组实测、11 台设备**，包括设备型号、适用的 VID:PID、测试条件和读数。[兼容性与真机实测](docs/COMPATIBILITY.md)
 
 实测设备包括 Logitech PRO X Wireless / G304 / MX Master 3S、ATK A9 Pro、VGN S99、Keychron K3 Max、PMO80、MCHOSE K87 V3、小米蓝牙语音遥控器、倍思 Bowie MC2，以及 VX2457-2K-PRO 显示器（DDC 亮度与音量）。
 

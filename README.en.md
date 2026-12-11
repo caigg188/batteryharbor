@@ -278,7 +278,7 @@ Permission state can be inspected without prompting:
 
 ## Hardware compatibility
 
-**14** test reports cover **11** devices, including the Baseus Bowie MC2. The compatibility matrix lists receiver IDs where relevant, test conditions, and reported readings. [Compatibility matrix (Chinese)](docs/COMPATIBILITY.md)
+**15** test reports cover **11** devices, including the Baseus Bowie MC2. The compatibility matrix lists receiver IDs where relevant, test conditions, and reported readings. [Compatibility matrix (Chinese)](docs/COMPATIBILITY.md)
 
 Tested so far: Logitech PRO X Wireless / G304 / MX Master 3S, ATK A9 Pro, VGN S99, Keychron K3 Max, PMO80, MCHOSE K87 V3, Xiaomi Bluetooth voice remote, and a VX2457-2K-PRO display (DDC brightness and volume).
 
