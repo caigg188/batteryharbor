@@ -314,6 +314,12 @@ USB 优先于 Wi-Fi；同一设备同时被 BLE 和 USB 读到时合并为一行
 
 ---
 
+### 3.14 macOS 蓝牙耳机配件电量（实机）
+
+每 120 秒刷新 `system_profiler SPBluetoothDataType -json`。已连接的耳机缺少电量字段时，读取与 `pmset -g accps` 同源的 IOKit 配件电量。匹配要求两边归一化后的设备名各自唯一，两边都有可比对的蓝牙地址时还要求地址一致。已有实时 BLE 读数或系统读数优先。该来源提供一个百分比，断开后随系统连接状态撤下。
+
+倍思 Bowie MC2 固件 1.1.07 在 macOS 27.2.1 上验证了这一通道。测试包 build 34 的电量和系统一致，断开后条目消失，重连后恢复为一条。[Issue #5 真机复测](https://github.com/caigg188/batteryharbor/issues/5#issuecomment-7615621383)
+
 ## 4. 开源项目与资料索引（按用途）
 
 | 项目 | 语言 | 用途 | 我们用了什么 | 许可证 |

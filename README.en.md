@@ -20,7 +20,7 @@ See battery levels for your keyboard, mouse, AirPods, iPhone, iPad and Apple Wat
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.4** runs in the menu bar and stays out of the Dock. This release adds battery readings for iPhone, iPad, and Apple Watch and improves peripheral runtime estimates and battery indicators. Protocols and UI continue to improve. Issues with real hardware data are welcome.
+> **0.9.5** reads macOS accessory battery levels for connected Bluetooth headsets, verified on the Baseus Bowie MC2. The menu bar icon can signal low battery. On macOS 26 and later, the main window, settings, and menu panel use native Liquid Glass with improved contrast over wallpapers.
 
 Three hard rules, enforced in code and in review:
 
@@ -53,7 +53,7 @@ Three shortcuts:
 **Batteries**
 
 - **2.4 GHz peripherals** — enumerates USB HID receivers and matches a protocol by VID/PID, interface number, Usage Page and report-descriptor shape. Read-only queries only.
-- **Bluetooth peripherals and Apple audio** — Bluetooth accessories can report their level through the BLE Battery Service (`0x180F / 0x2A19`). AirPods and supported Beats models combine macOS readings with proximity advertisements from paired headphones to show individual earbud and case levels and charging states. An advertisement is current for 15 minutes. Older readings are labelled “last reading” and kept for up to seven days.
+- **Bluetooth peripherals and headsets** — accessories can report battery levels through the BLE Battery Service (`0x180F / 0x2A19`). When regular readings are unavailable, connected headsets can show a single level from macOS accessory power. AirPods and supported Beats models combine macOS readings with proximity advertisements from paired devices to show individual earbud and case levels and charging states. Advertisement readings are current for 15 minutes and stay visible as “last reading” for up to seven days.
 - **iPhone, iPad and Apple Watch** — an iPhone or iPad already known to this Mac can report its level over Bluetooth while nearby. The bundled libimobiledevice reads battery level and charging state over USB or a paired Wi-Fi connection. Apple Watch readings come through its paired iPhone, which is named in the device row. Both sources start automatically. Choose Trust on the first USB connection. Last readings are kept for up to 24 hours after a connection drops.
 - **Estimated runtime** — Bluetooth and 2.4 GHz peripherals use the same estimate. Supported devices supply their own remaining time. Recognized accessories start with a typical range, then learn from discharge observed on this Mac. The menu panel, list and cards share the result.
 - **System battery mapping** — each 2.4 GHz row carries a status badge; the context menu toggles it, publishing the reading to the macOS accessory power list.
@@ -155,7 +155,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-*.dmg` from [Releases](https://github.com/caigg188/batteryharbor/releases) (the current stable build is `BatteryHarbor-0.9.4.dmg`) and drag it into Applications. The stable build is **signed with a fixed self-signed certificate and not notarized**, so the first launch is blocked by macOS — [do this once](#if-macos-refuses-to-open-it). The signing identity is fixed, so updates keep the permission.
+Download `BatteryHarbor-0.9.5.dmg` and drag the app into Applications. The stable build uses a fixed self-signed certificate and requires you to [allow the first launch in macOS](#if-macos-refuses-to-open-it). The signing identity preserves the Input Monitoring grant across upgrades. [Releases](https://github.com/caigg188/batteryharbor/releases)
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 
@@ -278,7 +278,7 @@ Permission state can be inspected without prompting:
 
 ## Hardware compatibility
 
-**13** test reports across **10** devices have been run on real hardware. The full matrix — receiver IDs, readings, conditions, and the protocol families that have never seen a real device — lives in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) (Chinese).
+**14** test reports cover **11** devices, including the Baseus Bowie MC2. The compatibility matrix lists receiver IDs where relevant, test conditions, and reported readings. [Compatibility matrix (Chinese)](docs/COMPATIBILITY.md)
 
 Tested so far: Logitech PRO X Wireless / G304 / MX Master 3S, ATK A9 Pro, VGN S99, Keychron K3 Max, PMO80, MCHOSE K87 V3, Xiaomi Bluetooth voice remote, and a VX2457-2K-PRO display (DDC brightness and volume).
 

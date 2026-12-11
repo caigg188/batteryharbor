@@ -1,23 +1,23 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "0.9.4",
-  "build": 33,
+  "version": "0.9.5",
+  "build": 35,
   "minMacOS": "14.0",
-  "publishedAt": "2026-12-03T08:02:55Z",
+  "publishedAt": "2026-12-11T09:29:34Z",
   "notes": {
-    "title": "BatteryHarbor 0.9.4",
+    "title": "BatteryHarbor 0.9.5",
     "highlights": [
-      "新增 iPhone、iPad 和 Apple Watch 电量显示。AirPods 用独立图标展示左耳、右耳和充电盒电量。",
-      "常见 2.4G 与蓝牙外设首次连接即可获得续航参考，随后按本机耗电记录校准，以天或小时显示。",
-      "电量数字和进度条统一为五档配色，改善深浅色玻璃面板的可读性，充电时显示柔和脉冲。",
-      "菜单栏按台数提醒在线设备，优先显示低于 20% 的需充电设备，其次显示 20%–39% 的需关注设备。"
+      "已连接的蓝牙耳机可从 macOS 补读电量，倍思 Bowie MC2 的显示、断开和重连已通过真机复测。",
+      "macOS 26 及以上采用原生液态玻璃。改善壁纸的清晰度和对比度，统一侧栏切换，并使用细滚动条。",
+      "菜单栏图标可选黑白或彩色，在线设备低于 20% 时显示警示。悬停提示定位到图标。",
+      "改善 AirPods 左右耳与充电盒的电量排版、图标和进度条。"
     ],
-    "url": "https://github.com/caigg188/batteryharbor/releases/tag/v0.9.4"
+    "url": "https://github.com/caigg188/batteryharbor/releases/tag/v0.9.5"
   },
   "download": {
-    "url": "https://github.com/caigg188/batteryharbor/releases/download/v0.9.4/BatteryHarbor-0.9.4.zip",
-    "size": 11264588,
-    "sha256": "299cd566795e860f9f92bc8112c6e3e55de454cab1f77ccb3c438a083db7ded7"
+    "url": "https://github.com/caigg188/batteryharbor/releases/download/v0.9.5/BatteryHarbor-0.9.5.zip",
+    "size": 11333846,
+    "sha256": "9e07b448fdb715953d4480160c6acd62cae3783ddd9fbfe67751e5887902e57e"
   }
 }

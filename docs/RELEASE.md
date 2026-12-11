@@ -1,233 +1,97 @@
 # BatteryHarbor 发布流程
 
-> 这是正式发布（GitHub Release + 应用内更新）的单一事实来源。  
-> 发布候选的本地验证见 [RELEASE-CANDIDATE.md](RELEASE-CANDIDATE.md)；本文覆盖真正推送和发版的步骤。  
-> 当前正式包使用 `BatteryHarbor Self-Signed` 自签名、未公证；签名身份必须保持不变，否则输入监控授权会丢失。
+正式包使用固定的 `BatteryHarbor Self-Signed` 证书签名，首次打开经 macOS 安全设置确认。输入监控授权可以随同一签名身份保留。[签名与授权](SIGNING.md)
 
-## 0. 版本规则
+## 1. 确认版本和范围
 
-| 字段 | 示例 | 规则 |
-| --- | --- | --- |
-| `CFBundleShortVersionString` | `0.9.3` | 三段数字，面向用户 |
-| `CFBundleVersion` | `31` | 正整数，每次发布递增；更新检查以它为准 |
-| Git tag | `v0.9.3-preview` | preview 带 `-preview` 后缀；stable 不带 |
-| Homebrew `version` | `0.9.3-preview` | 与 tag 去掉前导 `v` 完全一致 |
-| 更新通道 | `preview` / `stable` | 当前预览版只更新 `preview`；stable 只在正式稳定版时改 |
+- `CFBundleShortVersionString` 用三段数字。`CFBundleVersion` 用递增的正整数，并高于已交付的测试包。应用内更新用构建号比较版本。
+- 稳定版标签用 `v<version>`，清单用 `updates/stable.json`。预览版标签用 `v<version>-preview`，清单用 `updates/preview.json`。对应的 DMG、ZIP 和 cask 版本使用同一后缀。
+- 检查 `git status`、待发布提交、远端 `main`、目标标签、相关 PR 和工作流触发条件。核对可快进后执行 `git pull --ff-only`，确认构建输入已审阅。
+- 正式发布在隔离环境通过 `swift test` 和 `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/release`。退出硬件集成测试模式，令 `BATTERYHARBOR_RUN_MACOS_INTEGRATION_TESTS=0`。运行 `./scripts/device_registry.py --check` 和 `./scripts/compat_doc.py --check`。
 
-每次发布前先确定 `version` 和 `build`，然后所有文件都使用同一个值。**不要复用旧 build，也不要让 tag、Info.plist、manifest、cask 不一致。**
+更新 `package-swift.sh`、`main.swift`、`MainWindow.swift`、`UpdateStore.swift` 的版本或构建号默认值，并同步中英文 README。兼容性文档记录实测条件和来源。
 
-## 1. 预检
+## 2. 构建和校验发行资产
 
-在仓库根目录执行：
+下面以稳定版为例。`ARTIFACT_DIR` 指向已核对的外置盘上的独立目录。为 Swift 构建、临时挂载和输出保留各自路径。
 
 ```sh
-git switch main
-git pull --ff-only
-git status --porcelain          # 必须为空
-swift test                      # 必须通过
-security find-identity -v -p codesigning | grep "BatteryHarbor Self-Signed"
-```
+VERSION=0.9.5
+BUILD=35
+TAG="v$VERSION"
+IDENTITY="BatteryHarbor Self-Signed"
+APP="$ARTIFACT_DIR/build.noindex/BatteryHarbor.app"
+OUT="$ARTIFACT_DIR/assets"
 
-若工作区有未提交内容，先明确处理；不要带脏工作区发版。
-
-## 2. 更新版本号
-
-把下面文件的默认值/文案一起改为本次版本：
-
-- `package-swift.sh`：`BATTERYHARBOR_VERSION` 默认值、`BATTERYHARBOR_BUILD` 默认值
-- `Sources/BatteryHarbor/main.swift`：`appVersion` fallback
-- `Sources/BatteryHarbor/MainWindow.swift`：`harborAppVersion` fallback
-- `Sources/BatteryHarbor/UpdateStore.swift`：两处 `currentVersion` fallback
-- `README.md` / `README.en.md`：顶部 preview 行、安装段当前 DMG 文件名
-
-```sh
-VERSION=0.9.3
-BUILD=31
-```
-
-## 3. 构建 universal、自签名 App
-
-```sh
-BATTERYHARBOR_VERSION="$VERSION" \
-BATTERYHARBOR_BUILD="$BUILD" \
-ARCHS="arm64 x86_64" \
-CODE_SIGN_IDENTITY="BatteryHarbor Self-Signed" \
-./build.sh
-```
-
-验证：
-
-```sh
-build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --version
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build.noindex/BatteryHarbor.app/Contents/Info.plist
-lipo -archs build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor   # arm64 x86_64
-codesign --verify --strict --verbose=2 build.noindex/BatteryHarbor.app
-codesign -d -r- build.noindex/BatteryHarbor.app                             # certificate leaf 必须是固定自签名证书
-```
-
-## 4. 生成发布资产
-
-### 4.1 更新用 ZIP
-
-```sh
-mkdir -p "release/publish-$VERSION-preview"
-scripts/make_update_zip.sh build.noindex/BatteryHarbor.app \
-  "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.zip"
-```
-
-记下脚本输出的 SHA-256 和 ZIP 字节数，下一步要用。
-
-### 4.2 人用 DMG
-
-优先用发布候选脚本：
-
-```sh
+mkdir -p "$OUT" "$ARTIFACT_DIR/tmp"
 BATTERYHARBOR_VERSION="$VERSION" BATTERYHARBOR_BUILD="$BUILD" \
-RELEASE=1 RELEASE_SIGN_IDENTITY="BatteryHarbor Self-Signed" \
-./package-swift.sh release
+  ARCHS="arm64 x86_64" CODE_SIGN_IDENTITY="$IDENTITY" \
+  ./build.sh "$ARTIFACT_DIR/build.noindex"
+
+python3 scripts/release_candidate.py verify-app "$APP" --signing-identity "$IDENTITY"
+scripts/make_update_zip.sh "$APP" "$OUT/BatteryHarbor-$VERSION.zip"
+python3 scripts/release_candidate.py package "$APP" \
+  --output-dir "$ARTIFACT_DIR/candidates" \
+  --staging-dir "$ARTIFACT_DIR/staging" \
+  --image-temp-dir "$ARTIFACT_DIR/tmp" \
+  --signing-identity "$IDENTITY"
 ```
 
-若当前环境不允许 `hdiutil attach`（某些沙箱/CI 会报“权限被拒绝”），用下面的等价手动流程；它不是替代校验，只是绕过本机挂载验证：
+用同一个已签名 App 生成 ZIP 和 DMG。候选工具验证 DMG 完整性，从只读挂载中复核 App 和签名。将验证后的 DMG 复制到 `assets/BatteryHarbor-<version>.dmg`。解压 ZIP 后再核对签名、版本和两个架构的 macOS 14.0 部署目标。
+
+若 macOS 拒绝候选脚本指定的挂载路径，可从同一个 App 和指向 `/Applications` 的软链接用 `hdiutil create -fs HFS+ -format UDZO` 生成 DMG。先执行 `hdiutil verify`，再用 `diskutil image attach --readOnly --nobrowse <DMG>` 在系统默认位置挂载。核对挂载 App 的签名、版本和可执行文件哈希，以及 Applications 软链接，再卸载本次镜像。
 
 ```sh
-staging=$(mktemp -d /tmp/batteryharbor-dmg.XXXXXX)
-ditto --noextattr --norsrc build.noindex/BatteryHarbor.app "$staging/BatteryHarbor.app"
-ln -s /Applications "$staging/Applications"
-hdiutil create -volname "BatteryHarbor $VERSION Preview" -srcfolder "$staging" \
-  -fs HFS+ -format UDZO -ov "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.dmg"
-hdiutil verify "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.dmg"
-rm -rf "$staging"
+(
+  cd "$OUT"
+  shasum -a 256 "BatteryHarbor-$VERSION.dmg" "BatteryHarbor-$VERSION.zip" > SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+)
 ```
 
-把 DMG 和 ZIP 都放进发布目录，并生成校验清单：
+## 3. 签署更新清单并准备发行说明
 
-```sh
-cd "release/publish-$VERSION-preview"
-shasum -a 256 "BatteryHarbor-$VERSION-preview.dmg" "BatteryHarbor-$VERSION-preview.zip" > SHA256SUMS
-```
-
-## 5. 更新签名清单（最容易漏的一步）
-
-`updates/preview.json` 必须指向本次 **ZIP**（不是 DMG），并带上正确的 `version`、`build`、`size`、`sha256`；`updates/preview.json.sig` 必须用固定 Ed25519 私钥重新生成。
-
-推荐用脚本，避免手工抄错：
+`UPDATE_SIGNING_KEY` 指向仓库外的固定 Ed25519 私钥文件。稳定版清单引用待发布的 ZIP，以其最终字节计算大小和哈希。预览版采用同一流程，将 `--channel`、标签和资产名设为预览版。
 
 ```sh
 python3 scripts/update_update_manifest.py \
-  --channel preview \
-  --version "$VERSION" \
-  --build "$BUILD" \
-  --zip "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.zip" \
-  --tag "v$VERSION-preview" \
-  --notes-title "本次更新标题" \
-  --note "第一条亮点" --note "第二条亮点" \
-  --private-key "/secure/path/preview.ed25519"
+  --channel stable --version "$VERSION" --build "$BUILD" --tag "$TAG" \
+  --zip "$OUT/BatteryHarbor-$VERSION.zip" \
+  --notes-title "BatteryHarbor $VERSION" \
+  --note "本次更新要点" --private-key "$UPDATE_SIGNING_KEY"
+
+swift test --filter UpdateManifestTests
 ```
 
-确认：
+更新 `Casks/batteryharbor.rb` 的版本和 DMG SHA-256。检查更新说明与下载链接对应同一个标签，清单和 `.sig` 成对提交。发行说明写入 `$OUT/RELEASE-NOTES.md`，包含版本与构建号、变更、真机证据、安装方式和校验命令。
+
+## 4. 推送和发布
+
+获准公开发布后，提交版本、文档、cask 和签名清单。在本地将新标签指向发行提交，先推送这个标签。可用 `gh workflow run macos-ci.yml --ref "$TAG"` 在正式公开资产前核对同一提交的 macOS 矩阵结果。
 
 ```sh
-shasum -a 256 "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.zip"
-python3 - <<'PY'
-import json
-m=json.load(open("updates/preview.json"))
-print(m["version"], m["build"], m["download"]["size"], m["download"]["sha256"])
-PY
+git tag -a "$TAG" -m "BatteryHarbor $VERSION"
+git push origin "refs/tags/$TAG"
+
+gh release create "$TAG" --repo caigg188/batteryharbor \
+  "$OUT/BatteryHarbor-$VERSION.dmg" \
+  "$OUT/BatteryHarbor-$VERSION.zip" "$OUT/SHA256SUMS" \
+  --verify-tag --draft --title "BatteryHarbor $VERSION" \
+  --notes-file "$OUT/RELEASE-NOTES.md"
 ```
 
-私钥**绝不能提交**到仓库；仓库只提交公钥（`UpdateConfiguration.publicKeyBase64`）和 `.sig` 文件。
-
-## 6. 更新 Homebrew cask
+记录草稿的 Release ID。GitHub 可在草稿阶段显示临时标签名，用该 ID 核对资产名、大小和 SHA-256。矩阵检查通过后按 ID 发布稳定版并标记为最新。
 
 ```sh
-DMG_SHA=$(shasum -a 256 "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.dmg" | awk '{print $1}')
-# 手动编辑 Casks/batteryharbor.rb：
-#   version "<VERSION>-preview"
-#   sha256 "<DMG_SHA>"
+gh api --method PATCH "repos/caigg188/batteryharbor/releases/$RELEASE_ID" \
+  -f tag_name="$TAG" -F draft=false -F prerelease=false -f make_latest=true
 ```
 
-确认 `Casks/batteryharbor.rb` 的 `version` 与 tag 去掉 `v` 后一致，DMG 地址为：
+验证公开下载的 DMG、ZIP 和校验清单。ZIP 可下载且与清单一致后，再快进推送 `main`，让用户收到新的签名更新清单。推送前重新核对远端 `main` 和标签指向。预览版发布到预览通道，也可保留现有稳定版的 Latest 标记。
 
-```text
-https://github.com/caigg188/batteryharbor/releases/download/v<version>/BatteryHarbor-<version>.dmg
-```
+## 5. 发布后核对
 
-## 7. 写发布说明
-
-在 `release/publish-$VERSION-preview/RELEASE-NOTES.md` 写本版说明，至少包含：
-
-- 版本号 + build；
-- 新增/修复；
-- 安装步骤（DMG 拖入 Applications，Gatekeeper 处理方式）；
-- 签名与授权说明；
-- 校验命令；
-- 已知限制；
-- 如果是第一个带自动更新的版本，明确说明：更早版本仍需手动安装本次 DMG。
-
-## 8. 提交、推送、发布 GitHub Release
-
-```sh
-git add Casks/batteryharbor.rb README.md README.en.md package-swift.sh \
-  Sources/BatteryHarbor/main.swift Sources/BatteryHarbor/MainWindow.swift \
-  Sources/BatteryHarbor/UpdateStore.swift updates/preview.json updates/preview.json.sig
-git commit -m "release: prepare $VERSION preview"
-git push origin main
-
-gh release create "v$VERSION-preview" \
-  "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.dmg" \
-  "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.zip" \
-  "release/publish-$VERSION-preview/SHA256SUMS" \
-  --target main \
-  --title "$VERSION preview" \
-  --notes-file "release/publish-$VERSION-preview/RELEASE-NOTES.md" \
-  --latest
-```
-
-发布后在 GitHub Release 页面检查三个资产都存在，且 tag 指向本次 release commit。
-
-## 9. 发布后验证
-
-```sh
-# 1) 清单能从 main 读到
-curl -fsSL https://raw.githubusercontent.com/caigg188/batteryharbor/main/updates/preview.json
-
-# 2) 下载 ZIP 后 SHA-256 与清单一致
-curl -L -o /tmp/BatteryHarbor.zip \
-  "https://github.com/caigg188/batteryharbor/releases/download/v$VERSION-preview/BatteryHarbor-$VERSION-preview.zip"
-shasum -a 256 /tmp/BatteryHarbor.zip
-
-# 3) DMG 的 Homebrew 校验和与 cask 一致
-shasum -a 256 "release/publish-$VERSION-preview/BatteryHarbor-$VERSION-preview.dmg"
-
-# 4) 旧版 → 新版真机演练（至少一次）
-#    0.9.2 用户打开应用 → 检查 → 下载 → 安装 → 重启 → 确认输入监控仍在
-```
-
-## 10. 本机安装（维护者自用）
-
-```sh
-osascript -e 'tell application "BatteryHarbor" to quit' || true
-mv /Applications/BatteryHarbor.app \
-  "$HOME/Library/Application Support/BatteryHarbor/Backups/BatteryHarbor-OLD-$(date +%Y%m%d-%H%M%S).app"
-ditto --noextattr --norsrc build.noindex/BatteryHarbor.app /Applications/BatteryHarbor.app
-xattr -dr com.apple.quarantine /Applications/BatteryHarbor.app
-open /Applications/BatteryHarbor.app
-/Applications/BatteryHarbor.app/Contents/MacOS/BatteryHarbor --diagnose-permissions
-```
-
-## 11. 每次发版必须检查的文件
-
-| 文件 | 必须更新 |
-| --- | --- |
-| `updates/preview.json` | `version`, `build`, `download.url`, `download.size`, `download.sha256`, `publishedAt` |
-| `updates/preview.json.sig` | 必须由 `scripts/sign_update_manifest.swift` 重新生成 |
-| `Casks/batteryharbor.rb` | `version`, `sha256` |
-| `README.md` / `README.en.md` | 顶部版本、当前 DMG 文件名 |
-| `package-swift.sh` / 源码 fallback | 版本与 build 默认值 |
-| `release/publish-<version>-preview/` | DMG、ZIP、SHA256SUMS、RELEASE-NOTES.md |
-
-## 12. 通道规则
-
-- 当前预览版只从 `updates/preview.json` 更新；不要为了发 preview 去改 `updates/stable.json`。
-- 只有发布 stable 正式版时才更新 `updates/stable.json`，并保持 stable 的 build 单调递增。
-- 不要删除或复用旧 tag；旧版本通过旧 tag 的资产回滚。
+- 核对 GitHub Release 的标签与提交、三个资产、Latest 状态和 `main`。从公开地址读回更新清单及签名，校验 Ed25519、构建号、下载地址、大小和 SHA-256。
+- 核对 cask 的 DMG URL 和哈希。旧标签和资产保留为回退点。
+- 从旧版本检查更新，核对可更新、安装重启与权限状态。用本机维护者安装验证时先退出应用并在已核对的外置盘保留当前包备份。启动后读回版本、构建号和签名。
+- 官网的定时同步读取已公开的 GitHub Release。需要立即同步时核对官网仓库的发布授权和当前部署。

@@ -68,7 +68,7 @@ def main() -> int:
         notes["title"] = args.notes_title
     if args.note:
         notes["highlights"] = args.note
-    if notes and "url" not in notes:
+    if notes:
         notes["url"] = f"https://github.com/caigg188/batteryharbor/releases/tag/{tag}"
 
     manifest.update({

@@ -4,9 +4,9 @@
 
 ## GitHub Actions
 
-[macOS Release Candidate](<../.github/workflows/release-candidate.yml>) 只接受手动运行，且打包 job 只在 `main` 分支执行。它和 [macOS CI](<../.github/workflows/macos-ci.yml>) 都使用 `macos-26`（Apple Silicon，`arm64`）和 Xcode 26.0.1。应用声明最低运行系统为 macOS 14；源码构建需要 Xcode 26+（macOS 26 SDK 或更新）及其支持的 macOS。CI 检查部署目标，**不证明应用能在 macOS 14 等旧系统上运行，也未验证 Intel**。
+[macOS Release Candidate](<../.github/workflows/release-candidate.yml>) 由维护者手动触发，在 `main` 分支的 `macos-26`（Apple Silicon）runner 构建 universal DMG。常规 [macOS CI](<../.github/workflows/macos-ci.yml>) 分别检查 macOS 26 arm64、macOS 15 arm64 和 macOS 26 Intel。构建需要 Xcode 26+，两个切片的部署目标均为 macOS 14.0。macOS 14 的验证范围是部署目标和弱链接检查。
 
-工作流先执行默认 Swift 测试和无需挂载磁盘镜像的候选测试，通过后才打包，把候选输出放在 `$RUNNER_TEMP/batteryharbor-candidates`。重新核对校验和后，只将 DMG 和 `SHA256SUMS` 保存为 Actions artifact。可在成功运行的 **Artifacts** 下找到 `BatteryHarbor-macos-arm64-candidate-<commit SHA>-attempt<次序>`，工作流设置保留 14 天。该工作流仅有 `contents: read` 仓库权限，不使用发布 secrets，不会创建 Git tag 或 GitHub Release。
+工作流在 Swift 和 Python 测试通过后打包，在 `$RUNNER_TEMP/batteryharbor-candidates` 核对校验和，再保存 DMG 和 `SHA256SUMS`。在成功运行的 **Artifacts** 下可找到 `BatteryHarbor-macos-universal-candidate-<commit SHA>-attempt<次序>`，保留 14 天。该工作流仅有 `contents: read` 权限。
 
 ## 本地打包
 
@@ -18,7 +18,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 RELEASE_OUTPUT_DIR=/absolute/output ./package-swi
 
 - 不设置 `RELEASE_OUTPUT_DIR` 时，最终输出默认为仓库下的 `release`。
 - 临时 staging 默认使用 `release.noindex`，每次使用独立的构建及挂载目录。临时磁盘镜像放在 `$TMPDIR`，也可用 `RELEASE_IMAGE_TMPDIR` 显式指定；两者都不改变最终输出位置。受限沙箱若无法创建或挂载镜像，可改用 Actions 运行候选流程。
-- `RELEASE=1` 只允许 ad hoc（临时）签名，不读取钥匙串或 Apple 凭据，不公证、不打 tag、不创建 Release。
+- `RELEASE=1` 默认用 ad hoc 签名，指定 `RELEASE_SIGN_IDENTITY="BatteryHarbor Self-Signed"` 可用本机固定自签名证书。此模式只在本地构建、打包和验证。
 
 校验前不会出现最终候选目录。验证成功后在输出目录原子新增：
 
@@ -47,4 +47,4 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/release -v
 
 ## 正式分发另行审批
 
-正式分发须单独审批：使用 Developer ID Application 签名并启用 Hardened Runtime，完成公证与装订（staple），按最终文件字节重新生成校验和，再执行正式发布。不得把临时签名的候选 DMG 或其校验清单直接用于正式分发。
+正式分发按 [RELEASE.md](RELEASE.md) 单独授权并发布。当前 GitHub 稳定版使用固定自签名证书，首次打开经 macOS 安全设置确认。Developer ID 和 Apple 公证属于单独的签名迁移流程。

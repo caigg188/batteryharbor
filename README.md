@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.4** · 菜单栏应用，不常驻 Dock。本版新增 iPhone、iPad 和 Apple Watch 电量显示，并改进了外设续航预估与电量界面。协议与界面仍在持续完善，欢迎带着实测数据提 issue。
+> **0.9.5** 为已连接的蓝牙耳机补读 macOS 配件电量，倍思 Bowie MC2 已通过真机复测。菜单栏图标新增低电量提示，macOS 26 及以上的主窗口、设置和菜单栏面板采用原生液态玻璃，并改善了壁纸上的文字对比度。
 
 三条硬约束，写进代码也写进 review：
 
@@ -53,7 +53,7 @@
 **电量**
 
 - **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 与报告描述符匹配协议，只发只读查询。
-- **蓝牙外设与 Apple 耳机**：一般蓝牙配件通过 BLE Battery Service（`0x180F / 0x2A19`）读取电量。AirPods 和支持的 Beats 耳机还能结合 macOS 系统读数与已配对耳机的邻近广播，分别显示左耳、右耳和充电盒的电量及充电状态。广播读数在 15 分钟内视为当前值，之后最多保留 7 天并标注「上次读数」。
+- **蓝牙外设与耳机**：蓝牙配件可通过 BLE Battery Service（`0x180F / 0x2A19`）报告电量。已连接的耳机缺少常规读数时，可从 macOS 配件电量读取一个百分比。AirPods 和支持的 Beats 耳机结合 macOS 读数与已配对设备的邻近广播，显示左耳、右耳和充电盒电量及充电状态。广播读数在 15 分钟内视为当前值，之后最多保留 7 天并标注「上次读数」。
 - **iPhone、iPad 与 Apple Watch**：本机已知的 iPhone 和 iPad 可在附近通过蓝牙读取电量。应用内置的 libimobiledevice 可通过 USB 或已配对的 Wi-Fi 连接读取电量与充电状态。Apple Watch 通过配对的 iPhone 读取，设备行会标明来源。两条路径自动启用。首次 USB 连接时在设备上确认「信任」。失联后的读数最多保留 24 小时。
 - **剩余续航预估** — 蓝牙和 2.4G 外设共用同一套续航估算。支持的设备优先显示硬件报告的时间。新连接的常见外设先显示同类参考范围，再用本机实际放电记录校准。菜单栏、设备列表和卡片同步显示结果。
 - **系统电量映射**：每台 2.4G 设备行尾一枚状态徽标，右键菜单切换，把读数发布到 macOS 配件电源列表。
@@ -156,7 +156,7 @@ HARBOR WATCH 小条和电量条内的充电柔光由 Core Animation 合成。窗
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-*.dmg`（当前正式版是 `BatteryHarbor-0.9.4.dmg`），拖进 Applications。正式版用**固定自签名证书签名、未公证**，第一次打开会被 macOS 拦下，[按下一节做一次](#打不开提示无法验证开发者怎么办)即可。签名身份固定，以后升级不会再丢权限。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-0.9.5.dmg`，拖进 Applications。正式版用**固定自签名证书签名，未公证**。首次打开时可按[下节的步骤](#打不开提示无法验证开发者怎么办)允许本次启动。签名身份固定，升级可保留输入监控授权。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 
@@ -279,9 +279,9 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 ## 真机测试
 
-**13 组实测、10 台设备**——每台的 VID:PID、读到的数值、条件，以及哪些协议族还从没上过真机，都在 [兼容性与真机实测](docs/COMPATIBILITY.md)。
+**14 组实测、11 台设备**，包括设备型号、适用的 VID:PID、测试条件和读数。[兼容性与真机实测](docs/COMPATIBILITY.md)
 
-已上过真机的：Logitech PRO X Wireless / G304 / MX Master 3S、ATK A9 Pro、VGN S99、Keychron K3 Max、PMO80、MCHOSE K87 V3、小米蓝牙语音遥控器，以及 VX2457-2K-PRO 显示器（DDC 亮度与音量）。
+实测设备包括 Logitech PRO X Wireless / G304 / MX Master 3S、ATK A9 Pro、VGN S99、Keychron K3 Max、PMO80、MCHOSE K87 V3、小米蓝牙语音遥控器、倍思 Bowie MC2，以及 VX2457-2K-PRO 显示器（DDC 亮度与音量）。
 
 **没列出的型号都没有实机验证**——代码支持不等于能用。你的设备不在里面也没关系：[提一份实测](https://github.com/caigg188/batteryharbor/issues/new?template=device-test.yml)，10 分钟，不需要写代码；读不到的结果同样有用，它能让下一个人不用再试一遍。
 
