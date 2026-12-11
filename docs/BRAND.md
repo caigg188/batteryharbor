@@ -155,7 +155,7 @@ BatteryHarbor 的视觉语言：**电池是一座港湾，每个设备都有自�
   `scaledToFill`、模糊、暗度和品牌色渐变。
 - 页头可读性：有壁纸时在标题区叠一层 148pt 的柔光（浅色背景白色 0.42 / 深色背景黑色 0.42），
   保证任何图片下标题都有对比度。
-- 动效统一在 `HarborMotion`，以 macOS 的 0.25s 为基准：`value` 0.25s（主题、壁纸、布局、分组等值变化）、`hover` 0.16s（悬停）、`selection` 0.26 spring（选中、开关、段控、列表重排）、`page` 0.30 spring（页面切换）。侧栏选中块用 `matchedGeometryEffect` 滑动，电量数字用 `contentTransition(.numericText())`，圆环有自己的弹簧。
+- `HarborMotion` 统一主题、壁纸、布局等值变化（0.25s）、悬停（0.16s）和段控选中、列表重排（0.26s 弹簧）。侧栏高亮在目标行就地展开。切换主页面时，新页以完整不透明度从下方 5pt 归位。两处动效均为 0.16s，开启「减少动态效果」时直接就位。电量数字用 `contentTransition(.numericText())`，圆环有自己的弹簧。
 - 颜色：`harborAmber = #FF9801`（数字 / 环 / 进度），`harborAmberText = #C46A00`（浅色面上的小号警告文字，深色模式 #FFB340）；红色 / 绿色不变。
 
 ## 布局

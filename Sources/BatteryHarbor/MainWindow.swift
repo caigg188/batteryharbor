@@ -81,6 +81,7 @@ private struct HarborMainPage: View {
     let store: DeviceStore
     let appearance: AppearanceStore
     @ObservedObject var router: AppRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum ScrollAnchor { case top }
     private let horizontalInset: CGFloat = 26
@@ -95,21 +96,23 @@ private struct HarborMainPage: View {
                         Color.clear.frame(height: 0).id(ScrollAnchor.top)
                             .accessibilityHidden(true)
                         page(for: route, width: viewport.size.width - horizontalInset * 2)
+                            .transaction(value: route) {
+                                // A group switch replaces the device list's contents in place.
+                                $0.animation = nil
+                                $0.disablesAnimations = true
+                            }
                             .padding(.horizontal, horizontalInset)
                             .padding(.top, 18)
                             .padding(.bottom, 28)
+                            .id(route.section)
+                            .transition(.asymmetric(insertion: .offset(y: 5), removal: .identity))
                     }
+                    .animation(reduceMotion ? nil : HarborMotion.navigation, value: route.section)
                 }
                 .onChange(of: route.section) { _, _ in
-                    scroll.scrollTo(ScrollAnchor.top, anchor: .top)
+                    withAnimation(nil) { scroll.scrollTo(ScrollAnchor.top, anchor: .top) }
                 }
             }
-        }
-        .transaction(value: route) {
-            // Changing groups replaces the list's contents in the same view. A route
-            // change should skip the list's own reorder animation as well.
-            $0.animation = nil
-            $0.disablesAnimations = true
         }
     }
 
@@ -156,7 +159,6 @@ struct HarborSidebar: View {
     @ObservedObject private var updates = UpdateStore.shared
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var navSelection
     @State private var hovered: String?
     @Environment(\.harborOffscreen) private var offscreen
     @Environment(\.harborOnBackdrop) private var onBackdrop
@@ -174,7 +176,6 @@ struct HarborSidebar: View {
                 .padding(.bottom, 26)
 
             navigation
-                .animation(reduceMotion ? nil : HarborMotion.selection, value: router.route)
 
             Spacer(minLength: 22)
             statusCard
@@ -321,17 +322,20 @@ struct HarborSidebar: View {
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background {
+                if !selected && hovered == id {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(HarborColor.ink.opacity(0.055))
+                }
+            }
+            .background {
                 ZStack {
                     if selected {
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(appearance.palette.selectionFill(for: scheme))
-                            .shadow(color: appearance.palette.accent.opacity(0.32), radius: 7, y: 3)
-                            .matchedGeometryEffect(id: "nav-selection", in: navSelection)
-                    } else if hovered == id {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(HarborColor.ink.opacity(0.055))
+                            .transition(.asymmetric(insertion: .scale(scale: 0.94), removal: .identity))
                     }
                 }
+                .animation(reduceMotion ? nil : HarborMotion.navigation, value: selected)
             }
             .contentShape(Rectangle())
         }

@@ -262,15 +262,14 @@ struct HarborDDCSlider: View {
 /// value changes land there; hover has to be quicker than the rest, and selection moves
 /// keep a short spring so they still feel physical.
 ///
-/// There is deliberately no "page transition" token. Switching sections is navigation:
-/// the sidebar pill carries the movement, the page itself arrives at once. Anything
-/// applied to the whole page — a fade, a rise, a lens blur — has to composite two
-/// material-heavy pages at the same time, which is what made the old swap flicker.
+/// Navigation settles the selected row and the incoming page together. A full-opacity
+/// entrance lets the shared scroll view replace the outgoing content immediately.
 enum HarborMotion {
     static let hover = Animation.easeOut(duration: 0.16)
     static let value = Animation.easeInOut(duration: 0.25)
     static let selection = Animation.spring(response: 0.26, dampingFraction: 0.90)
     static let list = Animation.spring(response: 0.26, dampingFraction: 0.90)
+    static let navigation = Animation.easeOut(duration: 0.16)
 }
 
 // MARK: - Aurora
