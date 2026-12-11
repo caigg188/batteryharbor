@@ -8,7 +8,7 @@ import BatteryHarborCore
 /// case), and it is the only source that reports per-component charging.
 @MainActor
 final class AppleBatteryScanner: ObservableObject {
-    struct Snapshot {
+    struct Snapshot: Sendable {
         var devices: [UIDevice]
         /// Normalised name → display name for paired Apple audio devices. The monitor only
         /// accepts advertisements whose name is in this set, so a neighbour's AirPods are
@@ -148,17 +148,23 @@ final class AppleBatteryScanner: ObservableObject {
         let attempt = generation
         let started = Date()
         Task.detached(priority: .utility) {
-            let data = Self.profilerData()
+            let snapshot = Self.parseSnapshot(Self.profilerData(), at: started,
+                                              readAccessoryBatteries: SystemAccessoryBattery.read)
             await MainActor.run {
                 self.inFlight = false
                 guard self.generation == attempt else {
                     if self.timer != nil { self.refresh() }
                     return
                 }
-                let snapshot = Self.parseSnapshot(data, at: started)
-                // A failed profiler read must not wipe the last good snapshot. The next
-                // timer tick retries; the BLE advertisement cache stays valid meanwhile.
-                guard let known = snapshot.knownNames else { return }
+                // Keep the last good profiler/advertisement data on failure. A fallback
+                // level needs a connected profiler entry from the same refresh.
+                guard let known = snapshot.knownNames else {
+                    if self.lastSnapshot?.devices.contains(where: \.viaAccessoryPower) == true {
+                        self.lastSnapshot?.devices.removeAll(where: \.viaAccessoryPower)
+                        self.rebuildDevices()
+                    }
+                    return
+                }
                 self.lastSnapshot = snapshot
                 self.knownBluetoothNames = known
                 self.audioNames = snapshot.audioNames
@@ -239,7 +245,7 @@ final class AppleBatteryScanner: ObservableObject {
         }
     }
 
-    private static func percent(_ raw: Any?) -> Int? {
+    private nonisolated static func percent(_ raw: Any?) -> Int? {
         guard let string = raw as? String else { return nil }
         let digits = string.filter(\.isNumber)
         guard let value = Int(digits), (0...100).contains(value) else { return nil }
@@ -248,13 +254,31 @@ final class AppleBatteryScanner: ObservableObject {
 
     // MARK: - system_profiler parsing
 
-    /// Parses the JSON into the rows this app understands. Kept separate from the scanner so
-    /// every classification and merge rule is unit-testable without Bluetooth hardware.
-    static func parseSnapshot(_ data: Data?, at stamp: Date = Date()) -> Snapshot {
+    /// Parses the profiler snapshot and requests accessory power only for a connected headset
+    /// that lacks a level. The injected reader keeps the parser usable without hardware.
+    nonisolated static func parseSnapshot(_ data: Data?, at stamp: Date = Date(),
+                                         readAccessoryBatteries: () -> [SystemAccessoryBattery] = { [] }) -> Snapshot {
         guard let data,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sections = root["SPBluetoothDataType"] as? [[String: Any]] else {
             return Snapshot(devices: [], audioNames: [:], knownNames: nil)
+        }
+        let connectedEntries = sections.flatMap { $0["device_connected"] as? [[String: Any]] ?? [] }
+        var connectedNameCounts: [String: Int] = [:]
+        for entry in connectedEntries {
+            for name in entry.keys {
+                connectedNameCounts[AppleDeviceClassifier.normalizedName(name), default: 0] += 1
+            }
+        }
+        var accessoryByName: [String: [SystemAccessoryBattery]]?
+        func accessoryPercent(for name: String, address: String?) -> Int? {
+            guard connectedNameCounts[name] == 1 else { return nil }
+            if accessoryByName == nil {
+                accessoryByName = Dictionary(grouping: readAccessoryBatteries(), by: \.name)
+            }
+            guard let matches = accessoryByName?[name], matches.count == 1,
+                  let match = matches.first, match.agreesWithAddress(address) else { return nil }
+            return match.percent
         }
         var result: [String: UIDevice] = [:]
         /// Dedupe key (kind + normalised name) → row id. `system_profiler` can briefly
@@ -320,7 +344,9 @@ final class AppleBatteryScanner: ObservableObject {
                             }
                         }
                         guard let device = makeDevice(name: name, info: info, kind: kind,
-                                                      connected: connected, at: stamp) else { continue }
+                                                      connected: connected, at: stamp, accessoryPercent: {
+                            accessoryPercent(for: normalized, address: info["device_address"] as? String)
+                        }) else { continue }
                         let dedupeKey = "\(kind.rawValue)|\(normalized)"
                         if let existingID = resultKeys[dedupeKey],
                            let existing = result[existingID] {
@@ -356,8 +382,9 @@ final class AppleBatteryScanner: ObservableObject {
         parseSnapshot(data, at: stamp).devices
     }
 
-    private static func makeDevice(name: String, info: [String: Any], kind: AppleDeviceKind,
-                                   connected: Bool, at stamp: Date) -> UIDevice? {
+    private nonisolated static func makeDevice(name: String, info: [String: Any], kind: AppleDeviceKind,
+                                              connected: Bool, at stamp: Date,
+                                              accessoryPercent: () -> Int?) -> UIDevice? {
         let address = (info["device_address"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // Personal rows keep one identity across Bluetooth, USB and Wi-Fi. The link can
         // move between transports, but the user's renames and deletions must stick.
@@ -372,8 +399,10 @@ final class AppleBatteryScanner: ObservableObject {
             let left = percent(info["device_batteryLevelLeft"])
             let right = percent(info["device_batteryLevelRight"])
             let caseLevel = percent(info["device_batteryLevelCase"])
-            let main = percent(info["device_batteryLevel"]) ?? percent(info["device_batteryLevelMain"])
+            let reportedMain = percent(info["device_batteryLevel"]) ?? percent(info["device_batteryLevelMain"])
             let components = [left, right, caseLevel].compactMap { $0 }
+            let fallback = connected && components.isEmpty && reportedMain == nil ? accessoryPercent() : nil
+            let main = reportedMain ?? fallback
             guard !components.isEmpty || main != nil else { return nil }
             let family = AirPodsFamily.fromProfiler(info, name: name)
             let headline = family == .max ? (main ?? components.max() ?? 0) : (components.min() ?? main ?? 0)
@@ -388,7 +417,8 @@ final class AppleBatteryScanner: ObservableObject {
                 updated: stamp, brightness: nil, volume: nil,
                 brightnessEnabled: false, volumeEnabled: false, scanning: false,
                 batteryDetail: parts.isEmpty ? main.map { "\($0)%" } : parts,
-                earbuds: earbuds, airPodsFamily: family, runtimeEligible: address != nil
+                earbuds: earbuds, airPodsFamily: family, runtimeEligible: address != nil && fallback == nil,
+                viaAccessoryPower: fallback != nil
             )
 
         case .phone, .tablet, .watch:
@@ -578,6 +608,7 @@ final class AppleBatteryScanner: ObservableObject {
         let rightCharging = state.right.percentage != nil ? state.right.charging : base.earbuds?.rightCharging
         let caseCharging = state.caseLevel.percentage != nil ? state.caseLevel.charging : base.earbuds?.caseCharging
         let components = [left, right, caseLevel].compactMap { $0 }
+        if base.viaAccessoryPower && (!fresh || components.isEmpty) { return base }
         if let model = state.modelName { device.airPodsFamily = AirPodsFamily.identify(model) }
         let single = state.usesSingleBattery || device.airPodsFamily == .max
         let headline = single
@@ -595,6 +626,7 @@ final class AppleBatteryScanner: ObservableObject {
         device.full = nil // Proximity advertisements report on-power bits, but no full-charge state.
         device.fresh = fresh
         device.viaAdvertisement = true
+        device.viaAccessoryPower = false
         device.updated = reading.lastSeen
         device.batteryDetail = detailText.isEmpty ? base.batteryDetail : detailText
         device.earbuds = single || components.isEmpty ? nil : EarbudLevels(
@@ -705,9 +737,9 @@ final class AppleBatteryScanner: ObservableObject {
         return known.isEmpty ? nil : known.contains(true)
     }
 
-    private static func detail(left: Int?, right: Int?, caseLevel: Int?,
-                               leftCharging: Bool? = nil, rightCharging: Bool? = nil,
-                               caseCharging: Bool? = nil) -> String {
+    private nonisolated static func detail(left: Int?, right: Int?, caseLevel: Int?,
+                                           leftCharging: Bool? = nil, rightCharging: Bool? = nil,
+                                           caseCharging: Bool? = nil) -> String {
         var parts: [String] = []
         if let left { parts.append("L \(left)%\(leftCharging == true ? "⚡" : "")") }
         if let right { parts.append("R \(right)%\(rightCharging == true ? "⚡" : "")") }

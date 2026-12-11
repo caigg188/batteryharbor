@@ -13,7 +13,7 @@ enum AppleProbeCommand {
             print("system_profiler SPBluetoothDataType failed")
             return 1
         }
-        let snapshot = AppleBatteryScanner.parseSnapshot(data)
+        let snapshot = AppleBatteryScanner.parseSnapshot(data, readAccessoryBatteries: SystemAccessoryBattery.read)
 
         print("Apple devices (system_profiler):")
         if snapshot.devices.isEmpty {

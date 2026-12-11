@@ -7,7 +7,7 @@ import BatteryHarborCore
 struct UIDevice: Identifiable, Equatable {
     enum Kind { case display, wireless, bluetooth }
 
-    let id: String
+    var id: String
     let kind: Kind
     var name: String
     var category: String
@@ -56,6 +56,7 @@ struct UIDevice: Identifiable, Equatable {
     /// True when an AirPods/Beats row was refreshed from a BLE proximity advertisement.
     /// Such a row is current even though macOS is not connected to the audio device.
     var viaAdvertisement = false
+    var viaAccessoryPower = false
 
     var linkUnconfirmed: Bool {
         if kind == .display { return scanning && !connected }
@@ -468,18 +469,33 @@ final class DeviceStore: ObservableObject {
     }
 
     private func bluetoothDevices() -> [UIDevice] {
-        var rows = Self.bleDevices(bluetoothBattery?.snapshot ?? [], state: bluetoothScanState)
+        Self.mergeBluetoothDevices(ble: Self.bleDevices(bluetoothBattery?.snapshot ?? [], state: bluetoothScanState),
+                                   system: appleBattery.devices)
+    }
+
+    static func mergeBluetoothDevices(ble: [UIDevice], system: [UIDevice]) -> [UIDevice] {
         // Personal devices are never BLE accessories. `BluetoothBattery` already filters
         // them, but this second gate keeps an old cached row from surfacing if the scanner
         // is in its permissive bootstrap state.
-        rows.removeAll { AppleDeviceClassifier.isPersonalDeviceName($0.name) }
-        // Apple devices come from system_profiler, BLE advertisements and the optional
-        // libimobiledevice bridge. They are appended even when Bluetooth is off, because
-        // the USB/Wi-Fi path still works without the radio.
-        if !appleBattery.devices.isEmpty {
-            let appleNames = Set(appleBattery.devices.map { AppleDeviceClassifier.normalizedName($0.name) })
-            rows.removeAll { appleNames.contains(AppleDeviceClassifier.normalizedName($0.name)) }
-            rows.append(contentsOf: appleBattery.devices)
+        var rows = ble.filter { !AppleDeviceClassifier.isPersonalDeviceName($0.name) }
+        let primary = system.filter { !$0.viaAccessoryPower }
+        let primaryNames = Set(primary.map { AppleDeviceClassifier.normalizedName($0.name) })
+        rows.removeAll { primaryNames.contains(AppleDeviceClassifier.normalizedName($0.name)) }
+        rows.append(contentsOf: primary)
+
+        for fallback in system where fallback.viaAccessoryPower {
+            let name = AppleDeviceClassifier.normalizedName(fallback.name)
+            guard !primaryNames.contains(name) else { continue }
+            let matches = rows.indices.filter { AppleDeviceClassifier.normalizedName(rows[$0].name) == name }
+            if let index = matches.first {
+                guard matches.count == 1, rows[index].currentBatteryPercent == nil else { continue }
+                // The existing BLE identity keeps user names and deletions across sources.
+                var replacement = fallback
+                replacement.id = rows[index].id
+                rows[index] = replacement
+            } else {
+                rows.append(fallback)
+            }
         }
         return rows
     }
@@ -500,7 +516,7 @@ final class DeviceStore: ObservableObject {
         return devices.compactMap { device in
             guard deleted[device.id] == nil else { return nil }
             var copy = device
-            if let runtimeStore, device.kind != .display {
+            if let runtimeStore, device.kind != .display, !device.viaAccessoryPower {
                 let source: BatteryRuntimeStore.Source = device.kind == .wireless ? .receiver
                     : device.id.hasPrefix("apple:") ? .apple : .ble
                 copy.runtime = runtimeStore.result(for: device, source: source)
