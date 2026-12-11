@@ -61,6 +61,11 @@ struct MainWindowView: View {
             }
         }
         .background(HarborColor.canvas)
+        .harborWallpaperTextSource(appearance.hasBackground
+            ? HarborWallpaperTextSource(sample: appearance.wallpaperSample,
+                                        fallbackBrightness: appearance.wash?.nominalLuminance ?? 0.5,
+                                        blur: appearance.backgroundBlur, dim: appearance.backgroundDim)
+            : nil)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: appearance.grouping) { _, _ in
             // Only device pages depend on the grouping; changing it from Settings keeps
@@ -186,11 +191,17 @@ struct HarborSidebar: View {
                 Rectangle()
                     .fill(.clear)
                     .glassEffect(.regular, in: Rectangle())
-                    .overlay(HarborColor.surface.opacity(scheme == .dark ? 0.20 : 0.22))
+                    .overlay {
+                        if onBackdrop {
+                            Rectangle().fill(HarborWallpaperSurface())
+                        } else {
+                            HarborColor.surface.opacity(scheme == .dark ? 0.20 : 0.22)
+                        }
+                    }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             } else if onBackdrop {
-                HarborColor.surface.opacity(scheme == .dark ? 0.30 : 0.45)
+                Rectangle().fill(HarborWallpaperSurface())
             } else if offscreen {
                 ZStack {
                     HarborColor.surface
@@ -459,13 +470,15 @@ struct HarborPageHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(HarborType.pageTitle)
-                    .foregroundStyle(HarborColor.ink)
-                Text(subtitle)
-                    .font(HarborType.pageSubtitle)
-                    .foregroundStyle(HarborColor.secondary)
+            HarborWallpaperHeading { primary, secondary in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(HarborType.pageTitle)
+                        .foregroundStyle(primary)
+                    Text(subtitle)
+                        .font(HarborType.pageSubtitle)
+                        .foregroundStyle(secondary)
+                }
             }
             Spacer(minLength: 12)
             if #available(macOS 26.0, *), surfaceMaterial == .liquidGlass {

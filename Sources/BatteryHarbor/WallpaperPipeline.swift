@@ -42,45 +42,74 @@ enum HarborImageIO {
     }
 }
 
-/// Cached sRGB measurements. The mean resolves the automatic appearance, while the
-/// individual samples keep bright or dark areas from disappearing into the text.
+/// Mean wallpaper color and a small grid for text that sits directly on the image.
 struct HarborImageSample {
     let luminance: Double
     let averageColor: NSColor
-    let colors: [UInt32]
+    let grid: HarborWallpaperGrid?
+}
 
-    static let fallback = Self(luminance: 0.5, averageColor: .black, colors: [0x000000, 0xFFFFFF])
+struct HarborWallpaperGrid: Sendable {
+    static let side = 32
+    let aspectRatio: CGFloat
+    let pixels: [UInt32]
 
-    func veilOpacity(dim: Double, dark: Bool, increasedContrast: Bool) -> Double {
-        let ink = ThemePalette.luminance(dark ? HarborColor.darkTertiary : HarborColor.lightTertiary)
-        let target = increasedContrast ? 7.0 : 4.9
-        let limit = dark ? (ink + 0.05) / target - 0.05 : (ink + 0.05) * target - 0.05
-        let veil: UInt32 = dark ? 0x000000 : 0xFFFFFF
-        let dimmed = colors.map { ThemePalette.mix($0, with: 0x000000, amount: dim) }
+    func luminances(behind text: CGRect, in canvas: CGSize, blur: Double, dim: Double) -> [Double] {
+        let width = canvas.width + 2 * blur
+        let height = canvas.height + 2 * blur
+        let imageWidth = max(width, height * aspectRatio)
+        let imageHeight = max(height, width / aspectRatio)
+        // Match the background's centered, aspect-fill crop and blur overscan.
+        let image = CGRect(x: (canvas.width - imageWidth) / 2, y: (canvas.height - imageHeight) / 2,
+                           width: imageWidth, height: imageHeight)
+        let area = text.insetBy(dx: -blur, dy: -blur).intersection(CGRect(origin: .zero, size: canvas))
+        guard !area.isEmpty else { return [] }
 
-        func hasContrast(_ opacity: Double) -> Bool {
-            dimmed.allSatisfy { color in
-                let luminance = ThemePalette.luminance(ThemePalette.mix(color, with: veil, amount: opacity))
-                return dark ? luminance <= limit : luminance >= limit
+        let side = Self.side
+        func index(_ offset: CGFloat, in extent: CGFloat) -> Int {
+            min(side - 1, max(0, Int(offset / extent * CGFloat(side))))
+        }
+        let columns = index(area.minX - image.minX, in: image.width)...index(area.maxX - image.minX, in: image.width)
+        let rows = index(area.minY - image.minY, in: image.height)...index(area.maxY - image.minY, in: image.height)
+        return rows.flatMap { row in
+            columns.map { column in
+                let pixel = pixels[row * side + column]
+                return ThemePalette.luminance(ThemePalette.mix(pixel, with: 0, amount: dim))
             }
         }
-
-        guard !hasContrast(0) else { return 0 }
-        var low = 0.0
-        var high = 1.0
-        for _ in 0..<8 {
-            let opacity = (low + high) / 2
-            if hasContrast(opacity) { high = opacity } else { low = opacity }
-        }
-        // Leave room for detail averaged out by sampling and for display rounding.
-        return min(1, high + 0.025)
     }
 }
 
-/// Encoded brightness and color samples on a small grid from the downsampled image.
+struct HarborWallpaperInk: Equatable, Sendable {
+    let primary: UInt32
+    let secondary: UInt32
+
+    init(luminances: [Double], minimumContrast: Double) {
+        let darkest = luminances.min() ?? 0
+        let brightest = luminances.max() ?? darkest
+        let blackContrast = (darkest + 0.05) / 0.05
+        let whiteContrast = 1.05 / (brightest + 0.05)
+        let useWhite: Bool
+        if max(blackContrast, whiteContrast) >= minimumContrast {
+            useWhite = whiteContrast > blackContrast
+        } else {
+            // Mixed highlights and shadows can span both tones under one label.
+            let average = luminances.reduce(0, +) / Double(max(1, luminances.count))
+            useWhite = 1.05 / (average + 0.05) > (average + 0.05) / 0.05
+        }
+        primary = useWhite ? 0xFFFFFF : 0x000000
+        let gray: UInt32 = useWhite ? 0xD9DDE5 : 0x33363E
+        let grayLuminance = ThemePalette.luminance(gray)
+        let grayContrast = useWhite ? (grayLuminance + 0.05) / (brightest + 0.05)
+                                    : (darkest + 0.05) / (grayLuminance + 0.05)
+        secondary = grayContrast >= minimumContrast ? gray : primary
+    }
+}
+
+/// Encoded brightness and average color from a small grid.
 enum HarborLuminance {
     static func sample(_ image: CGImage) -> HarborImageSample {
-        let side = 16
+        let side = HarborWallpaperGrid.side
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let info = CGImageAlphaInfo.premultipliedLast.rawValue
@@ -96,11 +125,8 @@ enum HarborLuminance {
             var red = 0.0
             var green = 0.0
             var blue = 0.0
-            var colors: [UInt32] = []
-            colors.reserveCapacity(side * side)
             for index in 0..<(side * side) {
                 let offset = index * 4
-                colors.append(UInt32(bytes[offset]) << 16 | UInt32(bytes[offset + 1]) << 8 | UInt32(bytes[offset + 2]))
                 let r = Double(bytes[offset]) / 255
                 let g = Double(bytes[offset + 1]) / 255
                 let b = Double(bytes[offset + 2]) / 255
@@ -110,14 +136,22 @@ enum HarborLuminance {
                 blue += b
             }
             let count = Double(side * side)
+            let mean = (red: red / count, green: green / count, blue: blue / count)
+            // The renderer fills transparent pixels with the same average color.
+            let colors = (0..<(side * side)).map { index -> UInt32 in
+                let offset = index * 4
+                let uncovered = Double(255 - bytes[offset + 3])
+                let r = UInt32(min(255, (Double(bytes[offset]) + uncovered * mean.red).rounded()))
+                let g = UInt32(min(255, (Double(bytes[offset + 1]) + uncovered * mean.green).rounded()))
+                let b = UInt32(min(255, (Double(bytes[offset + 2]) + uncovered * mean.blue).rounded()))
+                return r << 16 | g << 8 | b
+            }
             return HarborImageSample(luminance: total / count,
-                                     averageColor: NSColor(srgbRed: red / count,
-                                                           green: green / count,
-                                                           blue: blue / count,
-                                                           alpha: 1),
-                                     colors: colors)
+                                     averageColor: NSColor(srgbRed: mean.red, green: mean.green, blue: mean.blue, alpha: 1),
+                                     grid: HarborWallpaperGrid(aspectRatio: CGFloat(image.width) / CGFloat(image.height),
+                                                               pixels: colors))
         }
-        return sample ?? .fallback
+        return sample ?? HarborImageSample(luminance: 0.5, averageColor: .black, grid: nil)
     }
 }
 

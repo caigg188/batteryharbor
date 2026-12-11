@@ -1,5 +1,7 @@
+import AppKit
 import XCTest
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
 @testable import BatteryHarbor
 
@@ -134,28 +136,105 @@ final class WallpaperPipelineTests: XCTestCase {
         XCTAssertEqual(pinnedDark.mainWindowColorScheme, .dark)
     }
 
-    func testWallpaperVeilProtectsMutedTextOverHighlightsAndShadows() {
-        let sample = HarborImageSample(luminance: 0.45, averageColor: .gray,
-                                      colors: [0x000000, 0xFCEACA, 0x123B80, 0xFFFFFF])
-        for dark in [false, true] {
-            let text = dark ? HarborColor.darkTertiary : HarborColor.lightTertiary
-            let veil: UInt32 = dark ? 0x000000 : 0xFFFFFF
-            for increasedContrast in [false, true] {
-                let opacity = sample.veilOpacity(dim: 0.3, dark: dark, increasedContrast: increasedContrast)
-                for pixel in sample.colors {
-                    let dimmed = ThemePalette.mix(pixel, with: 0x000000, amount: 0.3)
-                    let surface = ThemePalette.mix(dimmed, with: veil, amount: opacity)
-                    XCTAssertGreaterThanOrEqual(ThemePalette.contrast(text, surface),
-                                                increasedContrast ? 7 : 4.5)
-                }
+    func testHeadingInkFollowsTheVisibleCropAndUserDimming() {
+        let side = HarborWallpaperGrid.side
+        let pixels = (0..<(side * side)).map { index -> UInt32 in
+            switch index % side {
+            case 0..<(side / 4): return 0xFFFFFF
+            case (side / 4)..<(side / 2): return 0xB0B0B0
+            default: return 0x152538
             }
+        }
+        let grid = HarborWallpaperGrid(aspectRatio: 2, pixels: pixels)
+        let canvas = CGSize(width: 400, height: 400)
+        let left = CGRect(x: 20, y: 18, width: 80, height: 35)
+        let right = left.offsetBy(dx: 220, dy: 0)
+        let clearLeft = grid.luminances(behind: left, in: canvas, blur: 0, dim: 0)
+        XCTAssertEqual(clearLeft.first, ThemePalette.luminance(0xB0B0B0))
+        XCTAssertEqual(HarborWallpaperInk(luminances: clearLeft, minimumContrast: 4.5).primary, 0x000000)
+
+        let clearRight = grid.luminances(behind: right, in: canvas, blur: 0, dim: 0)
+        XCTAssertEqual(HarborWallpaperInk(luminances: clearRight, minimumContrast: 4.5).primary, 0xFFFFFF)
+        let dimmedLeft = grid.luminances(behind: left, in: canvas, blur: 0, dim: 0.65)
+        XCTAssertEqual(HarborWallpaperInk(luminances: dimmedLeft, minimumContrast: 4.5).primary, 0xFFFFFF)
+    }
+
+    func testHeadingUsesMutedInkOnlyWhenItHasContrast() {
+        let dark = HarborWallpaperInk(luminances: [0.02, 0.04], minimumContrast: 4.5)
+        XCTAssertEqual(dark.primary, 0xFFFFFF)
+        XCTAssertEqual(dark.secondary, 0xD9DDE5)
+        let light = HarborWallpaperInk(luminances: [0.70, 0.85], minimumContrast: 4.5)
+        XCTAssertEqual(light.primary, 0x000000)
+        XCTAssertEqual(light.secondary, 0x33363E)
+        let midtone = HarborWallpaperInk(luminances: [0.14, 0.15], minimumContrast: 4.5)
+        XCTAssertEqual(midtone.secondary, midtone.primary)
+    }
+
+    @MainActor
+    func testWallpaperAppliesOnlyTheSelectedDimmingInEitherAppearance() throws {
+        let light = try renderWallpaper(scheme: .light, blur: 0, dim: 0)
+        let dark = try renderWallpaper(scheme: .dark, blur: 0, dim: 0)
+        let dimmedLight = try renderWallpaper(scheme: .light, blur: 0, dim: 0.5)
+        let dimmedDark = try renderWallpaper(scheme: .dark, blur: 0, dim: 0.5)
+
+        XCTAssertEqual(try brightness(at: 10, in: light), 0, accuracy: 0.02)
+        XCTAssertEqual(try brightness(at: 48, in: dark), 1, accuracy: 0.02)
+        for point in [10, 48] {
+            XCTAssertEqual(try brightness(at: point, in: light), try brightness(at: point, in: dark),
+                           accuracy: 0.02)
+            XCTAssertEqual(try brightness(at: point, in: dimmedLight), try brightness(at: point, in: dimmedDark),
+                           accuracy: 0.02)
+        }
+        XCTAssertLessThan(try brightness(at: 48, in: dimmedLight), 0.8)
+        XCTAssertGreaterThan(try brightness(at: 48, in: dimmedLight), 0.4)
+    }
+
+    @MainActor
+    func testWallpaperBlurSoftensAnEdgeAndZeroKeepsItSharp() throws {
+        let clear = try renderWallpaper(scheme: .light, blur: 0, dim: 0)
+        let blurred = try renderWallpaper(scheme: .light, blur: 12, dim: 0)
+        XCTAssertEqual(try brightness(at: 28, in: clear), 0, accuracy: 0.02)
+        XCTAssertGreaterThan(try brightness(at: 28, in: blurred), 0.12)
+    }
+
+    @MainActor
+    func testWallpaperSurfacesProtectMutedTextOverOppositeTones() throws {
+        for (scheme, background, text) in [(ColorScheme.light, Color.black, HarborColor.lightTertiary),
+                                           (.dark, .white, HarborColor.darkTertiary)] {
+            let renderer = ImageRenderer(content: Rectangle().fill(HarborWallpaperSurface())
+                .background(background)
+                .frame(width: 64, height: 48)
+                .environment(\.colorScheme, scheme))
+            let fill = HarborLuminance.sample(try XCTUnwrap(renderer.cgImage)).averageColor
+            let red = UInt32((fill.redComponent * 255).rounded())
+            let green = UInt32((fill.greenComponent * 255).rounded())
+            let blue = UInt32((fill.blueComponent * 255).rounded())
+            let fillHex = red << 16 | green << 8 | blue
+            XCTAssertGreaterThanOrEqual(ThemePalette.contrast(text, fillHex), 4.5)
         }
     }
 
-    func testLegibleWallpaperNeedsNoExtraVeil() {
-        let light = HarborImageSample(luminance: 0.9, averageColor: .white, colors: [0xF5EBD2])
-        let dark = HarborImageSample(luminance: 0.1, averageColor: .black, colors: [0x051624])
-        XCTAssertEqual(light.veilOpacity(dim: 0, dark: false, increasedContrast: false), 0)
-        XCTAssertEqual(dark.veilOpacity(dim: 0.3, dark: true, increasedContrast: false), 0)
+    @MainActor
+    private func renderWallpaper(scheme: ColorScheme, blur: Double, dim: Double) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 32, y: 0, width: 32, height: 48))
+        let source = try XCTUnwrap(context.makeImage())
+        let image = NSImage(cgImage: source, size: NSSize(width: 64, height: 48))
+        let renderer = ImageRenderer(content: HarborWallpaperBackdrop(image: image, wash: nil,
+                                                                       sample: HarborLuminance.sample(source),
+                                                                       blur: blur, dim: dim)
+            .frame(width: 64, height: 48)
+            .environment(\.colorScheme, scheme))
+        return try XCTUnwrap(renderer.cgImage)
+    }
+
+    private func brightness(at x: Int, in image: CGImage) throws -> Double {
+        let area = try XCTUnwrap(image.cropping(to: CGRect(x: CGFloat(x), y: 20, width: 2, height: 8)))
+        return HarborLuminance.sample(area).luminance
     }
 }

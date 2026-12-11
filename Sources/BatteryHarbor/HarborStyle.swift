@@ -261,7 +261,7 @@ struct HarborAurora: View {
     }
 }
 
-/// The same wallpaper treatment sits behind every main-window surface and its preview.
+/// The wallpaper and its previews share the user's blur and dim settings.
 struct HarborWallpaperBackdrop: View {
     let image: NSImage?
     let wash: BackgroundWash?
@@ -269,13 +269,8 @@ struct HarborWallpaperBackdrop: View {
     let blur: Double
     let dim: Double
     var miniature = false
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let dark = scheme == .dark
-        let opacity = (sample ?? .fallback).veilOpacity(dim: dim, dark: dark,
-                                                        increasedContrast: contrast == .increased)
         GeometryReader { geo in
             let width = geo.size.width + blur * 2
             let height = geo.size.height + blur * 2
@@ -294,8 +289,7 @@ struct HarborWallpaperBackdrop: View {
         }
         .clipped()
         .background(sample.map { Color(nsColor: $0.averageColor) } ?? wash?.fallbackColor ?? HarborColor.canvas)
-        .overlay(Color.black.opacity(dark ? dim + (1 - dim) * opacity : dim))
-        .overlay(Color.white.opacity(dark ? 0 : opacity))
+        .overlay(Color.black.opacity(dim))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -331,6 +325,90 @@ extension EnvironmentValues {
     }
 }
 
+/// Foreground surfaces provide contrast where they hold content, leaving the wallpaper in
+/// the gaps drawn at the user's chosen brightness and blur.
+struct HarborWallpaperSurface: ShapeStyle {
+    var base = HarborColor.surface
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        if environment.harborSurfaceMaterial == .solid || environment.colorSchemeContrast == .increased {
+            return base
+        }
+        return base.opacity(environment.colorScheme == .dark ? 0.86 : 0.76)
+    }
+}
+
+struct HarborWallpaperTextSource {
+    let sample: HarborImageSample?
+    let fallbackBrightness: Double
+    let blur: Double
+    let dim: Double
+}
+
+private enum HarborWallpaperSpace { case canvas }
+
+private struct HarborWallpaperTextSourceKey: EnvironmentKey {
+    static let defaultValue: HarborWallpaperTextSource? = nil
+}
+
+private extension EnvironmentValues {
+    var harborWallpaperTextSource: HarborWallpaperTextSource? {
+        get { self[HarborWallpaperTextSourceKey.self] }
+        set { self[HarborWallpaperTextSourceKey.self] = newValue }
+    }
+}
+
+extension View {
+    func harborWallpaperTextSource(_ source: HarborWallpaperTextSource?) -> some View {
+        environment(\.harborWallpaperTextSource, source)
+            .coordinateSpace(.named(HarborWallpaperSpace.canvas))
+    }
+}
+
+private struct HarborHeadingPlacement: Equatable, Sendable {
+    let frame: CGRect
+    let canvas: CGSize
+}
+
+/// Labels directly over wallpaper choose ink from the pixels under their own heading.
+struct HarborWallpaperHeading<Content: View>: View {
+    @Environment(\.harborWallpaperTextSource) private var source
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var placement: HarborHeadingPlacement?
+    @ViewBuilder var content: (_ primary: Color, _ secondary: Color) -> Content
+
+    var body: some View {
+        if let source {
+            let ink = headingInk(from: source)
+            content(Color(hex: ink.primary), Color(hex: ink.secondary))
+                .onGeometryChange(for: HarborHeadingPlacement?.self) { geometry in
+                    let space = NamedCoordinateSpace.named(HarborWallpaperSpace.canvas)
+                    guard let bounds = geometry.bounds(of: space), !bounds.isEmpty else { return nil }
+                    // A few points of scroll movement within the same sample don't need a redraw.
+                    let frame = geometry.frame(in: space)
+                    let origin = CGPoint(x: (frame.minX / 4).rounded() * 4, y: (frame.minY / 4).rounded() * 4)
+                    return HarborHeadingPlacement(frame: CGRect(origin: origin, size: frame.size), canvas: bounds.size)
+                } action: { placement = $0 }
+        } else {
+            content(HarborColor.ink, HarborColor.secondary)
+        }
+    }
+
+    private func headingInk(from source: HarborWallpaperTextSource) -> HarborWallpaperInk {
+        var luminances: [Double] = []
+        if let placement, let grid = source.sample?.grid {
+            luminances = grid.luminances(behind: placement.frame, in: placement.canvas,
+                                         blur: source.blur, dim: source.dim)
+        }
+        if luminances.isEmpty {
+            let brightness = (source.sample?.luminance ?? source.fallbackBrightness) * (1 - source.dim)
+            let gray = UInt32((brightness * 255).rounded()) * 0x010101
+            luminances = [ThemePalette.luminance(gray)]
+        }
+        return HarborWallpaperInk(luminances: luminances, minimumContrast: contrast == .increased ? 7 : 4.5)
+    }
+}
+
 /// The data layer uses a denser material with a quiet border so values remain readable.
 struct HarborPaper: ViewModifier {
     var radius: CGFloat = 16
@@ -352,7 +430,7 @@ struct HarborPaper: ViewModifier {
                     if reduceTransparency || surfaceMaterial == .solid {
                         shape.fill(base)
                     } else if onBackdrop {
-                        shape.fill(base.opacity(scheme == .dark ? 0.78 : 0.84))
+                        shape.fill(HarborWallpaperSurface(base: base))
                     } else if materialOnly {
                         // Offscreen snapshots cannot composite a material.
                         shape.fill(base.opacity(0.90))
@@ -759,14 +837,18 @@ struct HarborSectionHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Text(title).font(HarborType.section)
-                .foregroundStyle(HarborColor.ink)
-            if let count {
-                Text("\(count)")
-                    .font(HarborType.chipSemibold.monospacedDigit())
-                    .foregroundStyle(HarborColor.secondary)
-                    .padding(.horizontal, 6).padding(.vertical, 1.5)
-                    .background(Capsule().fill(HarborColor.ink.opacity(0.06)))
+            HarborWallpaperHeading { primary, secondary in
+                HStack(spacing: 7) {
+                    Text(title).font(HarborType.section)
+                        .foregroundStyle(primary)
+                    if let count {
+                        Text("\(count)")
+                            .font(HarborType.chipSemibold.monospacedDigit())
+                            .foregroundStyle(secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(Capsule().fill(primary.opacity(0.06)))
+                    }
+                }
             }
             Spacer()
             HStack(spacing: 6) { trailing() }
@@ -1096,17 +1178,19 @@ struct HarborSettingsSectionLabel: View {
     var detail: String? = nil
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
-                .font(HarborType.section)
-                .foregroundStyle(HarborColor.ink)
-            if let detail {
-                Text(detail)
-                    .font(HarborType.caption)
-                    .foregroundStyle(HarborColor.secondary)
+        HarborWallpaperHeading { primary, secondary in
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(HarborType.section)
+                    .foregroundStyle(primary)
+                if let detail {
+                    Text(detail)
+                        .font(HarborType.caption)
+                        .foregroundStyle(secondary)
+                }
             }
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 2)
     }
 }

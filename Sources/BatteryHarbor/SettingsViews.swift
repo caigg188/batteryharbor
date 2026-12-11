@@ -255,21 +255,9 @@ struct HarborAppearancePage: View {
                 if appearance.hasBackground {
                     HStack(spacing: 14) {
                         sliderLabel("模糊", symbol: "drop.halffull")
-                        Slider(value: Binding(get: { appearance.backgroundBlur },
-                                              set: { appearance.setBackgroundBlur($0) }), in: 0...30)
-                            .controlSize(.small).frame(width: 110)
-                        Text("\(Int(appearance.backgroundBlur))")
-                            .font(.system(size: 10.5).monospacedDigit())
-                            .foregroundStyle(HarborColor.tertiary)
-                            .frame(width: 18, alignment: .leading)
+                        wallpaperBlurControl(width: 110)
                         sliderLabel("暗度", symbol: "circle.lefthalf.filled")
-                        Slider(value: Binding(get: { appearance.backgroundDim },
-                                              set: { appearance.setBackgroundDim($0) }), in: 0...0.7)
-                            .controlSize(.small).frame(width: 110)
-                        Text("\(Int(appearance.backgroundDim * 100))%")
-                            .font(.system(size: 10.5).monospacedDigit())
-                            .foregroundStyle(HarborColor.tertiary)
-                            .frame(width: 32, alignment: .leading)
+                        wallpaperDimControl(width: 110)
                         Spacer(minLength: 0)
                         if appearance.backgroundImage != nil {
                             Button("移除图片") { appearance.clearBackground() }
@@ -281,6 +269,34 @@ struct HarborAppearancePage: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .harborCard(radius: 15)
+        }
+    }
+
+    private func wallpaperBlurControl(width: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Slider(value: Binding(get: { appearance.backgroundBlur },
+                                  set: { appearance.setBackgroundBlur($0) }), in: 0...30)
+                .controlSize(.small).frame(width: width)
+                .accessibilityLabel("壁纸模糊")
+                .help("设为 0 可保留壁纸清晰度")
+            Text("\(Int(appearance.backgroundBlur.rounded()))")
+                .font(.system(size: 10.5).monospacedDigit())
+                .foregroundStyle(HarborColor.tertiary)
+                .frame(width: 18, alignment: .trailing)
+        }
+    }
+
+    private func wallpaperDimControl(width: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Slider(value: Binding(get: { appearance.backgroundDim },
+                                  set: { appearance.setBackgroundDim($0) }), in: 0...0.7)
+                .controlSize(.small).frame(width: width)
+                .accessibilityLabel("壁纸暗度")
+                .help("设为 0% 可保留壁纸亮度")
+            Text("\(Int((appearance.backgroundDim * 100).rounded()))%")
+                .font(.system(size: 10.5).monospacedDigit())
+                .foregroundStyle(HarborColor.tertiary)
+                .frame(width: 32, alignment: .trailing)
         }
     }
 
@@ -349,7 +365,6 @@ struct HarborAppearancePage: View {
                     if let image = appearance.backgroundThumbImage {
                         Image(nsImage: image).resizable().scaledToFill()
                             .frame(maxWidth: .infinity).frame(height: 62).clipped()
-                            .overlay(Color.black.opacity(appearance.backgroundDim * 0.7))
                         if selected {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 14, weight: .semibold))
@@ -490,26 +505,12 @@ struct HarborAppearancePage: View {
                 }
                 if appearance.hasBackground {
                     HarborSettingsDivider()
-                    HarborSettingsRow(title: "模糊", help: "背景越糊，前景文字越清楚。") {
-                        HStack(spacing: 8) {
-                            Slider(value: Binding(get: { appearance.backgroundBlur },
-                                                  set: { appearance.setBackgroundBlur($0) }), in: 0...30)
-                                .controlSize(.small).frame(width: 132)
-                            Text("\(Int(appearance.backgroundBlur))")
-                                .font(.system(size: 10.5).monospacedDigit())
-                                .foregroundStyle(HarborColor.tertiary).frame(width: 18, alignment: .trailing)
-                        }
+                    HarborSettingsRow(title: "模糊") {
+                        wallpaperBlurControl(width: 132)
                     }
                     HarborSettingsDivider()
-                    HarborSettingsRow(title: "暗度", help: "压暗背景，让卡片浮起来。") {
-                        HStack(spacing: 8) {
-                            Slider(value: Binding(get: { appearance.backgroundDim },
-                                                  set: { appearance.setBackgroundDim($0) }), in: 0...0.7)
-                                .controlSize(.small).frame(width: 132)
-                            Text("\(Int(appearance.backgroundDim * 100))%")
-                                .font(.system(size: 10.5).monospacedDigit())
-                                .foregroundStyle(HarborColor.tertiary).frame(width: 32, alignment: .trailing)
-                        }
+                    HarborSettingsRow(title: "暗度") {
+                        wallpaperDimControl(width: 132)
                     }
                 }
             }
@@ -543,13 +544,11 @@ struct HarborAppearancePage: View {
 
     private var wallpaperThumb: some View {
         ZStack {
-            if let image = appearance.backgroundThumbImage {
-                Image(nsImage: image).resizable().scaledToFill()
-                    .frame(width: 64, height: 36).clipped()
-                    .overlay(Color.black.opacity(appearance.backgroundDim))
-            } else if let wash = appearance.wash {
-                HarborWashArtwork(wash: wash, detailed: false, thumb: true)
-                    .frame(width: 64, height: 36)
+            if appearance.hasBackground {
+                HarborWallpaperBackdrop(image: appearance.backgroundThumbImage, wash: appearance.wash,
+                                        sample: appearance.wallpaperSample,
+                                        blur: appearance.backgroundBlur / 16, dim: appearance.backgroundDim,
+                                        miniature: true)
             } else {
                 LinearGradient(colors: [appearance.palette.accent.opacity(0.22), HarborColor.innerGlass],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -663,6 +662,7 @@ struct HarborGeneralPage: View {
     @ObservedObject var appearance: AppearanceStore
     @ObservedObject private var updates = UpdateStore.shared
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.harborOnBackdrop) private var onBackdrop
 
     private let intervals: [(String, Double)] = [
         ("每 30 分钟", 1800), ("每 1 小时", 3600), ("每 2 小时", 7200), ("每 3 小时", 10800)
@@ -752,13 +752,12 @@ struct HarborGeneralPage: View {
     private var updateSection: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("软件更新").font(HarborType.section).foregroundStyle(HarborColor.ink)
-                Text("无需打开浏览器，更新后自动重启").font(HarborType.caption)
-                    .foregroundStyle(HarborColor.secondary)
-                Spacer()
+                HarborSettingsSectionLabel(title: "软件更新", detail: "无需打开浏览器，更新后自动重启")
                 updateStatusChip
+                    .background {
+                        if onBackdrop { Capsule().fill(HarborWallpaperSurface()) }
+                    }
             }
-            .padding(.horizontal, 2)
 
             HarborSettingsGroup {
                 HarborSettingsRow(title: "自动检查更新",

@@ -24,9 +24,6 @@ struct HarborMiniWindow: View {
 
     private var accent: Color { palette.accent }
     private var hasWallpaper: Bool { image != nil || wash != nil }
-    private var rowFill: Color {
-        surfaceMaterial == .solid ? HarborColor.surface : HarborColor.surface.opacity(scheme == .dark ? 0.78 : 0.84)
-    }
     private var sidebarWidth: CGFloat { (width * 0.26).rounded() }
 
     /// Real devices when the store has them, otherwise a plausible sample so the preview
@@ -50,6 +47,11 @@ struct HarborMiniWindow: View {
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
             .strokeBorder(.white.opacity(scheme == .dark ? 0.16 : 0.75), lineWidth: 1))
         .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
+        .environment(\.harborOnBackdrop, hasWallpaper)
+        .harborWallpaperTextSource(hasWallpaper
+            ? HarborWallpaperTextSource(sample: sample, fallbackBrightness: wash?.nominalLuminance ?? 0.5,
+                                        blur: blur, dim: dim)
+            : nil)
         .accessibilityHidden(true)
     }
 
@@ -115,6 +117,8 @@ struct HarborMiniWindow: View {
         .background {
             if surfaceMaterial == .solid {
                 HarborColor.surface
+            } else if hasWallpaper {
+                Rectangle().fill(HarborWallpaperSurface())
             } else {
                 HarborColor.surface.opacity(scheme == .dark ? 0.30 : 0.45)
             }
@@ -171,7 +175,11 @@ struct HarborMiniWindow: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("外观与主题").font(.system(size: 11, weight: .bold)).foregroundStyle(HarborColor.ink)
+            HarborWallpaperHeading { primary, _ in
+                Text("外观与主题")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(primary)
+            }
             HStack(spacing: 5) {
                 swatchDot(accent, selected: true)
                 swatchDot(Color(hex: 0x1BB4CE), selected: false)
@@ -229,7 +237,7 @@ struct HarborMiniWindow: View {
         .padding(.horizontal, 6)
         .frame(height: 25)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(rowFill))
+            .fill(HarborWallpaperSurface()))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .strokeBorder(HarborColor.hairline, lineWidth: 0.5))
     }
@@ -250,7 +258,7 @@ struct HarborMiniWindow: View {
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(rowFill))
+            .fill(HarborWallpaperSurface()))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .strokeBorder(HarborColor.hairline, lineWidth: 0.5))
     }
