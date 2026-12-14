@@ -6,7 +6,7 @@
 - 各厂商的帧格式、校验方式和踩坑记录在 [PROTOCOL-REFERENCE.md](PROTOCOL-REFERENCE.md)。
 - 这里只放**实测结论**：谁测过、测出了什么、还有哪些从没上过真机。
 
-当前：**14** 组实测（**11** 台设备）· **62** 条识别规则 · **19** 个协议族
+当前：**15** 组实测（**11** 台设备）· **62** 条识别规则 · **19** 个协议族
 
 > 想查自己的设备行不行 → 按 VID:PID 看 [§3](#3-已实机验证) 和 [§4](#4-代码支持待实机)。
 > 没找到也不影响用 → 先看 [§5 盲区](#5-已知不支持与盲区)，再按 [§6](#6-提交一份实测不需要会写代码) 提一份，10 分钟。
@@ -29,7 +29,7 @@
 | 链路 | 电量 | 充电状态 | 在线状态 | 备注 |
 | --- | --- | --- | --- | --- |
 | 2.4G（USB 接收器） | 取决于厂商协议 | 多数能读，Razer / Endgame / VAXEE / Nordic 不报 | 少数协议能直接问 | 接收器插着 ≠ 外设在线 |
-| 蓝牙 | 标准 Battery Service、已连接耳机的 macOS 配件电量，以及已配对 AirPods / Beats 的邻近广播 | AirPods / Beats 可读逐耳和充电盒的充电状态，iPhone / iPad 暴露 `0x2BEE` 时可读充电状态 | 以系统连接状态为准，AirPods 未连接时以广播新鲜度为准，个人设备保留上次读数 | 配件电量要求在已连接设备中唯一匹配，个人设备按名称与型号确认归属 |
+| 蓝牙 | 标准 Battery Service、已连接耳机的 macOS 配件电量、倍思厂商 GATT，以及已配对 AirPods / Beats 的邻近广播 | AirPods / Beats 可读逐耳和充电盒的充电状态，倍思可读左右耳与充电盒，iPhone / iPad 暴露 `0x2BEE` 时可读充电状态 | 以系统连接状态为准，AirPods 未连接时以广播新鲜度为准，个人设备保留上次读数 | 配件电量要求在已连接设备中唯一匹配，个人设备按名称与型号确认归属 |
 | USB / Wi-Fi（libimobiledevice） | iPhone / iPad 电量；Apple Watch 经配对 iPhone 读取 | iPhone / iPad 可读充电状态；Watch 可读充电位 | 以 usbmuxd 能否发现设备为准 | 需设备已信任本机；Watch 需要配对 iPhone 在线 |
 | 显示器（DDC/CI） | 不适用 | 不适用 | 以通道是否可用为准 | 只做亮度 / 音量，仅 Apple Silicon |
 
@@ -59,8 +59,11 @@
 | PMO80 | `0x180F / 0x2A19` + `0x180A` | ✅ 电量 89% → 88% | — | 开发机 |
 | 小米蓝牙语音遥控器 | `0x180F / 0x2A19` | ✅ 电量 77%，归类为「遥控器」 | — | 开发机 |
 | 倍思 Bowie MC2 | macOS 配件电量 | ✅ 一个电量百分比，与系统一致。断开后条目消失，重连后恢复。固件 1.1.07，macOS 27.2.1，测试包 build 34 | — | [mj0729 · Issue #5](https://github.com/caigg188/batteryharbor/issues/5#issuecomment-7615621383) |
+| 倍思 Bowie MC2 | 厂商 GATT（`78 9C` CRC 帧） | ✅ 左耳 / 右耳 / 充电盒分开显示；实测 100% / 0% / 60%，总电量与系统一致 | — | 开发机 macOS 27.2.1 |
 
 蓝牙设备可通过标准 Battery Service 提供电量。对于已连接且缺少常规读数的耳机，应用会尝试匹配 macOS 配件电量，显示系统提供的一个百分比。[耳机配件电量读取方式](PROTOCOL-REFERENCE.md#314-macos-蓝牙耳机配件电量实机)
+
+倍思耳机还会通过厂商 GATT 通道上报左右耳和充电盒电量。该通道需要单独扫描并持有 BLE 链路，只连接 `system_profiler` 已列出的名称；读取到分区电量后替换同名的单值系统行。[倍思厂商协议](PROTOCOL-REFERENCE.md#315-倍思耳机的厂商-ble-电量实机)
 
 AirPods / Beats 不走 GATT：电量与充电位来自 BLE 邻近广播（`0x07` / `0x12` 报文），并用 `system_profiler` 的已配对名称做归属校验。广播读数 15 分钟内算实时，之后 7 天内保留为「上次读数」，不会因为盒盖合上就消失。该路径目前是 ⚪ 仅代码 + 合成帧测试，尚未在真机 AirPods 上复核；协议细节见 [PROTOCOL-REFERENCE §3.12](PROTOCOL-REFERENCE.md#312-airpods--beats-的-ble-邻近广播仅代码)。
 

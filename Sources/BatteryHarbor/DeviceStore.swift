@@ -289,6 +289,7 @@ final class DeviceStore: ObservableObject {
     private let engine: BatteryEngine?
     private let displayController: DisplayController?
     private let bluetoothBattery: BluetoothBattery?
+    private let baseusBattery: BaseusBattery?
     private let appleBattery = AppleBatteryScanner()
     private let isDemo: Bool
     /// Attached by `AppDelegate` only in the real app bundle; nil in demo/headless modes.
@@ -304,13 +305,17 @@ final class DeviceStore: ObservableObject {
     static let manualRefreshInterval: TimeInterval = 2
     private var lastManualRefresh: Date?
     private var pendingManualRefresh: Task<Void, Never>?
+    /// Last set of system-visible Bluetooth devices. A change usually means the user just
+    /// turned an accessory on or off, so the vendor scanner gets an immediate look.
+    private var lastSystemBluetoothNames: Set<String> = []
 
     init(engine: BatteryEngine, displayController: DisplayController, bluetoothBattery: BluetoothBattery,
-         runtimeStore: BatteryRuntimeStore? = nil) {
+         baseusBattery: BaseusBattery? = nil, runtimeStore: BatteryRuntimeStore? = nil) {
         self.runtimeStore = runtimeStore
         self.engine = engine
         self.displayController = displayController
         self.bluetoothBattery = bluetoothBattery
+        self.baseusBattery = baseusBattery
         self.isDemo = false
         menuBarIconStyle = Preferences.menuBarIconStyle.flatMap(MenuBarIconStyle.init(rawValue:)) ?? .monochrome
         Preferences.migrateHiddenDevicesIfNeeded()
@@ -347,6 +352,7 @@ final class DeviceStore: ObservableObject {
         engine = nil
         displayController = nil
         bluetoothBattery = nil
+        baseusBattery = nil
         isDemo = true
         runtimeStore = nil
         DemoData.apply(to: self, scene: scene)
@@ -366,6 +372,15 @@ final class DeviceStore: ObservableObject {
         // `system_profiler` is the ownership/allowlist gate. `nil` means the profiler has
         // not answered yet, so the BLE scanner keeps its permissive bootstrap policy.
         bluetoothBattery.updateKnownNames(appleBattery.knownBluetoothNames)
+        // The vendor channel scans for its own service; the same paired-name list decides
+        // which advertisement may be connected to.
+        baseusBattery?.updateKnownNames(appleBattery.knownBluetoothNames)
+        baseusBattery?.refreshAuthorization()
+        let systemBluetoothNames = Set(appleBattery.devices.map(\.name))
+        if systemBluetoothNames != lastSystemBluetoothNames {
+            lastSystemBluetoothNames = systemBluetoothNames
+            baseusBattery?.refresh(force: true)
+        }
         assign(\.bluetoothScanState, bluetoothState)
         let rawDisplays = displayDevices()
         let rawWireless = wirelessDevices()
@@ -470,17 +485,49 @@ final class DeviceStore: ObservableObject {
 
     private func bluetoothDevices() -> [UIDevice] {
         Self.mergeBluetoothDevices(ble: Self.bleDevices(bluetoothBattery?.snapshot ?? [], state: bluetoothScanState),
+                                   baseus: Self.baseusDevices(baseusBattery?.snapshot ?? [], state: bluetoothScanState),
                                    system: appleBattery.devices)
     }
 
-    static func mergeBluetoothDevices(ble: [UIDevice], system: [UIDevice]) -> [UIDevice] {
+    private static func baseusDevices(_ rows: [BaseusBatteryRow], state: BluetoothScanState) -> [UIDevice] {
+        let ready = state == .ready
+        return rows.map { row in
+            var device = UIDevice(id: row.id, kind: .bluetooth, name: row.name, category: "Headset",
+                                  status: row.status, percent: row.headline, charging: nil, full: nil,
+                                  fresh: ready && row.fresh, connected: ready && row.connected,
+                                  mapped: false, selectable: false, updated: row.updated,
+                                  brightness: nil, volume: nil, brightnessEnabled: false, volumeEnabled: false,
+                                  scanning: false, bluetoothUnavailable: ready ? nil : state,
+                                  runtimeEligible: false)
+            device.earbuds = EarbudLevels(left: row.left, right: row.right, caseLevel: row.caseLevel,
+                                          caseCharging: row.caseCharging)
+            return device
+        }
+    }
+
+    static func mergeBluetoothDevices(ble: [UIDevice], baseus: [UIDevice] = [], system: [UIDevice]) -> [UIDevice] {
         // Personal devices are never BLE accessories. `BluetoothBattery` already filters
         // them, but this second gate keeps an old cached row from surfacing if the scanner
         // is in its permissive bootstrap state.
         var rows = ble.filter { !AppleDeviceClassifier.isPersonalDeviceName($0.name) }
-        let primary = system.filter { !$0.viaAccessoryPower }
-        let primaryNames = Set(primary.map { AppleDeviceClassifier.normalizedName($0.name) })
+        // `system_profiler` only knows the normalised name; keep the user-facing spelling
+        // from any matching system row. The vendor channel reports more than a level, so
+        // its row replaces the system copy instead of sitting next to it.
+        var baseusRows = baseus
+        let systemNames = Dictionary(system.map { (AppleDeviceClassifier.normalizedName($0.name), $0.name) },
+                                     uniquingKeysWith: { first, _ in first })
+        for index in baseusRows.indices {
+            if let name = systemNames[AppleDeviceClassifier.normalizedName(baseusRows[index].name)] {
+                baseusRows[index].name = name
+            }
+        }
+        let baseusNames = Set(baseusRows.map { AppleDeviceClassifier.normalizedName($0.name) })
+        let primary = system.filter {
+            !$0.viaAccessoryPower && !baseusNames.contains(AppleDeviceClassifier.normalizedName($0.name))
+        }
+        let primaryNames = Set(primary.map { AppleDeviceClassifier.normalizedName($0.name) }).union(baseusNames)
         rows.removeAll { primaryNames.contains(AppleDeviceClassifier.normalizedName($0.name)) }
+        rows.append(contentsOf: baseusRows)
         rows.append(contentsOf: primary)
 
         for fallback in system where fallback.viaAccessoryPower {
@@ -664,6 +711,7 @@ final class DeviceStore: ObservableObject {
         engine?.kick()
         displayController?.refreshControls()
         refreshBluetoothIfAllowed(force: true)
+        baseusBattery?.refresh(force: true)
         appleBattery.refreshNow()
         reload()
     }
@@ -693,6 +741,7 @@ final class DeviceStore: ObservableObject {
     private func performBluetoothRefresh() {
         guard !isDemo else { return }
         refreshBluetoothIfAllowed(force: true)
+        baseusBattery?.refresh(force: true)
         appleBattery.refreshNow()
         reload()
     }

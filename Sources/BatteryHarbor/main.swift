@@ -203,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let engine = BatteryEngine(waitForInputMonitoring: true)
     private let displays = DisplayController()
     private let bluetooth = BluetoothBattery()
+    private let baseus = BaseusBattery()
     private let appearance = AppearanceStore(readingDefaults: true)
     private let router = AppRouter()
     private let updates = UpdateStore.shared
@@ -213,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let windowActivity = HarborWindowActivity()
     private lazy var runtimes = BatteryRuntimeStore(defaults: .standard)
     private lazy var store = DeviceStore(engine: engine, displayController: displays, bluetoothBattery: bluetooth,
+                                         baseusBattery: baseus,
                                          runtimeStore: runtimes)
     /// Lives only in the real app bundle; demo and headless paths never construct it.
     private lazy var chargeReminder = ChargeReminderService()
@@ -393,6 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.stop()
         displays.stop()
         bluetooth.stop()
+        baseus.stop()
     }
 
     private func refreshUpdateIndicators() {
