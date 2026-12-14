@@ -226,6 +226,13 @@ final class ProtocolTests: XCTestCase {
         expect(Razer.decode(Data(charge), transaction: 0x9f, command: 0x84) == 1, "Razer keyboard charging reply")
         charge[9] = 2; charge[88] ^= 3
         expect(Razer.decode(Data(charge), transaction: 0x9f, command: 0x84) == nil, "Razer unknown charging state rejected")
+
+        var busy = [UInt8](query)
+        busy[0] = 1
+        expect(Razer.status(Data(busy)) == 0x01, "Razer 90-byte status byte extracted")
+        expect(Razer.status(Data([0] + reply)) == 0x02, "Razer 91-byte status byte with leading report ID extracted")
+        busy[0] = 3
+        expect(Razer.status(Data(busy)) == 0x03, "Razer failure status byte extracted")
     }
 
     func testKeychron() {
@@ -476,6 +483,22 @@ final class ProtocolTests: XCTestCase {
         expect(StandardBattery.percent(raw: 101, logicalMax: 100) == nil, "above logical max refused")
         expect(StandardBattery.percent(raw: 5, logicalMax: 8) == 63, "8-step device scales")
         expect(StandardBattery.percent(raw: 0, logicalMax: 0) == nil, "empty range refused")
+    }
+
+    func testStandardBatteryInputOrFeatureFieldAndDecodeReport() throws {
+        let keychronElement = HIDElementInfo(usagePage: 0x0006, usage: 0x0020, reportID: 3,
+                                             reportSize: 8, reportCount: 1,
+                                             logicalMinimum: 0, logicalMaximum: 100, isFeature: false)
+        XCTAssertNil(StandardBattery.field(from: [keychronElement]))
+        let field = try XCTUnwrap(StandardBattery.inputOrFeatureField(from: [keychronElement]))
+        XCTAssertEqual(field.reportID, 3)
+        XCTAssertFalse(field.isFeature)
+
+        XCTAssertEqual(StandardBattery.decodeReport(Data([0x03, 75]), field: field)?.percent, 75)
+        XCTAssertEqual(StandardBattery.decodeReport(Data([75]), field: field)?.percent, 75)
+        XCTAssertNil(StandardBattery.decodeReport(Data([0x04, 75]), field: field))
+        XCTAssertNil(StandardBattery.decodeReport(Data([0x03, 101]), field: field))
+        XCTAssertNil(StandardBattery.decodeReport(Data(), field: field))
     }
 
     /// Logitech 0x1004/0x1000 status: 1/2/4 are charging, 3 is full, 5..7 are error states
