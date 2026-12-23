@@ -29,7 +29,7 @@
 | 链路 | 电量 | 充电状态 | 在线状态 | 备注 |
 | --- | --- | --- | --- | --- |
 | 2.4G（USB 接收器） | 取决于厂商协议 | Razer 收到有效充电应答时显示状态，Endgame / VAXEE / Nordic 不报 | 少数协议能直接问 | 接收器插着 ≠ 外设在线 |
-| 蓝牙 | 标准 Battery Service、经典蓝牙 HID 标准电量字段、已连接耳机的 macOS 配件电量，以及已配对 AirPods / Beats 的邻近广播 | AirPods / Beats 可读逐耳和充电盒的充电状态，iPhone / iPad 暴露 `0x2BEE` 时可读充电状态 | 以系统连接状态为准，AirPods 未连接时以广播新鲜度为准，个人设备保留上次读数 | 配件电量要求在已连接设备中唯一匹配，个人设备按名称与型号确认归属 |
+| 蓝牙 | 标准 Battery Service、经典蓝牙 HID 标准电量字段、苹果妙控系列的系统电量、已连接耳机的 macOS 配件电量，以及已配对 AirPods / Beats 的邻近广播 | AirPods / Beats 可读逐耳和充电盒的充电状态，iPhone / iPad 暴露 `0x2BEE` 时可读充电状态 | 以系统连接状态为准，AirPods 未连接时以广播新鲜度为准，个人设备保留上次读数 | 配件电量要求在已连接设备中唯一匹配，个人设备按名称与型号确认归属 |
 | USB / Wi-Fi（libimobiledevice） | iPhone / iPad 电量；Apple Watch 经配对 iPhone 读取 | iPhone / iPad 可读充电状态；Watch 可读充电位 | 以 usbmuxd 能否发现设备为准 | 需设备已信任本机；Watch 需要配对 iPhone 在线 |
 | 显示器（DDC/CI） | 不适用 | 不适用 | 以通道是否可用为准 | 只做亮度 / 音量，仅 Apple Silicon |
 
@@ -59,6 +59,8 @@
 | PMO80 | `0x180F / 0x2A19` + `0x180A` | ✅ 电量 89% → 88% | — | 开发机 |
 | 小米蓝牙语音遥控器 | `0x180F / 0x2A19` | ✅ 电量 77%，归类为「遥控器」 | — | 开发机 |
 | 倍思 Bowie MC2 | macOS 配件电量 | ✅ 一个电量百分比，与系统一致。断开后条目消失，重连后恢复。固件 1.1.07，macOS 27.2.1，测试包 build 34 | — | [mj0729 · Issue #5](https://github.com/caigg188/batteryharbor/issues/5#issuecomment-7615621383) |
+
+Magic Keyboard、Magic Mouse 和 Magic Trackpad 目前为 ⚪ 代码与模拟测试覆盖，等待真机反馈。蓝牙连接时优先读取 macOS 输入设备驱动的电量。读不到时仍显示已连接的设备，标注「暂无电量」。[妙控系列读取与去重](PROTOCOL-REFERENCE.md#315-妙控键盘鼠标与触控板)
 
 蓝牙设备可通过标准 Battery Service 提供电量。对于已连接且缺少常规读数的耳机，应用会尝试匹配 macOS 配件电量，显示系统提供的一个百分比。[耳机配件电量读取方式](PROTOCOL-REFERENCE.md#314-macos-蓝牙耳机配件电量实机)
 
@@ -107,7 +109,7 @@ iPhone / iPad / Watch 是另一条路径：iPhone / iPad 在 `system_profiler` �
 | QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek） | ❌ 未覆盖 | 各家自定 Raw HID 命令，没有统一的电量查询 |
 | Corsair Slipstream、HyperX | ❌ 未覆盖 | 协议未调研 |
 | 2.4G 手柄与飞行摇杆 | ❌ 未覆盖 | 协议未调研 |
-| 经典蓝牙键鼠 | ⚠️ 部分支持 | 需要输入监控授权，设备须提供唯一可识别的 `Battery Strength` 或 `Relative State of Charge` 标准 HID 电量字段 |
+| 经典蓝牙键鼠 | ⚠️ 部分支持 | 妙控系列可读取系统电量。通用 HID 路径需要输入监控授权，设备须提供唯一可识别的 `Battery Strength` 或 `Relative State of Charge` 标准 HID 电量字段 |
 | 不暴露 `0x180F` 的 BLE 游戏外设 | ❌ 未覆盖 | 没有标准电量特征 |
 | 已配对但未连接的 BLE 设备 | ❌ 读不到（AirPods / Beats、本机已知的 iPhone / iPad 例外） | 系统不给未连接设备开 GATT；AirPods 可从邻近广播读到电量与充电位，iPhone / iPad 在广播个人热点报文时可连接读取 Battery Service |
 | iPhone / iPad / Watch 未信任本机或不在 USB / Wi-Fi 链路 | ⚠️ 读不到 | libimobiledevice 需要设备已信任本机；Watch 经配对 iPhone 读取 |

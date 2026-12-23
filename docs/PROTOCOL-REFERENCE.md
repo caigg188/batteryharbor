@@ -320,6 +320,14 @@ USB 优先于 Wi-Fi；同一设备同时被 BLE 和 USB 读到时合并为一行
 
 倍思 Bowie MC2 固件 1.1.07 在 macOS 27.2.1 上验证了这一通道。测试包 build 34 的电量和系统一致，断开后条目消失，重连后恢复为一条。[Issue #5 真机复测](https://github.com/caigg188/batteryharbor/issues/5#issuecomment-7615621383)
 
+### 3.15 妙控键盘、鼠标与触控板
+
+与蓝牙清单一起刷新。只读 IORegistry 的 `AppleDeviceManagementHIDEventService`、`AppleBluetoothHIDKeyboard`、`BNBMouseDevice`、`BNBTrackpadDevice` 属性，从 `BatteryPercent` 取得 0–100 的整数。这条路径不打开输入设备，不订阅键盘或指针事件。排除内建和 USB 设备。驱动缺少读数时，再检查蓝牙清单和可唯一匹配的系统配件电量。确认在线但没有读数时，保留设备并显示「暂无电量」。
+
+蓝牙地址相同的用户自定义名称与出厂名合并。缺少可比较的地址时，只用唯一匹配的名称补读。地址冲突不互借电量。明确断开的设备不采用驱动残留的读数。BLE 和经典蓝牙 HID 的实时读数可以补足缺失的系统电量。该路径已通过模拟测试，[#9](https://github.com/caigg188/batteryharbor/issues/9) 等待真机验证。
+
+驱动服务和属性参考 [AirBattery](https://github.com/lihaoyun6/AirBattery/blob/134e02f2861f933b862b2b6a9562a7f55e505e97/AirBattery/BatteryInfo/MagicBattery.swift#L123-L221) 和 [Juicy](https://github.com/RagnArUCi/juicy/blob/69023fa80f970859bca15c681e01fdd40c8ca0df/Sources/Juicy/Services/PeripheralReader.swift#L19-L74)。
+
 ## 4. 开源项目与资料索引（按用途）
 
 | 项目 | 语言 | 用途 | 我们用了什么 | 许可证 |

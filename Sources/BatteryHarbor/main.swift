@@ -574,7 +574,7 @@ if arguments.contains("--idevice") {
     exit(AppleIDeviceProbeCommand.run())
 }
 if arguments.contains("--apple") {
-    // Apple-device diagnostics: parses system_profiler only; never opens Bluetooth.
+    // Apple-device diagnostics: reads system properties without opening Bluetooth.
     exit(AppleProbeCommand.run())
 }
 if arguments.contains("--probe") {

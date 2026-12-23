@@ -59,6 +59,10 @@ struct UIDevice: Identifiable, Equatable {
     var viaAccessoryPower = false
     /// Non-nil only for a Classic HID row. The user-facing ID may belong to BLE.
     var classicHIDAccess: Bool?
+    /// A factory name can differ from the user's Bluetooth name. Only Apple input
+    /// devices carry this alias. Comparable addresses stay in memory for matching.
+    var magicProduct: String?
+    var bluetoothAddress: String?
 
     var linkUnconfirmed: Bool {
         if kind == .display { return scanning && !connected }
@@ -194,6 +198,7 @@ enum DeviceOrder {
     /// What used to be the row's third line, moved to the pointer.
     static func rowHelp(_ device: UIDevice) -> String {
         if let offline = offlineState(device) {
+            if device.magicProduct != nil, device.percent == nil { return offline.status }
             return "当前没有实时读数，显示的是上一次电量。\(offline.detail)。设备重新上线后会自动更新。"
         }
         if let runtime = device.runtime {
@@ -240,6 +245,9 @@ enum DeviceOrder {
         case .bluetooth:
             if device.connected, device.classicHIDAccess == false {
                 return ("需要输入监控", lastLevel, "需输入监控 · \(last)")
+            }
+            if device.connected, device.magicProduct != nil, device.percent == nil {
+                return ("已连接 · 暂无电量", "尚未读取", "已连接 · 暂无电量")
             }
             if device.connected { return ("蓝牙已连接 · 暂无新读数", lastLevel, "暂无新读数 · \(last)") }
             if device.bluetoothUnavailable == .poweredOff { return ("蓝牙已关闭", lastLevel, "蓝牙已关闭 · \(last)") }
@@ -513,12 +521,15 @@ final class DeviceStore: ObservableObject {
         // them, but this second gate keeps an old cached row from surfacing if the scanner
         // is in its permissive bootstrap state.
         var rows = ble.filter { !AppleDeviceClassifier.isPersonalDeviceName($0.name) }
-        let primary = system.filter { !$0.viaAccessoryPower }
+        var classic = classicHID.filter { !AppleDeviceClassifier.isPersonalDeviceName($0.name) }
+        let inputs = system.filter { $0.magicProduct != nil }
+        let magic = mergeMagicAccessories(inputs, ble: &rows, classic: &classic)
+        let primary = system.filter { !$0.viaAccessoryPower && $0.magicProduct == nil }
         let primaryNames = Set(primary.map { AppleDeviceClassifier.normalizedName($0.name) })
         rows.removeAll { primaryNames.contains(AppleDeviceClassifier.normalizedName($0.name)) }
         rows.append(contentsOf: primary)
 
-        for fallback in system where fallback.viaAccessoryPower {
+        for fallback in system where fallback.viaAccessoryPower && fallback.magicProduct == nil {
             let name = AppleDeviceClassifier.normalizedName(fallback.name)
             guard !primaryNames.contains(name) else { continue }
             let matches = rows.indices.filter { AppleDeviceClassifier.normalizedName(rows[$0].name) == name }
@@ -535,11 +546,10 @@ final class DeviceStore: ObservableObject {
 
         // Match against the original sources only. Two HID devices can share a
         // product name, and a cached HID row is never evidence of a live link.
-        guard !classicHID.isEmpty else { return rows }
+        guard !classic.isEmpty else { return rows + magic }
         let byName = Dictionary(grouping: rows.indices) { AppleDeviceClassifier.normalizedName(rows[$0].name) }
-        let candidates = classicHID.filter { !AppleDeviceClassifier.isPersonalDeviceName($0.name) }
-        let hidByName = Dictionary(grouping: candidates) { AppleDeviceClassifier.normalizedName($0.name) }
-        for device in candidates {
+        let hidByName = Dictionary(grouping: classic) { AppleDeviceClassifier.normalizedName($0.name) }
+        for device in classic {
             let name = AppleDeviceClassifier.normalizedName(device.name)
             guard !primaryNames.contains(name) else { continue }
             guard let matches = byName[name] else {
@@ -557,7 +567,61 @@ final class DeviceStore: ObservableObject {
             replacement.id = existing.id
             rows[index] = replacement
         }
-        return rows
+        return rows + magic
+    }
+
+    /// Consume each matching source at most once, before the ordinary BLE/HID
+    /// name merge: a renamed keyboard can have a different name on each link.
+    private static func mergeMagicAccessories(_ inputs: [UIDevice], ble: inout [UIDevice],
+                                              classic: inout [UIDevice]) -> [UIDevice] {
+        guard !inputs.isEmpty else { return [] }
+        func matches(_ source: UIDevice) -> [Int] {
+            if let address = source.bluetoothAddress,
+               let exact = inputs.firstIndex(where: { $0.bluetoothAddress == address }) { return [exact] }
+            return inputs.indices.filter { index in
+                let input = inputs[index]
+                guard source.bluetoothAddress == nil || input.bluetoothAddress == nil else { return false }
+                guard ["Keyboard", "Mouse", "Trackpad", "Accessory", "System"].contains(source.category) else { return false }
+                return MagicAccessory.sameName(input.name, source.name) ||
+                    MagicAccessory.sameName(input.magicProduct ?? input.name, source.name)
+            }
+        }
+        var result = inputs
+        var ambiguous = Set<Int>()
+        func consume(_ sources: inout [UIDevice], preferBLE: Bool) {
+            var grouped: [Int: [UIDevice]] = [:]
+            sources.removeAll { source in
+                let indices = matches(source)
+                guard let index = indices.first else { return false }
+                // Multiple identical product names: never guess whose level it is.
+                if indices.count == 1 { grouped[index, default: []].append(source) }
+                return true
+            }
+            for (index, group) in grouped {
+                let live = group.filter(\.isLive)
+                if live.count > 1 {
+                    // The system row cannot identify one of these physical devices.
+                    // Retain their distinct identities without adding a third row.
+                    sources.append(contentsOf: live)
+                    ambiguous.insert(index)
+                    continue
+                }
+                guard let source = live.first ?? (group.count == 1 ? group.first : nil) else { continue }
+                let input = result[index]
+                let identity = preferBLE ? source.id : input.id
+                let betterReading = source.currentBatteryPercent != nil &&
+                    (input.currentBatteryPercent == nil || (preferBLE && input.viaAccessoryPower))
+                if source.isLive && (!input.isLive || betterReading) {
+                    result[index] = source
+                    result[index].name = input.name
+                    result[index].category = input.category
+                }
+                result[index].id = identity
+            }
+        }
+        consume(&ble, preferBLE: true)
+        consume(&classic, preferBLE: false)
+        return result.indices.compactMap { ambiguous.contains($0) ? nil : result[$0] }
     }
 
     private func rawDevices() -> [UIDevice] {

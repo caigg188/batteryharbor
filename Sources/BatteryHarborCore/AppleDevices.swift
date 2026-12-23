@@ -144,17 +144,25 @@ public enum AppleDeviceClassifier {
             return .appleTV
         }
 
-        // Apple-vendor keyboards, mice and trackpads: `system_profiler` sometimes exposes a
-        // cached `device_batteryLevelMain` for them. Keep them as accessories, but only when
-        // the vendor is Apple so a generic BLE row is not duplicated.
-        if isAppleVendor(vendorID) {
-            if lowerType.contains("keyboard") { return .accessory }
-            if lowerType.contains("mouse") { return .accessory }
-            if lowerType.contains("trackpad") { return .accessory }
-            if lowerType.contains("headset") { return .audio }
-        }
-
+        if magicCategory(name: name, minorType: minorType, vendorID: vendorID) != nil { return .accessory }
         return nil
+    }
+
+    public static func isAppleInputVendor(_ vendorID: String) -> Bool {
+        isAppleVendor(vendorID) || ["0x05ac", "0x5ac", "05ac", "1452"].contains(normalizedName(vendorID))
+    }
+
+    /// Bluetooth and USB vendor numbers can both appear in macOS input-device metadata.
+    /// A generic "Keyboard" alone is not sufficient to identify an Apple accessory.
+    public static func magicCategory(name: String, minorType: String? = nil, vendorID: String? = nil) -> String? {
+        if let vendorID, !isAppleInputVendor(vendorID) { return nil }
+        let product = normalizedName(name).replacingOccurrences(of: " ", with: "")
+        if product.contains("magickeyboard") || product.contains("妙控键盘") { return "Keyboard" }
+        if product.contains("magictrackpad") || product.contains("妙控板") || product.contains("妙控触控板") { return "Trackpad" }
+        if product.contains("magicmouse") || product.contains("妙控鼠标") { return "Mouse" }
+        guard vendorID != nil else { return nil }
+        let type = category(for: .accessory, minorType: minorType)
+        return type == "Accessory" ? nil : type
     }
 
     public static func isAppleVendor(_ vendorID: String?) -> Bool {

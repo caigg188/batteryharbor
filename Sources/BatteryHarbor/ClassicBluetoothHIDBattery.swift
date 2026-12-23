@@ -83,6 +83,7 @@ private final class ClassicHIDReader: @unchecked Sendable {
         let identity: String
         let device: IOHIDDevice
         let serviceID: UInt64?
+        let address: String?
         let field: StandardBattery.Field
         let element: IOHIDElement
         let name: String
@@ -267,7 +268,7 @@ private final class ClassicHIDReader: @unchecked Sendable {
                 brightnessEnabled: false,
                 volumeEnabled: false,
                 scanning: false,
-                classicHIDAccess: granted
+                classicHIDAccess: granted, bluetoothAddress: live?.address
             ))
         }
 
@@ -321,6 +322,8 @@ private final class ClassicHIDReader: @unchecked Sendable {
                 identity: identity,
                 device: device,
                 serviceID: serviceID,
+                address: SystemAccessoryBattery.bluetoothAddress(IOHIDDeviceGetProperty(device, "DeviceAddress" as CFString) as? String)
+                    ?? identifiers.compactMap(SystemAccessoryBattery.bluetoothAddress).first,
                 field: field,
                 element: matchingElement,
                 name: name,

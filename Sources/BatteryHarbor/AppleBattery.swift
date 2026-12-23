@@ -148,8 +148,7 @@ final class AppleBatteryScanner: ObservableObject {
         let attempt = generation
         let started = Date()
         Task.detached(priority: .utility) {
-            let snapshot = Self.parseSnapshot(Self.profilerData(), at: started,
-                                              readAccessoryBatteries: SystemAccessoryBattery.read)
+            let snapshot = Self.systemSnapshot(at: started)
             await MainActor.run {
                 self.inFlight = false
                 guard self.generation == attempt else {
@@ -159,8 +158,8 @@ final class AppleBatteryScanner: ObservableObject {
                 // Keep the last good profiler/advertisement data on failure. A fallback
                 // level needs a connected profiler entry from the same refresh.
                 guard let known = snapshot.knownNames else {
-                    if self.lastSnapshot?.devices.contains(where: \.viaAccessoryPower) == true {
-                        self.lastSnapshot?.devices.removeAll(where: \.viaAccessoryPower)
+                    if self.lastSnapshot != nil {
+                        self.lastSnapshot?.devices.removeAll { $0.viaAccessoryPower || $0.magicProduct != nil }
                         self.rebuildDevices()
                     }
                     return
@@ -254,9 +253,15 @@ final class AppleBatteryScanner: ObservableObject {
 
     // MARK: - system_profiler parsing
 
-    /// Parses the profiler snapshot and requests accessory power only for a connected headset
-    /// that lacks a level. The injected reader keeps the parser usable without hardware.
+    nonisolated static func systemSnapshot(at stamp: Date = Date()) -> Snapshot {
+        parseSnapshot(profilerData(), at: stamp, magicAccessories: MagicAccessory.read(),
+                      readAccessoryBatteries: SystemAccessoryBattery.read)
+    }
+
+    /// Hardware reads stay outside the parser. Accessory power is requested lazily,
+    /// at most once per snapshot, for connected devices without a better reading.
     nonisolated static func parseSnapshot(_ data: Data?, at stamp: Date = Date(),
+                                         magicAccessories: [MagicAccessory] = [],
                                          readAccessoryBatteries: () -> [SystemAccessoryBattery] = { [] }) -> Snapshot {
         guard let data,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -269,6 +274,19 @@ final class AppleBatteryScanner: ObservableObject {
             for name in entry.keys {
                 connectedNameCounts[AppleDeviceClassifier.normalizedName(name), default: 0] += 1
             }
+        }
+        let magic = MagicAccessory.coalesced(magicAccessories)
+        var profiledAddresses = Set<String>()
+        var profiledNames = Set<String>()
+        func magicMatch(_ name: String, address: String?) -> MagicAccessory? {
+            if let address, let exact = magic.first(where: { $0.address == address }) { return exact }
+            guard connectedNameCounts[name] == 1 else { return nil }
+            let candidates = magic.filter { MagicAccessory.sameName($0.product, name) }
+            guard candidates.count == 1, let match = candidates.first,
+                  address == nil || match.address == nil,
+                  !connectedNameCounts.keys.contains(where: { $0 != name && MagicAccessory.sameName($0, match.product) })
+            else { return nil }
+            return match
         }
         var accessoryByName: [String: [SystemAccessoryBattery]]?
         func accessoryPercent(for name: String, address: String?) -> Int? {
@@ -308,10 +326,21 @@ final class AppleBatteryScanner: ObservableObject {
                         let model = info["device_model"] as? String
                         let minorType = info["device_minorType"] as? String
                         let vendorID = info["device_vendorID"] as? String
-                        let kind = AppleDeviceClassifier.kind(name: name, model: model,
+                            ?? (info["device_vendorID"] as? NSNumber)?.stringValue
+                        let address = SystemAccessoryBattery.bluetoothAddress(info["device_address"] as? String)
+                        if let address { profiledAddresses.insert(address) }
+                        profiledNames.insert(normalized)
+                        let input = connected ? magicMatch(normalized, address: address) : nil
+                        var kind = AppleDeviceClassifier.kind(name: name, model: model,
                                                               minorType: minorType,
                                                               hasAudioComponents: hasAudioComponents,
                                                               vendorID: vendorID)
+                        // The registry can identify a renamed Magic device even if the
+                        // profiler reports only an address and a user-defined name.
+                        if kind == nil, let input, vendorID.map(AppleDeviceClassifier.isAppleInputVendor) != false,
+                           input.category != nil || AppleDeviceClassifier.category(for: .accessory, minorType: minorType) != "Accessory" {
+                            kind = .accessory
+                        }
                         // Phones, tablets, watches and Macs are never BLE accessories. Keeping
                         // them out of the allowlist means even a renamed personal device cannot
                         // pass the BLE ownership gate. Unclassified names stay in: they may be
@@ -344,10 +373,21 @@ final class AppleBatteryScanner: ObservableObject {
                             }
                         }
                         guard let device = makeDevice(name: name, info: info, kind: kind,
-                                                      connected: connected, at: stamp, accessoryPercent: {
-                            accessoryPercent(for: normalized, address: info["device_address"] as? String)
+                                                      connected: connected, at: stamp, magic: input, accessoryPercent: {
+                            accessoryPercent(for: normalized, address: address ?? input?.address)
                         }) else { continue }
                         let dedupeKey = "\(kind.rawValue)|\(normalized)"
+                        if kind == .accessory, connected {
+                            // Keep two physical keyboards with the same default product name.
+                            // A stale profiler entry must not survive a reconnect or rename.
+                            result = result.filter { _, old in
+                                old.magicProduct == nil || old.connected ||
+                                    (AppleDeviceClassifier.normalizedName(old.name) != normalized &&
+                                     (address == nil || old.bluetoothAddress != address))
+                            }
+                            result[device.id] = device
+                            continue
+                        }
                         if let existingID = resultKeys[dedupeKey],
                            let existing = result[existingID] {
                             // Keep one row per device. A currently connected entry wins
@@ -366,8 +406,26 @@ final class AppleBatteryScanner: ObservableObject {
                 }
             }
         }
+        // Some Bluetooth drivers publish the device only in IORegistry. Do not
+        // resurrect explicitly disconnected devices or add their factory name again.
+        for input in magic where input.bluetooth && input.category != nil && !input.product.isEmpty {
+            let name = AppleDeviceClassifier.normalizedName(input.product)
+            if let address = input.address, profiledAddresses.contains(address) { continue }
+            guard !profiledNames.contains(where: { MagicAccessory.sameName($0, name) }) else { continue }
+            let duplicate = result.values.contains { row in
+                guard let product = row.magicProduct, MagicAccessory.sameName(product, name) else { return false }
+                return row.bluetoothAddress == nil || input.address == nil || row.bluetoothAddress == input.address
+            }
+            if duplicate { continue }
+            guard let row = makeDevice(name: input.product, info: [:], kind: .accessory, connected: true,
+                                       at: stamp, magic: input, accessoryPercent: { nil }) else { continue }
+            result[row.id] = row
+        }
         return Snapshot(
-            devices: result.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
+            devices: result.values.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            },
             audioNames: audioNames,
             knownNames: knownNames,
             personalTargets: personalTargets,
@@ -384,7 +442,7 @@ final class AppleBatteryScanner: ObservableObject {
 
     private nonisolated static func makeDevice(name: String, info: [String: Any], kind: AppleDeviceKind,
                                               connected: Bool, at stamp: Date,
-                                              accessoryPercent: () -> Int?) -> UIDevice? {
+                                              magic: MagicAccessory?, accessoryPercent: () -> Int?) -> UIDevice? {
         let address = (info["device_address"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // Personal rows keep one identity across Bluetooth, USB and Wi-Fi. The link can
         // move between transports, but the user's renames and deletions must stick.
@@ -440,17 +498,25 @@ final class AppleBatteryScanner: ObservableObject {
             )
 
         case .accessory:
-            guard let level = percent(info["device_batteryLevelMain"]) ?? percent(info["device_batteryLevel"]) else {
-                return nil
-            }
+            let type = magic?.category ?? AppleDeviceClassifier.magicCategory(
+                name: name, minorType: minorType, vendorID: info["device_vendorID"] as? String
+            ) ?? category
+            let reported = ["device_batteryLevelMain", "device_batteryLevel"].lazy.compactMap {
+                MagicAccessory.profilerLevel(info[$0])
+            }.first
+            let fallback = connected && magic?.percent == nil && reported == nil ? accessoryPercent() : nil
+            let level = magic?.percent ?? reported ?? fallback
+            guard connected || level != nil else { return nil }
+            let mac = SystemAccessoryBattery.bluetoothAddress(address) ?? magic?.address
             return UIDevice(
-                id: id, kind: .bluetooth, name: name, category: category,
-                status: connected ? "已连接 · 系统蓝牙" : "未连接 · 系统蓝牙",
+                id: "apple:" + (mac ?? address ?? name), kind: .bluetooth, name: name, category: type,
+                status: connected ? (level == nil ? "已连接 · 暂无电量" : "已连接 · 系统蓝牙") : "未连接 · 系统蓝牙",
                 percent: level, charging: nil, full: nil,
-                fresh: connected, connected: connected, mapped: false, selectable: false,
-                updated: stamp, brightness: nil, volume: nil,
+                fresh: connected && level != nil, connected: connected, mapped: false, selectable: false,
+                updated: level == nil ? nil : stamp, brightness: nil, volume: nil,
                 brightnessEnabled: false, volumeEnabled: false, scanning: false,
-                runtimeEligible: false
+                runtimeEligible: false, viaAccessoryPower: fallback != nil,
+                magicProduct: magic.flatMap { $0.product.isEmpty ? nil : $0.product } ?? name, bluetoothAddress: mac
             )
 
         case .mac, .homePod, .appleTV:

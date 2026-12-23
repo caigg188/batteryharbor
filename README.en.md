@@ -53,7 +53,7 @@ Three shortcuts:
 **Batteries**
 
 - **2.4 GHz peripherals** — enumerates USB HID receivers and matches a protocol by VID/PID, interface number, Usage Page and report-descriptor shape. Read-only queries only.
-- **Bluetooth peripherals and headsets** — accessories can report battery levels through the BLE Battery Service (`0x180F / 0x2A19`). Some Bluetooth Classic keyboards and mice expose a standard HID battery field instead. When regular readings are unavailable, connected headsets can show a single level from macOS accessory power. AirPods and supported Beats models combine macOS readings with proximity advertisements from paired devices to show individual earbud and case levels and charging states. Advertisement readings are current for 15 minutes and stay visible as “last reading” for up to seven days.
+- **Bluetooth peripherals and headsets** — accessories can report battery levels through the BLE Battery Service (`0x180F / 0x2A19`). Some Bluetooth Classic keyboards and mice expose a standard HID battery field. Magic Keyboard, Magic Mouse and Magic Trackpad can also use macOS battery readings. Connected Apple input devices remain visible while waiting for a reading. When regular readings are unavailable, connected headsets can show a single level from macOS accessory power. AirPods and supported Beats models combine macOS readings with proximity advertisements from paired devices to show individual earbud and case levels and charging states. Advertisement readings are current for 15 minutes and stay visible as “last reading” for up to seven days.
 - **iPhone, iPad and Apple Watch** — an iPhone or iPad already known to this Mac can report its level over Bluetooth while nearby. The bundled libimobiledevice reads battery level and charging state over USB or a paired Wi-Fi connection. Apple Watch readings come through its paired iPhone, which is named in the device row. Both sources start automatically. Choose Trust on the first USB connection. Last readings are kept for up to 24 hours after a connection drops.
 - **Estimated runtime** — Bluetooth and 2.4 GHz peripherals use the same estimate. Supported devices supply their own remaining time. Recognized accessories start with a typical range, then learn from discharge observed on this Mac. The menu panel, list and cards share the result.
 - **System battery mapping** — each 2.4 GHz row carries a status badge; the context menu toggles it, publishing the reading to the macOS accessory power list.
@@ -287,7 +287,7 @@ Tested so far: Logitech PRO X Wireless / G304 / MX Master 3S, ATK A9 Pro, VGN S9
 Known blind spots:
 
 - QMK-family 2.4 GHz keyboards (NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek), Corsair Slipstream, HyperX, and 2.4 GHz gamepads or flight sticks.
-- Bluetooth Classic mice and keyboards without a standard HID battery field, and BLE peripherals that do not expose `0x180F`.
+- Bluetooth Classic mice and keyboards with neither a standard HID battery field nor a macOS reading, and BLE peripherals that do not expose `0x180F`.
 - Devices that are paired but not connected.
 - DDC on Intel Macs, and usually through docks, KVMs or DisplayLink.
 - macOS 14 has not been tested on real hardware.

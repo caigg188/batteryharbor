@@ -53,7 +53,7 @@
 **电量**
 
 - **2.4G 外设**：枚举 USB HID 接收器，按 VID/PID、接口号、Usage Page 与报告描述符匹配协议，只发只读查询。
-- **蓝牙外设与耳机**：蓝牙配件可通过 BLE Battery Service（`0x180F / 0x2A19`）报告电量。部分经典蓝牙键鼠可通过标准 HID 电量字段读取。已连接的耳机缺少常规读数时，可从 macOS 配件电量读取一个百分比。AirPods 和支持的 Beats 耳机结合 macOS 读数与已配对设备的邻近广播，显示左耳、右耳和充电盒电量及充电状态。广播读数在 15 分钟内视为当前值，之后最多保留 7 天并标注「上次读数」。
+- **蓝牙外设与耳机**：蓝牙配件可通过 BLE Battery Service（`0x180F / 0x2A19`）报告电量。部分经典蓝牙键鼠可通过标准 HID 电量字段读取。妙控键盘、妙控鼠标和妙控板还可从 macOS 读取电量，已连接但没有读数时仍保留一行。已连接的耳机缺少常规读数时，可从 macOS 配件电量读取一个百分比。AirPods 和支持的 Beats 耳机结合 macOS 读数与已配对设备的邻近广播，显示左耳、右耳和充电盒电量及充电状态。广播读数在 15 分钟内视为当前值，之后最多保留 7 天并标注「上次读数」。
 - **iPhone、iPad 与 Apple Watch**：本机已知的 iPhone 和 iPad 可在附近通过蓝牙读取电量。应用内置的 libimobiledevice 可通过 USB 或已配对的 Wi-Fi 连接读取电量与充电状态。Apple Watch 通过配对的 iPhone 读取，设备行会标明来源。两条路径自动启用。首次 USB 连接时在设备上确认「信任」。失联后的读数最多保留 24 小时。
 - **剩余续航预估** — 蓝牙和 2.4G 外设共用同一套续航估算。支持的设备优先显示硬件报告的时间。新连接的常见外设先显示同类参考范围，再用本机实际放电记录校准。菜单栏、设备列表和卡片同步显示结果。
 - **系统电量映射**：每台 2.4G 设备行尾一枚状态徽标，右键菜单切换，把读数发布到 macOS 配件电源列表。
@@ -314,7 +314,7 @@ CODE_SIGN_IDENTITY=- RELEASE=1 ./package-swift.sh release
 
 **同品牌不等于全系兼容**：ATK V75X 的 31 字节帧、VGN Dragonfly / VXE R1 等目前只有代码 + 测试，没有实机。
 
-**还没覆盖**：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream、HyperX，以及各厂 2.4G 手柄与飞行摇杆。蓝牙盲区包括没有标准 HID 电量字段的经典蓝牙键鼠、不暴露 `0x180F` 的低功耗蓝牙游戏外设、已配对但未连接的设备。完整清单见[盲区表](docs/COMPATIBILITY.md#5-已知不支持与盲区)。
+**还没覆盖**：QMK 系 2.4G 键盘（NuPhy / iQunix / Akko / Ducky / Varmilo / MelGeek）、Corsair Slipstream、HyperX，以及各厂 2.4G 手柄与飞行摇杆。蓝牙盲区包括缺少标准 HID 电量字段且没有系统读数的经典蓝牙键鼠、不暴露 `0x180F` 的低功耗蓝牙游戏外设、已配对但未连接的设备。完整清单见[盲区表](docs/COMPATIBILITY.md#5-已知不支持与盲区)。
 
 ## 命令行
 
