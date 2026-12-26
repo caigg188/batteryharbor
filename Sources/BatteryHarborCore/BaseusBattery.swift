@@ -1,326 +1,301 @@
 import Foundation
+import Combine
 import CoreBluetooth
+import IOBluetooth
 
-/// One row published by the Baseus vendor channel.
-public struct BaseusBatteryRow: Identifiable, Equatable, Sendable {
-    public var id: String
-    public var name: String
-    public var left: Int?
-    public var right: Int?
-    public var caseLevel: Int?
-    public var caseCharging: Bool?
-    public var connected: Bool
-    public var fresh: Bool
-    public var status: String
-    public var updated: Date?
+/// One discovery window, always started by the user. Do not adopt the first
+/// advertisement: there may be another set with the same name a moment later.
+struct BaseusDiscovery {
+    private(set) var candidates = Set<UUID>()
 
-    /// The single percentage macOS shows for the same accessory: the higher bud.
-    public var headline: Int? { [left, right].compactMap { $0 }.max() }
+    mutating func record(_ id: UUID, localName: String?, cachedName: String?) {
+        guard let name = localName ?? cachedName, BaseusName.isMC2(name) else { return }
+        candidates.insert(id)
+    }
+
+    var unique: UUID? { candidates.count == 1 ? candidates.first : nil }
 }
 
-/// Reads per-bud battery from Baseus accessories that expose their vendor GATT service.
-///
-/// Unlike `BluetoothBattery` (standard `0x180F`), this channel is never a
-/// system-connected peripheral: macOS keeps the accessory on Classic Bluetooth for
-/// audio, so the app has to scan for the vendor service and hold a second, BLE-only
-/// link. The device pushes its battery right after the notify characteristic is
-/// subscribed to; read queries are only used for manual refreshes.
-///
-/// Ownership: only advertised names already known to `system_profiler` may be
-/// connected to, so a neighbour's earbuds are never touched. TWS pairs that share
-/// one product name are treated as one device, because they report the same state.
-public final class BaseusBattery: NSObject, @unchecked Sendable {
+/// A new connection always starts with an empty session. Even a known peripheral
+/// must send a supported notification before a manual read is allowed.
+struct BaseusSession {
+    let id: UUID
+    private(set) var reading = BaseusBatteryReading()
+
+    mutating func receive(_ data: Data, from sender: UUID, at now: Date) -> Bool {
+        guard id == sender, let frame = BaseusWire.decode(data) else { return false }
+        return BaseusBatteryParser.apply(frame, to: &reading, at: now)
+    }
+
+    func mayQuery(_ sender: UUID) -> Bool {
+        id == sender && reading.budsUpdated != nil
+    }
+}
+
+/// The Classic audio address and CoreBluetooth UUID are different namespaces.
+/// Only the user's explicit selection can bind them. Never connect by name.
+@MainActor
+public final class BaseusBattery: NSObject, ObservableObject {
+    public enum State: Equatable {
+        case idle, searching, empty, ambiguous, confirm(UUID), connecting, active, failed
+    }
+
+    @Published public private(set) var state: State = .idle
+    public private(set) var address: String?
     private let serviceUUID = CBUUID(string: "53527AA4-29F7-AE11-4E74-997334782568")
     private let writeUUID = CBUUID(string: "EE684B1A-1E9B-ED3E-EE55-F894667E92AC")
     private let notifyUUID = CBUUID(string: "654B749C-E37F-AE1F-EBAB-40CA133E3690")
-
-    /// A reading older than this is shown as the previous value, even while linked.
-    public static let staleAfter: TimeInterval = 1800
-    /// How long one discovery pass listens before yielding the radio.
-    private static let scanWindow: TimeInterval = 8
-    /// Re-read interval for a linked device; the device also pushes on its own.
-    private static let linkPollInterval: TimeInterval = 60
-    /// Retry interval while an already-known Baseus device is offline.
-    private static let retryInterval: TimeInterval = 60
-    /// Discovery cadence when no Baseus device has been seen yet.
-    private static let idleInterval: TimeInterval = 120
-    /// How often the timer wakes the housekeeping pass.
-    private static let tickInterval: TimeInterval = 30
-
-    private struct Link {
-        let peripheral: CBPeripheral
-        var name: String
-        var write: CBCharacteristic?
-        var reading = BaseusBatteryReading()
-        var linked = false
-        var lastQuery: Date?
+    private let defaults: UserDefaults
+    private static let bindingsKey = "BaseusMC2Bindings"
+    private var bindings: [String: String] {
+        didSet {
+            if bindings != oldValue { defaults.set(bindings, forKey: Self.bindingsKey) }
+        }
     }
 
-    private let lock = NSLock()
+    private var disconnectNotice: IOBluetoothUserNotification?
     private var central: CBCentralManager?
-    private var links: [UUID: Link] = [:]
-    private var scanning = false
-    private var lastScan: Date?
-    private var scanStop: DispatchWorkItem?
-    private var timer: Timer?
-    private var knownNames: [String] = []
-    private var rows: [BaseusBatteryRow] = []
+    private var peripheral: CBPeripheral?
+    private var discovery = BaseusDiscovery()
+    private var candidate: CBPeripheral?
+    private var session: BaseusSession?
+    private var write: CBCharacteristic?
+    private var notify: CBCharacteristic?
+    private var timeout: Task<Void, Never>?
 
-    public override init() {
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        bindings = defaults.dictionary(forKey: Self.bindingsKey) as? [String: String] ?? [:]
         super.init()
     }
 
-    public var snapshot: [BaseusBatteryRow] {
-        lock.lock()
-        defer { lock.unlock() }
-        return rows
+    public var enabled: Bool {
+        guard let address else { return false }
+        return bindings[address] != nil
     }
 
-    /// Starts only the timer. Bluetooth is opened by `refresh()` after the user has
-    /// already granted access, matching `BluetoothBattery`'s first-use behaviour.
-    public func refreshAuthorization() {
-        switch CBManager.authorization {
-        case .allowedAlways:
-            start()
-        case .denied, .restricted:
-            if timer != nil { stop() }
-        default:
-            break
+    /// Called with the one eligible audio device, or nil when disconnected,
+    /// ambiguous, deleted, not authorised or the profiler failed. Nil paired
+    /// means the profiler failed and must not erase saved choices.
+    public func update(address next: String?, paired: Set<String>?) {
+        if let paired, !bindings.isEmpty {
+            bindings = bindings.filter { paired.contains($0.key) }
         }
+        let target = next.flatMap { paired?.contains($0) == true ? $0 : nil }
+        guard target != address else { return }
+        stop()
+        address = target
+        if enabled { reconnect() }
     }
 
-    /// Names `system_profiler` reports for paired Bluetooth devices. The vendor channel
-    /// is only adopted when the advertisement matches one of them.
-    public func updateKnownNames(_ names: Set<String>?) {
-        guard let names else { return }
-        lock.lock()
-        let changed = Set(knownNames) != names
-        knownNames = Array(names)
-        lock.unlock()
-        // The first profiler answer usually arrives just after launch; without this the
-        // first discovery pass would wait for the next timer tick.
-        if changed, timer != nil, !scanning {
-            refresh()
-        }
-    }
-
-    public func start() {
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
-            self?.refresh()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-        refresh()
+    public func forget(_ target: String) {
+        bindings[target] = nil
+        if address == target { reset() }
     }
 
     public func stop() {
-        timer?.invalidate()
-        timer = nil
-        scanStop?.cancel()
-        scanStop = nil
-        central?.stopScan()
-        scanning = false
-        lastScan = nil
-        if let central {
-            for link in links.values { central.cancelPeripheralConnection(link.peripheral) }
-        }
-        links.removeAll()
-        publish()
+        reset()
+        address = nil
     }
 
-    /// Re-reads linked devices, or looks for them when a link is down.
-    public func refresh(force: Bool = false) {
-        guard CBManager.authorization == .allowedAlways else { return }
-        let central = ensureCentral()
-        guard central.state == .poweredOn else {
-            publish()
-            return
-        }
-        let now = Date()
-        for identifier in Array(links.keys) {
-            guard var link = links[identifier], link.peripheral.state == .connected else { continue }
-            if force || link.lastQuery.map({ now.timeIntervalSince($0) >= Self.linkPollInterval }) ?? true {
-                link.lastQuery = now
-                links[identifier] = link
-                queryBattery(link)
-            }
-        }
-        let needsDiscovery = links.isEmpty
-            || links.values.contains { $0.peripheral.state != .connected }
-        if needsDiscovery, !scanning {
-            let interval = links.isEmpty ? Self.idleInterval : Self.retryInterval
-            if force || lastScan.map({ now.timeIntervalSince($0) >= interval }) ?? true {
-                startScan()
-            }
-        }
-        publish()
+    public func current(for target: String, at now: Date) -> BaseusBatteryReading? {
+        guard target == address, state == .active, peripheral?.state == .connected,
+              central?.state == .poweredOn, CBManager.authorization == .allowedAlways,
+              notify?.isNotifying == true else { return nil }
+        return session?.reading.current(at: now)
     }
 
-    // MARK: - Discovery
-
-    private func ensureCentral() -> CBCentralManager {
-        if let central { return central }
-        let manager = CBCentralManager(delegate: nil, queue: .main,
-                                       options: [CBCentralManagerOptionShowPowerAlertKey: false])
-        central = manager
-        manager.delegate = self
-        return manager
+    public func search(for target: String) {
+        guard address == target, !enabled else { return }
+        reset()
+        state = .searching
+        openCentral()
     }
 
-    private func startScan() {
-        guard let central, central.state == .poweredOn else { return }
-        lock.lock()
-        let hasKnownNames = !knownNames.isEmpty
-        lock.unlock()
-        guard hasKnownNames else { return }
-        scanning = true
-        lastScan = Date()
-        central.scanForPeripherals(withServices: [serviceUUID], options: nil)
-        let work = DispatchWorkItem { [weak self] in
-            self?.central?.stopScan()
-            self?.scanning = false
-            self?.scanStop = nil
-        }
-        scanStop = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.scanWindow, execute: work)
+    public func confirm(_ id: UUID, for target: String) {
+        guard address == target, state == .confirm(id), discovery.unique == id else { return }
+        connect(id)
     }
 
-    /// Picks the paired display name for an advertisement, ignoring the vendor prefix
-    /// the advertisement may drop ("Bowie MC2" vs "Baseus Bowie MC2").
-    private func knownName(for advertised: String) -> String? {
-        lock.lock()
-        let names = knownNames
-        lock.unlock()
-        return names.first { BaseusName.matches($0, advertised) }
+    public func cancelSetup(for target: String) {
+        if address == target, !enabled { reset() }
     }
 
-    private func queryBattery(_ link: Link) {
-        guard let write = link.write, link.peripheral.state == .connected else { return }
+    /// No polling. Unknown protocol variants (including plain AA frames) never
+    /// trigger writes. The two MC2 commands only request battery levels.
+    public func refresh() {
+        guard enabled, let address else { return }
+        if state == .failed { reconnect(); return }
+        guard liveAudio() != nil else { reset(.failed); return }
+        guard current(for: address, at: Date()) != nil, let write,
+              let peripheral, session?.mayQuery(peripheral.identifier) == true else { return }
         for command in [BaseusCommand.budBattery, BaseusCommand.caseBattery] {
-            link.peripheral.writeValue(BaseusWire.readQuery(command), for: write, type: .withResponse)
+            peripheral.writeValue(BaseusWire.readQuery(command), for: write, type: .withResponse)
         }
     }
 
-    // MARK: - Publishing
-
-    private func publish() {
-        let now = Date()
-        var next: [BaseusBatteryRow] = []
-        for (identifier, link) in links {
-            guard link.linked || link.reading.updated != nil else { continue }
-            let fresh = link.linked && link.reading.updated.map {
-                now.timeIntervalSince($0) <= Self.staleAfter
-            } ?? false
-            let status: String
-            if link.linked {
-                status = fresh ? "已连接 · 蓝牙电量" : "已连接 · 暂无新读数"
-            } else {
-                status = "蓝牙未连接 · 上次电量"
-            }
-            next.append(BaseusBatteryRow(id: "baseus:" + identifier.uuidString, name: link.name,
-                                         left: link.reading.left, right: link.reading.right,
-                                         caseLevel: link.reading.caseLevel,
-                                         caseCharging: link.reading.caseCharging,
-                                         connected: link.linked, fresh: fresh, status: status,
-                                         updated: link.reading.updated))
-        }
-        next.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        lock.lock()
-        rows = next
-        lock.unlock()
-    }
-}
-
-extension BaseusBattery: CBCentralManagerDelegate {
-    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state == .poweredOn, timer != nil, !scanning {
-            startScan()
-        }
-        publish()
+    private func reconnect() {
+        reset()
+        state = .connecting
+        openCentral()
     }
 
-    public func centralManager(_ central: CBCentralManager,
-                               didDiscover peripheral: CBPeripheral,
-                               advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        if links[peripheral.identifier] != nil {
-            if peripheral.state == .disconnected {
-                central.connect(peripheral, options: nil)
-            }
-            return
+    // Profiler snapshots can be up to two minutes old. Recheck the actual
+    // paired Classic link before scanning, connecting or sending a manual read.
+    private func liveAudio() -> IOBluetoothDevice? {
+        guard CBManager.authorization == .allowedAlways, let address,
+              let device = IOBluetoothDevice(addressString: address),
+              device.isPaired(), device.isConnected() else { return nil }
+        return device
+    }
+
+    @objc private nonisolated func audioDisconnected(_ notice: IOBluetoothUserNotification,
+                                                    device: IOBluetoothDevice) {
+        let key = ObjectIdentifier(notice)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.disconnectNotice, ObjectIdentifier(current) == key else { return }
+            self.reset(.failed)
         }
-        let advertised = peripheral.name
-            ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        guard let advertised, let name = knownName(for: advertised) else { return }
-        // A TWS pair advertises under one product name; keep a single row for it.
-        guard !links.values.contains(where: { $0.name == name }) else { return }
+    }
+
+    private func openCentral() {
+        guard let audio = liveAudio() else { reset(.failed); return }
+        disconnectNotice = audio.register(forDisconnectNotification: self, selector: #selector(audioDisconnected(_:device:)))
+        // All delegate callbacks use the main queue. Dropping this manager on
+        // stop also invalidates pending callbacks from the previous session.
+        central = CBCentralManager(delegate: self, queue: .main,
+                                   options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        limit(seconds: 12)
+    }
+
+    private func limit(seconds: Int) {
+        timeout?.cancel()
+        timeout = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            if self.state == .searching { self.finishSearch() }
+            else { self.reset(.failed) }
+        }
+    }
+
+    private func finishSearch() {
+        central?.stopScan()
+        if let id = discovery.unique {
+            state = .confirm(id)
+        } else {
+            reset(discovery.candidates.isEmpty ? .empty : .ambiguous)
+        }
+    }
+
+    private func connect(_ id: UUID) {
+        guard let central, central.state == .poweredOn, liveAudio() != nil,
+              let peripheral = candidate ?? central.retrievePeripherals(withIdentifiers: [id]).first,
+              peripheral.identifier == id else { reset(.failed); return }
+        state = .connecting
+        self.peripheral = peripheral
+        session = BaseusSession(id: id)
         peripheral.delegate = self
-        links[peripheral.identifier] = Link(peripheral: peripheral, name: name)
+        limit(seconds: 15)
         central.connect(peripheral, options: nil)
     }
 
+    private func reset(_ next: State = .idle) {
+        timeout?.cancel()
+        timeout = nil
+        disconnectNotice?.unregister()
+        disconnectNotice = nil
+        central?.delegate = nil
+        peripheral?.delegate = nil
+        if central?.isScanning == true { central?.stopScan() }
+        if let peripheral { central?.cancelPeripheralConnection(peripheral) }
+        central = nil
+        peripheral = nil
+        write = nil
+        notify = nil
+        session = nil
+        candidate = nil
+        discovery = BaseusDiscovery()
+        state = next
+    }
+}
+
+extension BaseusBattery: @preconcurrency CBCentralManagerDelegate {
+    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard central === self.central else { return }
+        guard central.state == .poweredOn else { reset(.failed); return }
+        if state == .searching {
+            central.scanForPeripherals(withServices: [serviceUUID], options: nil)
+            limit(seconds: 8)
+        } else if state == .connecting, peripheral == nil, let address,
+                  let saved = bindings[address], let id = UUID(uuidString: saved) {
+            connect(id)
+        }
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                               advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard central === self.central, state == .searching else { return }
+        discovery.record(peripheral.identifier, localName: advertisementData[CBAdvertisementDataLocalNameKey] as? String,
+                         cachedName: peripheral.name)
+        if discovery.unique == peripheral.identifier { candidate = peripheral }
+    }
+
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard central === self.central, peripheral === self.peripheral else { return }
+        guard liveAudio() != nil else { reset(.failed); return }
         peripheral.discoverServices([serviceUUID])
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral,
                                error: Error?) {
-        if var link = links[peripheral.identifier] {
-            link.linked = false
-            link.write = nil
-            links[peripheral.identifier] = link
-        }
-        publish()
+        if central === self.central, peripheral === self.peripheral { reset(.failed) }
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
                                error: Error?) {
-        if var link = links[peripheral.identifier] {
-            link.linked = false
-            link.write = nil
-            links[peripheral.identifier] = link
-        }
-        publish()
+        if central === self.central, peripheral === self.peripheral { reset(.failed) }
     }
 }
 
-extension BaseusBattery: CBPeripheralDelegate {
+extension BaseusBattery: @preconcurrency CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        for service in peripheral.services ?? [] where service.uuid == serviceUUID {
-            peripheral.discoverCharacteristics([writeUUID, notifyUUID], for: service)
-        }
+        guard peripheral === self.peripheral else { return }
+        guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == serviceUUID })
+        else { reset(.failed); return }
+        peripheral.discoverCharacteristics([writeUUID, notifyUUID], for: service)
     }
 
-    public func peripheral(_ peripheral: CBPeripheral,
-                           didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        for characteristic in service.characteristics ?? [] {
-            if characteristic.uuid == writeUUID {
-                links[peripheral.identifier]?.write = characteristic
-            }
-            if characteristic.uuid == notifyUUID {
-                peripheral.setNotifyValue(true, for: characteristic)
-            }
-        }
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService,
+                           error: Error?) {
+        guard peripheral === self.peripheral, service.uuid == serviceUUID else { return }
+        guard error == nil, let characteristics = service.characteristics,
+              let notify = characteristics.first(where: { $0.uuid == notifyUUID }),
+              !notify.properties.intersection([.notify, .indicate]).isEmpty
+        else { reset(.failed); return }
+        write = characteristics.first { $0.uuid == writeUUID && $0.properties.contains(.write) }
+        self.notify = notify
+        peripheral.setNotifyValue(true, for: notify)
     }
 
-    public func peripheral(_ peripheral: CBPeripheral,
-                           didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard characteristic.isNotifying, error == nil else { return }
-        if var link = links[peripheral.identifier] {
-            link.linked = true
-            link.lastQuery = Date()
-            links[peripheral.identifier] = link
-            queryBattery(link)
-        }
-        publish()
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                           error: Error?) {
+        guard peripheral === self.peripheral, characteristic === notify else { return }
+        if error != nil || !characteristic.isNotifying { reset(.failed) }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic,
                            error: Error?) {
-        guard let data = characteristic.value, let frame = BaseusWire.decode(data),
-              var link = links[peripheral.identifier],
-              BaseusBatteryParser.apply(frame, to: &link.reading) else { return }
-        links[peripheral.identifier] = link
-        publish()
+        guard peripheral === self.peripheral, characteristic === notify,
+              peripheral.state == .connected, error == nil, let address,
+              let data = characteristic.value,
+              session?.receive(data, from: peripheral.identifier, at: Date()) == true,
+              session?.reading.budsUpdated != nil else { return }
+        // Save a selection only after this session actually delivered ear levels.
+        if state == .connecting {
+            timeout?.cancel()
+            timeout = nil
+            bindings[address] = peripheral.identifier.uuidString
+            state = .active
+        }
     }
 }

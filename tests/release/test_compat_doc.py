@@ -85,8 +85,8 @@ class CompatibilityDocumentTests(unittest.TestCase):
     def test_a_stale_english_readme_number_fails(self):
         target = self.tmp / "README.en.md"
         text = target.read_text(encoding="utf-8")
-        self.assertIn("**14** test reports", text, "the English README no longer repeats the count")
-        target.write_text(text.replace("**14** test reports", "**13** test reports", 1), encoding="utf-8")
+        self.assertIn("**15** test reports", text, "the English README no longer repeats the count")
+        target.write_text(text.replace("**15** test reports", "**13** test reports", 1), encoding="utf-8")
         result = self.check()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("README.en.md says 13", result.stderr)
@@ -94,8 +94,8 @@ class CompatibilityDocumentTests(unittest.TestCase):
     def test_a_stale_readme_number_fails(self):
         target = self.tmp / "README.md"
         text = target.read_text(encoding="utf-8")
-        self.assertIn("14 组实测", text, "README no longer repeats the report count")
-        target.write_text(text.replace("14 组实测", "13 组实测", 1), encoding="utf-8")
+        self.assertIn("15 组实测", text, "README no longer repeats the report count")
+        target.write_text(text.replace("15 组实测", "13 组实测", 1), encoding="utf-8")
         result = self.check()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("README.md says 13", result.stderr)

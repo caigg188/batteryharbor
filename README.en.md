@@ -53,7 +53,7 @@ Three shortcuts:
 **Batteries**
 
 - **2.4 GHz peripherals** — enumerates USB HID receivers and matches a protocol by VID/PID, interface number, Usage Page and report-descriptor shape. Read-only queries only.
-- **Bluetooth peripherals and headsets** — accessories can report battery levels through the BLE Battery Service (`0x180F / 0x2A19`). Some Bluetooth Classic keyboards and mice expose a standard HID battery field. Magic Keyboard, Magic Mouse and Magic Trackpad can also use macOS battery readings. Connected Apple input devices remain visible while waiting for a reading. When regular readings are unavailable, connected headsets can show a single level from macOS accessory power. AirPods and supported Beats models combine macOS readings with proximity advertisements from paired devices to show individual earbud and case levels and charging states. Advertisement readings are current for 15 minutes and stay visible as “last reading” for up to seven days.
+- **Bluetooth peripherals and headsets** — accessories can report battery levels through the BLE Battery Service (`0x180F / 0x2A19`). Some Bluetooth Classic keyboards and mice expose a standard HID battery field. Magic Keyboard, Magic Mouse and Magic Trackpad can also use macOS battery readings. Connected Apple input devices remain visible while waiting for a reading. When regular readings are unavailable, connected headsets can show a single level from macOS accessory power. For a connected Baseus Bowie MC2, right-click its row or card and select “分耳电量…” to confirm your earbuds and see separate left, right and case levels. AirPods and supported Beats models combine macOS readings with proximity advertisements from paired devices to show individual earbud and case levels and charging states. Advertisement readings are current for 15 minutes and stay visible as “last reading” for up to seven days.
 - **iPhone, iPad and Apple Watch** — an iPhone or iPad already known to this Mac can report its level over Bluetooth while nearby. The bundled libimobiledevice reads battery level and charging state over USB or a paired Wi-Fi connection. Apple Watch readings come through its paired iPhone, which is named in the device row. Both sources start automatically. Choose Trust on the first USB connection. Last readings are kept for up to 24 hours after a connection drops.
 - **Estimated runtime** — Bluetooth and 2.4 GHz peripherals use the same estimate. Supported devices supply their own remaining time. Recognized accessories start with a typical range, then learn from discharge observed on this Mac. The menu panel, list and cards share the result.
 - **System battery mapping** — each 2.4 GHz row carries a status badge; the context menu toggles it, publishing the reading to the macOS accessory power list.
@@ -270,7 +270,7 @@ Permission state can be inspected without prompting:
 | --- | --- | --- |
 | Input Monitoring | 2.4 GHz receivers and Bluetooth Classic HID devices | Querying a receiver or reading its standard HID battery field |
 | Accessibility / Device control | Display media-key mapping | Installing a `CGEvent` tap and forwarding brightness / volume / mute |
-| Bluetooth | Scanning BLE batteries | Reading the Battery Service |
+| Bluetooth | Reading BLE battery levels | Battery Service and opted-in Baseus MC2 earbud levels |
 | Notifications | Turning on low-battery notifications | Delivering local alerts through Notification Center |
 | Login item | Turning on "launch at login" | `SMAppService` registration |
 
@@ -278,7 +278,7 @@ Permission state can be inspected without prompting:
 
 ## Hardware compatibility
 
-**14** test reports cover **11** devices, including the Baseus Bowie MC2. The compatibility matrix lists receiver IDs where relevant, test conditions, and reported readings. [Compatibility matrix (Chinese)](docs/COMPATIBILITY.md)
+**15** test reports cover **11** devices, including the Baseus Bowie MC2. The compatibility matrix lists receiver IDs where relevant, test conditions, and reported readings. [Compatibility matrix (Chinese)](docs/COMPATIBILITY.md)
 
 Tested so far: Logitech PRO X Wireless / G304 / MX Master 3S, ATK A9 Pro, VGN S99, Keychron K3 Max, PMO80, MCHOSE K87 V3, Xiaomi Bluetooth voice remote, and a VX2457-2K-PRO display (DDC brightness and volume).
 

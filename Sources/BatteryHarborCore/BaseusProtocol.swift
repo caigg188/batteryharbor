@@ -33,7 +33,7 @@ public enum BaseusWire {
     public static func decode(_ data: Data) -> BaseusFrame? {
         let bytes = [UInt8](data)
         guard bytes.count >= headerLength + checksumLength + 1 else { return nil }
-        guard Array(bytes.prefix(2)) == magic else { return nil }
+        guard Array(bytes.prefix(2)) == magic, bytes[4] == 0x02, bytes[5] == 0x01 else { return nil }
 
         let declared = Int(bytes[2]) << 8 | Int(bytes[3])
         guard declared == bytes.count else { return nil }
@@ -86,15 +86,37 @@ public struct BaseusBatteryReading: Equatable, Sendable {
     public var right: Int?
     public var caseLevel: Int?
     public var caseCharging: Bool?
-    public var updated: Date?
+    public fileprivate(set) var budsUpdated: Date?
+    public fileprivate(set) var caseUpdated: Date?
+
+    /// Both buds arrive together. A lid event must never renew an old ear sample or vice versa.
+    public static let staleAfter: TimeInterval = 30 * 60
+
+    public func current(at now: Date) -> Self {
+        func valid(_ stamp: Date?) -> Bool {
+            guard let stamp else { return false }
+            return (0...Self.staleAfter).contains(now.timeIntervalSince(stamp))
+        }
+        var result = self
+        if !valid(budsUpdated) {
+            result.left = nil
+            result.right = nil
+            result.budsUpdated = nil
+        }
+        if !valid(caseUpdated) {
+            result.caseLevel = nil
+            result.caseCharging = nil
+            result.caseUpdated = nil
+        }
+        return result
+    }
 
     public init(left: Int? = nil, right: Int? = nil, caseLevel: Int? = nil,
-                caseCharging: Bool? = nil, updated: Date? = nil) {
+                caseCharging: Bool? = nil) {
         self.left = left
         self.right = right
         self.caseLevel = caseLevel
         self.caseCharging = caseCharging
-        self.updated = updated
     }
 
     /// The single percentage macOS shows for the same accessory: the higher bud.
@@ -113,22 +135,23 @@ public enum BaseusBatteryParser {
         case BaseusCommand.budBattery:
             // `L 00 R 01`; the fixed bud markers are not charging flags. Rejecting other
             // layouts keeps a future opcode reuse from being read as left/right levels.
-            guard frame.payload.count >= 4,
+            guard frame.payload.count == 4,
                   frame.payload[1] == 0x00,
                   frame.payload[3] == 0x01,
                   let left = percent(frame.payload[0]),
                   let right = percent(frame.payload[2]) else { return false }
             reading.left = left
             reading.right = right
+            reading.budsUpdated = stamp
         case BaseusCommand.caseBattery:
-            guard frame.payload.count >= 2,
+            guard frame.payload.count == 2, frame.payload[1] <= 1,
                   let level = percent(frame.payload[0]) else { return false }
             reading.caseLevel = level
             reading.caseCharging = frame.payload[1] != 0
+            reading.caseUpdated = stamp
         default:
             return false
         }
-        reading.updated = stamp
         return true
     }
 
@@ -149,6 +172,10 @@ public enum BaseusName {
         // The BLE advertisement may drop the vendor prefix that system_profiler keeps.
         if words.first == "baseus" { words.removeFirst() }
         return words.joined(separator: " ")
+    }
+
+    public static func isMC2(_ raw: String) -> Bool {
+        normalized(raw) == "bowie mc2"
     }
 
     public static func matches(_ lhs: String, _ rhs: String) -> Bool {

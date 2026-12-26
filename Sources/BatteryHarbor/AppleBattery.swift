@@ -10,6 +10,7 @@ import BatteryHarborCore
 final class AppleBatteryScanner: ObservableObject {
     struct Snapshot: Sendable {
         var devices: [UIDevice]
+        var baseus = BaseusAudioProfile()
         /// Normalised name → display name for paired Apple audio devices. The monitor only
         /// accepts advertisements whose name is in this set, so a neighbour's AirPods are
         /// never adopted as the user's.
@@ -39,6 +40,7 @@ final class AppleBatteryScanner: ObservableObject {
         }
     }
 
+    private(set) var baseusProfile: BaseusAudioProfile?
     @Published private(set) var devices: [UIDevice] = []
     @Published private(set) var knownBluetoothNames: Set<String>?
     @Published private(set) var audioNames: [String: String] = [:]
@@ -105,6 +107,7 @@ final class AppleBatteryScanner: ObservableObject {
     func setBluetoothReady(_ ready: Bool) {
         guard bluetoothReady != ready else { return }
         bluetoothReady = ready
+        baseusProfile = nil
         guard timer != nil else { return }
         updateBluetoothMonitors()
         // The monitor's allowlist was cleared while Bluetooth was off; repopulate it now
@@ -137,6 +140,7 @@ final class AppleBatteryScanner: ObservableObject {
         personalReadings = [:]
         ideviceReadings = [:]
         lastSnapshot = nil
+        baseusProfile = nil
         knownBluetoothNames = nil
         audioNames = [:]
         if !devices.isEmpty { devices = [] }
@@ -158,12 +162,14 @@ final class AppleBatteryScanner: ObservableObject {
                 // Keep the last good profiler/advertisement data on failure. A fallback
                 // level needs a connected profiler entry from the same refresh.
                 guard let known = snapshot.knownNames else {
+                    self.baseusProfile = nil
                     if self.lastSnapshot != nil {
                         self.lastSnapshot?.devices.removeAll { $0.viaAccessoryPower || $0.magicProduct != nil }
                         self.rebuildDevices()
                     }
                     return
                 }
+                self.baseusProfile = self.bluetoothReady ? snapshot.baseus : nil
                 self.lastSnapshot = snapshot
                 self.knownBluetoothNames = known
                 self.audioNames = snapshot.audioNames
@@ -306,6 +312,7 @@ final class AppleBatteryScanner: ObservableObject {
         var resultKeys: [String: String] = [:]
         var audioNames: [String: String] = [:]
         var knownNames = Set<String>()
+        var baseus = BaseusAudioProfile()
         var personalTargets: [String: ApplePersonalTarget] = [:]
         var watchTargetsByModel: [String: ApplePersonalTarget] = [:]
         var watchTargets: [String: ApplePersonalTarget] = [:]
@@ -348,7 +355,10 @@ final class AppleBatteryScanner: ObservableObject {
                         // classifier does not recognise.
                         if kind?.isPersonalDevice != true { knownNames.insert(normalized) }
                         guard let kind else { continue }
-                        if kind == .audio { audioNames[normalized] = name }
+                        if kind == .audio {
+                            audioNames[normalized] = name
+                            baseus.record(name: name, address: address, online: connected)
+                        }
                         if kind == .phone || kind == .tablet || kind == .watch {
                             let target = ApplePersonalTarget(displayName: name, kind: kind,
                                                              model: model, connected: connected)
@@ -421,7 +431,7 @@ final class AppleBatteryScanner: ObservableObject {
                                        at: stamp, magic: input, accessoryPercent: { nil }) else { continue }
             result[row.id] = row
         }
-        return Snapshot(
+        var snapshot = Snapshot(
             devices: result.values.sorted {
                 let order = $0.name.localizedStandardCompare($1.name)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
@@ -434,6 +444,8 @@ final class AppleBatteryScanner: ObservableObject {
                 $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
             }
         )
+        snapshot.baseus = baseus
+        return snapshot
     }
 
     static func parse(_ data: Data?, at stamp: Date = Date()) -> [UIDevice] {

@@ -778,6 +778,7 @@ struct HarborDeviceRow: View {
     @State private var hover = false
     @State private var renaming = false
     @State private var deleting = false
+    @State private var setupBaseus: UIDevice?
     @State private var draftName = ""
     @Environment(\.colorScheme) private var scheme
 
@@ -844,6 +845,9 @@ struct HarborDeviceRow: View {
                 draftName = device.name
                 renaming = true
             } label: { Label("重命名…", systemImage: "pencil") }
+            if device.baseusAddress != nil {
+                Button { setupBaseus = device } label: { Label("分耳电量…", systemImage: "earbuds") }
+            }
             if !unrecognized {
                 Button { store.refresh(device) } label: { Label("重新读取", systemImage: "arrow.clockwise") }
             }
@@ -856,6 +860,11 @@ struct HarborDeviceRow: View {
             }
             Divider()
             Button(role: .destructive) { deleting = true } label: { Label("删除设备", systemImage: "trash") }
+        }
+        .sheet(item: $setupBaseus) { selected in
+            if let address = selected.baseusAddress {
+                BaseusSetupSheet(battery: store.baseus, address: address)
+            }
         }
         .sheet(isPresented: $renaming) {
             RenameDeviceSheet(store: store, device: device, palette: palette)
@@ -919,6 +928,7 @@ struct HarborDeviceCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var renaming = false
     @State private var deleting = false
+    @State private var setupBaseus: UIDevice?
     @State private var draftName = ""
     @State private var hover = false
 
@@ -983,6 +993,9 @@ struct HarborDeviceCard: View {
                 draftName = device.name
                 renaming = true
             } label: { Label("重命名…", systemImage: "pencil") }
+            if device.baseusAddress != nil {
+                Button { setupBaseus = device } label: { Label("分耳电量…", systemImage: "earbuds") }
+            }
             if !unrecognized {
                 Button { store.refresh(device) } label: { Label("重新读取", systemImage: "arrow.clockwise") }
             }
@@ -995,6 +1008,11 @@ struct HarborDeviceCard: View {
             }
             Divider()
             Button(role: .destructive) { deleting = true } label: { Label("删除设备", systemImage: "trash") }
+        }
+        .sheet(item: $setupBaseus) { selected in
+            if let address = selected.baseusAddress {
+                BaseusSetupSheet(battery: store.baseus, address: address)
+            }
         }
         .sheet(isPresented: $renaming) {
             RenameDeviceSheet(store: store, device: device, palette: palette)
