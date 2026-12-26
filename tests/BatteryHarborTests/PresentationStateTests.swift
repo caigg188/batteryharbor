@@ -36,6 +36,32 @@ final class PresentationStateTests: XCTestCase {
         }
     }
 
+    func testPanelChargesOneHeadingPerGroupAndOnlyScrollsAtTheHeightLimit() async {
+        await MainActor.run {
+            let store = DeviceStore(demo: .full)
+            let full = PanelMetrics(store: store).height
+            XCTAssertEqual(full, 520, "Five receivers, one Bluetooth device and one display fit without scrolling")
+
+            let device = store.wireless.removeLast()
+            XCTAssertEqual(PanelMetrics(store: store).height, full - PanelMetrics.rowHeight)
+
+            store.bluetooth.removeAll()
+            let group = PanelMetrics.sectionGap + PanelMetrics.sectionLabel + PanelMetrics.labelGap
+            let reduced = full - 2 * PanelMetrics.rowHeight - group
+            XCTAssertEqual(PanelMetrics(store: store).height, reduced)
+
+            store.needsReadAuthorization = true
+            XCTAssertEqual(PanelMetrics(store: store).height,
+                           reduced + PanelMetrics.sectionGap + PanelMetrics.permissionHeight)
+            for index in 0..<5 {
+                var extra = device
+                extra.id = "preview-\(index)"
+                store.wireless.append(extra)
+            }
+            XCTAssertEqual(PanelMetrics(store: store).height, PanelMetrics.maxHeight)
+        }
+    }
+
     func testOnlyOnlineRevealDoesNotChangeTheSavedScope() async {
         await MainActor.run {
             let store = DeviceStore(demo: .offlinePanel)

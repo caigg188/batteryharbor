@@ -84,7 +84,7 @@ private struct HarborMainPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum ScrollAnchor { case top }
-    private let horizontalInset: CGFloat = 26
+    private let horizontalInset = HarborSpacing.pageInset
 
     var body: some View {
         let route = router.route
@@ -102,8 +102,8 @@ private struct HarborMainPage: View {
                                 $0.disablesAnimations = true
                             }
                             .padding(.horizontal, horizontalInset)
-                            .padding(.top, 18)
-                            .padding(.bottom, 28)
+                            .padding(.top, HarborSpacing.pageTop)
+                            .padding(.bottom, HarborSpacing.pageInset)
                             .id(route.section)
                             .transition(.asymmetric(insertion: .offset(y: 5), removal: .identity))
                     }
@@ -165,23 +165,23 @@ struct HarborSidebar: View {
     @Environment(\.harborSurfaceMaterial) private var surfaceMaterial
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var groups: [DeviceGroup] { store.groups(for: appearance.grouping) }
     private var preferences: [MainSection] { [.appearance, .general] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 38)
             brand
-                .padding(.horizontal, 10)
-                .padding(.bottom, 26)
+                .padding(.horizontal, HarborSpacing.compact)
+                .padding(.top, 40)
+                .padding(.bottom, HarborSpacing.group)
+                .fixedSize(horizontal: false, vertical: true)
 
             navigation
 
-            Spacer(minLength: 22)
-            statusCard
+            Spacer(minLength: HarborSpacing.group)
+            statusCard.fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 14)
+        .padding(.horizontal, HarborSpacing.compact)
+        .padding(.bottom, HarborSpacing.group)
         .frame(width: 218)
         .frame(maxHeight: .infinity)
         .background {
@@ -227,20 +227,50 @@ struct HarborSidebar: View {
     }
 
     private var navigation: some View {
+        let groups = store.groups(for: appearance.grouping)
+        let selection = selectedID(in: groups)
+        let items = navigationItems(groups, selectedID: selection)
+        // Only the middle of the sidebar can scroll. Leave the brand and watch card pinned.
+        return ViewThatFits(in: .vertical) {
+            items.fixedSize(horizontal: false, vertical: true)
+            ScrollViewReader { proxy in
+                HarborScrollSurface(compactScroller: true) { items }
+                    .onChange(of: selection, initial: true) { _, id in
+                        guard let id else { return }
+                        if id == MainSection.overview.id {
+                            proxy.scrollTo("workbench", anchor: .top)
+                        } else {
+                            proxy.scrollTo(id)
+                        }
+                    }
+            }
+        }
+    }
+
+    private func selectedID(in groups: [DeviceGroup]) -> String? {
         let route = router.route
-        let groups = groups
-        return VStack(alignment: .leading, spacing: 0) {
-            groupLabel("工作台")
-            VStack(spacing: 3) {
-                navItem(id: "overview", title: "概览", symbol: "square.grid.2x2",
-                        count: nil, selected: route.section == .overview) {
+        switch route.section {
+        case .devices:
+            let key = route.group ?? groups.first?.key
+            return groups.first { $0.key == key }?.id
+        case .displays:
+            return groups.first { $0.isDisplay }?.id
+        default:
+            return route.section.rawValue
+        }
+    }
+
+    private func navigationItems(_ groups: [DeviceGroup], selectedID: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            groupLabel("工作台").id("workbench")
+            VStack(spacing: HarborSpacing.inline) {
+                navItem(id: MainSection.overview.id, title: "概览", symbol: "square.grid.2x2",
+                        count: nil, selected: selectedID == MainSection.overview.id) {
                     router.select(.overview)
                 }
                 ForEach(groups) { group in
-                    let selected = group.isDisplay ? route.section == .displays
-                        : route.section == .devices && (route.group ?? groups.first?.key) == group.key
                     navItem(id: group.id, title: group.title, symbol: group.symbol,
-                            count: group.count, selected: selected) {
+                            count: group.count, selected: selectedID == group.id) {
                         if group.isDisplay {
                             router.select(.displays)
                         } else {
@@ -251,11 +281,11 @@ struct HarborSidebar: View {
             }
 
             groupLabel("偏好")
-                .padding(.top, 22)
-            VStack(spacing: 3) {
+                .padding(.top, HarborSpacing.group)
+            VStack(spacing: HarborSpacing.inline) {
                 ForEach(preferences) { section in
                     navItem(id: section.rawValue, title: section.title, symbol: section.symbol,
-                            count: nil, selected: route.section == section,
+                            count: nil, selected: selectedID == section.id,
                             badge: section == .general && updates.hasUpdateBadge) {
                         router.select(section)
                     }
@@ -265,7 +295,7 @@ struct HarborSidebar: View {
     }
 
     private var brand: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HarborSpacing.related) {
             HarborAppMark(size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 Text("BatteryHarbor")
@@ -288,15 +318,15 @@ struct HarborSidebar: View {
             .font(.system(size: 10, weight: .semibold))
             .tracking(0.8)
             .foregroundStyle(HarborColor.tertiary)
-            .padding(.leading, 10)
-            .padding(.bottom, 7)
+            .padding(.leading, HarborSpacing.compact)
+            .padding(.bottom, HarborSpacing.related)
     }
 
     private func navItem(id: String, title: String, symbol: String, count: Int?,
                          selected: Bool, badge: Bool = false,
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: HarborSpacing.related) {
                 navIcon(symbol, selected: selected)
                 Text(title)
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
@@ -319,7 +349,7 @@ struct HarborSidebar: View {
                 }
             }
             .foregroundStyle(selected ? Color.white : HarborColor.secondary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, HarborSpacing.compact)
             .frame(height: 32)
             .background {
                 if !selected && hovered == id {
@@ -344,6 +374,7 @@ struct HarborSidebar: View {
             if hovering { hovered = id } else if hovered == id { hovered = nil }
         }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .id(id)
     }
 
     @ViewBuilder
@@ -364,8 +395,8 @@ struct HarborSidebar: View {
     /// The small "harbor watch" card at the bottom-left. It replaces the old version
     /// line with three live readings: interval, device count and last sync.
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: HarborSpacing.related) {
+            HStack(spacing: HarborSpacing.inline) {
                 Text("HARBOR WATCH")
                     .font(.system(size: 9, weight: .semibold))
                     .tracking(1.2)
@@ -387,11 +418,13 @@ struct HarborSidebar: View {
                 watchStat("间隔", ReportPolicy.label(store.reportInterval))
                 Rectangle().fill(HarborColor.hairline).frame(width: 1, height: 17)
                 watchStat("设备", "\(store.all.count)")
+                    .padding(.leading, HarborSpacing.inline)
                 Rectangle().fill(HarborColor.hairline).frame(width: 1, height: 17)
                 watchStat("上次", lastSyncText)
+                    .padding(.leading, HarborSpacing.inline)
             }
         }
-        .padding(10)
+        .padding(HarborSpacing.compact)
         .frame(maxWidth: .infinity, alignment: .leading)
         .harborCard(radius: 12)
     }
@@ -419,7 +452,6 @@ struct HarborSidebar: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 6)
     }
 }
 
@@ -472,9 +504,9 @@ struct HarborPageHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: HarborSpacing.group) {
             HarborWallpaperHeading { primary, secondary in
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                     Text(title)
                         .font(HarborType.pageTitle)
                         .foregroundStyle(primary)
@@ -486,10 +518,10 @@ struct HarborPageHeader<Trailing: View>: View {
             Spacer(minLength: 12)
             if #available(macOS 26.0, *), surfaceMaterial == .liquidGlass {
                 GlassEffectContainer(spacing: 0) {
-                    HStack(spacing: 8) { trailing() }
+                    HStack(spacing: HarborSpacing.related) { trailing() }
                 }
             } else {
-                HStack(spacing: 8) { trailing() }
+                HStack(spacing: HarborSpacing.related) { trailing() }
             }
         }
     }
@@ -513,7 +545,7 @@ struct HarborRefreshButton: View {
             }
             store.refreshAll()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: HarborSpacing.inline) {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 10, weight: .semibold))
                     .rotationEffect(.degrees(angle))
@@ -537,7 +569,7 @@ struct HarborRescanButton: View {
             }
             store.rescan()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: HarborSpacing.inline) {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 10, weight: .semibold))
                     .rotationEffect(.degrees(angle))
@@ -560,7 +592,7 @@ struct HarborNextStepButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: HarborSpacing.inline) {
                 Text(title)
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 8, weight: .semibold))
@@ -583,7 +615,7 @@ private struct HarborNextStepButtonStyle: ButtonStyle {
         configuration.label
             .font(HarborType.chipSemibold)
             .foregroundStyle(tint)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, HarborSpacing.compact)
             .frame(height: 26)
             .background(shape.fill(tint.opacity(configuration.isPressed ? 0.18 : 0.075)))
             .overlay(shape.strokeBorder(tint.opacity(focused ? 1 : 0.27), lineWidth: focused ? 2 : 1))
@@ -620,22 +652,22 @@ private struct HarborFeatureNotice<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: HarborSpacing.compact) {
             HarborFeatureGlyph(symbol: symbol, tint: tint, size: 16)
-                .frame(width: 36, height: 36)
+                .frame(width: DeviceRowMetrics.iconSize, height: DeviceRowMetrics.iconSize)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(tint.opacity(0.11)))
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                 Text(title).font(HarborType.rowTitleSemibold).foregroundStyle(HarborColor.ink)
                 Text(detail).font(HarborType.rowDetail).foregroundStyle(HarborColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-            Spacer(minLength: 6)
+            Spacer(minLength: 0)
             trailing()
         }
-        .padding(.horizontal, 16).padding(.vertical, 13)
+        .padding(.horizontal, HarborSpacing.cardInset).padding(.vertical, HarborSpacing.compact)
         .frame(minHeight: 72)
-        .harborCard(radius: 14)
+        .harborCard()
     }
 }
 
@@ -768,37 +800,41 @@ struct HarborOverviewPage: View {
     @ObservedObject var appearance: AppearanceStore
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 17) {
+        LazyVStack(alignment: .leading, spacing: HarborSpacing.group) {
             HarborPageHeader("概览", "所有设备，一个港湾") {
                 HarborRescanButton(store: store)
                 HarborRefreshButton(store: store)
             }
             HarborHeroCard(store: store, palette: appearance.palette)
 
-            HarborSectionHeader("显示器", count: store.displays.count) {
-                HarborSectionActionButton(symbol: "arrow.clockwise",
-                                          help: "重新读取显示器亮度与音量",
-                                          rotates: true) { store.refreshDisplays() }
-            }
-            HarborMediaKeysNotice(store: store, palette: appearance.palette)
-            if store.displays.isEmpty {
-                HarborEmptyState(symbol: "display", title: "暂无显示器",
-                                 detail: "连接支持 DDC/CI 的外接显示器后会自动出现")
-            } else {
-                ForEach(DeviceOrder.sorted(store.displays)) { device in
-                    HarborDisplayCard(store: store, device: device, palette: appearance.palette)
+            HarborSectionStack {
+                HarborSectionHeader("显示器", count: store.displays.count) {
+                    HarborSectionActionButton(symbol: "arrow.clockwise",
+                                              help: "重新读取显示器亮度与音量",
+                                              rotates: true) { store.refreshDisplays() }
+                }
+                HarborMediaKeysNotice(store: store, palette: appearance.palette)
+                if store.displays.isEmpty {
+                    HarborEmptyState(symbol: "display", title: "暂无显示器",
+                                     detail: "连接支持 DDC/CI 的外接显示器后会自动出现")
+                } else {
+                    ForEach(DeviceOrder.sorted(store.displays)) { device in
+                        HarborDisplayCard(store: store, device: device, palette: appearance.palette)
+                    }
                 }
             }
 
-            HarborSectionHeader("2.4G 设备", count: store.wireless.count) {
-                HarborSectionActionButton(symbol: "arrow.clockwise",
-                                          help: "重新读取 2.4G 设备电量",
-                                          rotates: true) { store.refreshWireless() }
-                HarborLayoutSwitcher(appearance: appearance, palette: appearance.palette)
+            HarborSectionStack {
+                HarborSectionHeader("2.4G 设备", count: store.wireless.count) {
+                    HarborSectionActionButton(symbol: "arrow.clockwise",
+                                              help: "重新读取 2.4G 设备电量",
+                                              rotates: true) { store.refreshWireless() }
+                    HarborLayoutSwitcher(appearance: appearance, palette: appearance.palette)
+                }
+                HarborInputMonitoringNotice(store: store, palette: appearance.palette)
+                HarborDeviceCollection(store: store, devices: store.wireless,
+                                       palette: appearance.palette, layout: appearance.layout)
             }
-            HarborInputMonitoringNotice(store: store, palette: appearance.palette)
-            HarborDeviceCollection(store: store, devices: store.wireless,
-                                   palette: appearance.palette, layout: appearance.layout)
 
             bluetoothSection
         }
@@ -809,21 +845,23 @@ struct HarborOverviewPage: View {
         let feature = HarborBluetoothFeature.presentation(for: store.bluetoothScanState)
         let canRefresh = store.bluetoothScanState == .ready || store.bluetooth.contains { $0.classicHIDAccess == true }
         if !store.bluetooth.isEmpty || feature.notice != nil {
-            HarborSectionHeader("蓝牙设备", count: store.bluetooth.isEmpty ? nil : store.bluetooth.count) {
-                HarborSectionActionButton(symbol: "arrow.clockwise",
-                                          help: "重新读取蓝牙设备电量",
-                                          rotates: true) { store.refreshBluetooth() }
-                    .disabled(!canRefresh)
-                    .opacity(canRefresh ? 1 : 0.42)
-            }
-            if !store.needsReadAuthorization {
-                HarborInputMonitoringNotice(store: store, palette: appearance.palette, classicHID: true)
-            }
-            HarborBluetoothNotice(store: store, palette: appearance.palette, feature: feature)
-            if !store.bluetooth.isEmpty {
-                HarborDeviceCollection(store: store, devices: store.bluetooth,
-                                       palette: appearance.palette, layout: appearance.layout,
-                                       showMapping: false)
+            HarborSectionStack {
+                HarborSectionHeader("蓝牙设备", count: store.bluetooth.isEmpty ? nil : store.bluetooth.count) {
+                    HarborSectionActionButton(symbol: "arrow.clockwise",
+                                              help: "重新读取蓝牙设备电量",
+                                              rotates: true) { store.refreshBluetooth() }
+                        .disabled(!canRefresh)
+                        .opacity(canRefresh ? 1 : 0.42)
+                }
+                if !store.needsReadAuthorization {
+                    HarborInputMonitoringNotice(store: store, palette: appearance.palette, classicHID: true)
+                }
+                HarborBluetoothNotice(store: store, palette: appearance.palette, feature: feature)
+                if !store.bluetooth.isEmpty {
+                    HarborDeviceCollection(store: store, devices: store.bluetooth,
+                                           palette: appearance.palette, layout: appearance.layout,
+                                           showMapping: false)
+                }
             }
         }
     }
@@ -849,7 +887,7 @@ struct HarborDeviceGroupPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
+        VStack(alignment: .leading, spacing: HarborSpacing.group) {
             if let current {
                 HarborPageHeader(current.title, subtitle(current)) {
                     if !current.isDisplay {
@@ -859,27 +897,31 @@ struct HarborDeviceGroupPage: View {
                     HarborRefreshButton(store: store)
                 }
                 let devices = store.devices(in: current.key)
-                permissionNotices(for: current.key, devices: devices)
+                HarborSectionStack {
+                    permissionNotices(for: current.key, devices: devices)
 
-                if current.isDisplay {
-                    displays
-                } else {
-                    HarborDeviceCollection(store: store,
-                                           devices: devices,
-                                           palette: appearance.palette,
-                                           layout: appearance.layout,
-                                           showMapping: !isBluetooth(current.key))
+                    if current.isDisplay {
+                        displays
+                    } else {
+                        HarborDeviceCollection(store: store,
+                                               devices: devices,
+                                               palette: appearance.palette,
+                                               layout: appearance.layout,
+                                               showMapping: !isBluetooth(current.key))
+                    }
                 }
             } else {
                 HarborPageHeader("设备", "当前分组已经没有设备") {
                     HarborRescanButton(store: store)
                     HarborRefreshButton(store: store)
                 }
-                HarborEmptyState(symbol: "rectangle.stack.badge.minus",
-                                 title: "分组已为空",
-                                 detail: "设备断开或移除后，这个分组会自动隐藏；回到概览可以查看其他分组。")
-                Button("返回概览", action: returnToOverview)
-                    .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 28))
+                HarborSectionStack {
+                    HarborEmptyState(symbol: "rectangle.stack.badge.minus",
+                                     title: "分组已为空",
+                                     detail: "设备断开或移除后，这个分组会自动隐藏；回到概览可以查看其他分组。")
+                    Button("返回概览", action: returnToOverview)
+                        .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme), height: 28))
+                }
             }
         }
     }
@@ -948,7 +990,7 @@ struct HarborDDCFootnote: View {
     let palette: ThemePalette
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: HarborSpacing.inline) {
             Text("控制不可用？先在显示器 OSD 中开启 DDC/CI")
                 .font(HarborType.caption)
                 .foregroundStyle(HarborColor.secondary)
@@ -957,7 +999,7 @@ struct HarborDDCFootnote: View {
                 message: "显示器需要在自身的 OSD 菜单中开启 DDC/CI 才能接受亮度与音量写入，并优先使用 HDMI、DisplayPort 或 USB-C 直连。\n\n写入失败或回读值与设定值不一致时，对应的滑块会自动停用，避免显示出与实际不符的数值。")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, HarborSpacing.cardInset)
         .frame(height: 34)
         .harborCard(radius: 12)
     }
@@ -970,22 +1012,24 @@ struct HarborDisplaysPage: View {
     @ObservedObject var appearance: AppearanceStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
+        VStack(alignment: .leading, spacing: HarborSpacing.group) {
             HarborPageHeader("显示器", "亮度与音量，直接写入显示器") {
                 HarborRescanButton(store: store)
                 HarborRefreshButton(store: store)
             }
-            HarborMediaKeysNotice(store: store, palette: appearance.palette)
-            if store.displays.isEmpty {
-                HarborEmptyState(symbol: "display", title: "暂无显示器",
-                                 detail: "连接支持 DDC/CI 的外接显示器后会自动出现")
-            } else {
-                ForEach(DeviceOrder.sorted(store.displays)) { device in
-                    HarborDisplayCard(store: store, device: device, palette: appearance.palette)
+            HarborSectionStack {
+                HarborMediaKeysNotice(store: store, palette: appearance.palette)
+                if store.displays.isEmpty {
+                    HarborEmptyState(symbol: "display", title: "暂无显示器",
+                                     detail: "连接支持 DDC/CI 的外接显示器后会自动出现")
+                } else {
+                    ForEach(DeviceOrder.sorted(store.displays)) { device in
+                        HarborDisplayCard(store: store, device: device, palette: appearance.palette)
+                    }
                 }
-            }
 
-            HarborDDCFootnote(palette: appearance.palette)
+                HarborDDCFootnote(palette: appearance.palette)
+            }
         }
     }
 }

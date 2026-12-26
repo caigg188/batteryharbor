@@ -78,33 +78,34 @@ struct HarborHeroCard: View {
     var body: some View {
         let average = coverage.average
         let tint = batteryPalette.ink(for: average, fallback: HarborColor.secondary)
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    if includesApproximate {
-                        Text("≈").font(.headline).foregroundStyle(tint)
-                    }
-                    Text(average.map { String($0) } ?? "—")
-                        .font(.system(size: 34, weight: .semibold).monospacedDigit())
-                        .tracking(-1.2)
-                        .foregroundStyle(tint)
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                    if average != nil {
-                        Text("%")
-                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: HarborSpacing.related) {
+                HStack(alignment: .firstTextBaseline, spacing: HarborSpacing.related) {
+                    HStack(alignment: .firstTextBaseline, spacing: 1) {
+                        if includesApproximate {
+                            Text("≈").font(.headline).foregroundStyle(tint)
+                        }
+                        Text(average.map { String($0) } ?? "—")
+                            .font(.system(size: 34, weight: .semibold).monospacedDigit())
+                            .tracking(-1.2)
                             .foregroundStyle(tint)
-                            .baselineOffset(8)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                        if average != nil {
+                            Text("%")
+                                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(tint)
+                                .baselineOffset(8)
+                        }
                     }
                     Text("平均电量")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(HarborColor.secondary)
-                        .padding(.leading, 7)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("平均电量")
                 .accessibilityValue(average.map { "\(includesApproximate ? "约" : "")\($0)%" } ?? "暂无读数")
                 Spacer(minLength: 8)
-                HStack(spacing: 5) {
+                HStack(spacing: HarborSpacing.inline) {
                     Circle().fill(status.tint).frame(width: 5.5, height: 5.5)
                         .accessibilityHidden(true)
                     Text(status.text)
@@ -117,13 +118,15 @@ struct HarborHeroCard: View {
             // With nothing measured yet, an empty rail and a row of dashes is decoration
             // pretending to be data. The card says the one true thing and stops.
             if coverage.readingCount > 0 {
+                // The centered 7 pt stripe already contributes 7.5 pt per side.
+                // Only correct the large digits' baseline, keeping all 22 pt interactive.
                 rail
+                    .padding(.top, 2)
                 hoverArea
-                    .padding(.top, 1)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
+        .padding(.horizontal, HarborSpacing.cardInset)
+        .padding(.vertical, HarborSpacing.compact)
         .harborCard(radius: 18)
         // Safety net: a pointer that leaves the card in one jump (or while the window
         // activates) can skip a segment's exit event and leave its badge up.
@@ -135,7 +138,7 @@ struct HarborHeroCard: View {
     }
 
     /// The full 22 pt row is the target, not the 7 pt bar. A tooltip on a 7 pt strip was
-    /// almost impossible to trigger; the hovered segment now lifts and names itself in the
+    /// almost impossible to trigger; the hovered segment now thickens and names itself in the
     /// row below, which is also where the legend sits when nothing is hovered.
     private var rail: some View {
         HStack(spacing: 2) {
@@ -147,7 +150,7 @@ struct HarborHeroCard: View {
                 }
             }
         }
-        .frame(height: 22, alignment: .bottom)
+        .frame(height: 22)
         .animation(reduceMotion ? nil : HarborMotion.hover, value: hoveredDeviceID)
     }
 
@@ -159,7 +162,7 @@ struct HarborHeroCard: View {
             .fill(tint)
             .frame(height: hovered ? 10 : 7)
             .frame(maxWidth: .infinity)
-            .frame(height: 22, alignment: .bottom)
+            .frame(height: 22)
             .contentShape(Rectangle())
             .onHover { hovering in
                 guard let device else { return }
@@ -189,7 +192,7 @@ struct HarborHeroCard: View {
                         .offset(x: x)
                         .transition(.opacity)
                 } else {
-                    HStack(spacing: 8) {
+                    HStack(spacing: HarborSpacing.related) {
                         legendStats
                         Spacer(minLength: 8)
                         HarborInfoButton(
@@ -218,7 +221,7 @@ struct HarborHeroCard: View {
     private func hoverBadge(_ device: UIDevice, badgeWidth: CGFloat, caretX: CGFloat) -> some View {
         let tint = batteryPalette.ink(for: device.currentBatteryPercent,
                                       fallback: device.percent == nil ? HarborColor.tertiary : HarborColor.secondary)
-        return HStack(spacing: 7) {
+        return HStack(spacing: HarborSpacing.related) {
             ZStack {
                 Circle().fill(tint.opacity(0.14)).frame(width: 20, height: 20)
                 DeviceGlyph(device: device, size: 10, tint: tint)
@@ -239,7 +242,7 @@ struct HarborHeroCard: View {
                 .foregroundStyle(HarborColor.tertiary)
                 .fixedSize()
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, HarborSpacing.related)
         .frame(width: badgeWidth, height: 24, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(HarborColor.surface.opacity(0.96)))
@@ -268,7 +271,7 @@ struct HarborHeroCard: View {
         let prefix = includesApproximate ? "≈" : ""
         let tint = batteryPalette.ink(for: lowest, fallback: HarborColor.tertiary)
         let value = Text(verbatim: lowest.map { "\(prefix)\($0)%" } ?? "—").foregroundStyle(tint)
-        return HStack(spacing: 8) {
+        return HStack(spacing: HarborSpacing.related) {
             legend(Text("最低 \(value)"), tint: tint)
                 .accessibilityLabel("最低电量 \(lowest.map { "\(includesApproximate ? "约" : "")\($0)%" } ?? "暂无读数")")
             legendDot
@@ -289,7 +292,7 @@ struct HarborHeroCard: View {
     }
 
     private func legend(_ text: Text, tint: Color) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: HarborSpacing.inline) {
             Circle().fill(tint).frame(width: 4, height: 4).accessibilityHidden(true)
             text.font(.system(size: 10)).foregroundStyle(HarborColor.secondary)
         }
@@ -308,6 +311,12 @@ private struct HarborTooltipCaret: Shape {
         path.closeSubpath()
         return path
     }
+}
+
+/// Shared by list rows, displays, notices and empty states.
+enum DeviceRowMetrics {
+    static let iconSize: CGFloat = 36
+    static let textInset = HarborSpacing.cardInset + iconSize + HarborSpacing.compact
 }
 
 // MARK: - Display
@@ -340,31 +349,30 @@ struct HarborDisplayCard: View {
             : "当前没有可转发的显示器控件，暂不能启用媒体键。"
         Group {
             if compact {
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: HarborSpacing.related) {
                     displayIdentity
-                    VStack(spacing: 5) {
+                    VStack(spacing: HarborSpacing.inline) {
                         slider(.brightness)
                         slider(.volume)
                     }
-                    .padding(.leading, 1)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                .padding(.horizontal, HarborSpacing.compact).padding(.vertical, HarborSpacing.related)
                 .harborCard(radius: 13)
             } else {
-                HStack(spacing: 15) {
+                HStack(spacing: HarborSpacing.compact) {
                     displayIdentity
-                    VStack(spacing: 8) {
+                    VStack(spacing: HarborSpacing.related) {
                         slider(.brightness, width: 150)
                         slider(.volume, width: 150)
                     }
-                    VStack(spacing: 2) {
+                    VStack(spacing: HarborSpacing.inline) {
                         HarborSwitch(isOn: Binding(get: { device.mapped },
                                                    set: { store.setMapping($0, for: device) }),
                                      tint: palette.accent, label: "\(device.name)的媒体键")
                             .disabled(!canChangeMediaKeys)
                             .opacity(canChangeMediaKeys ? 1 : 0.48)
                             .accessibilityHint(mediaKeysHint)
-                        Text("媒体键").font(.system(size: 9.5)).foregroundStyle(HarborColor.secondary)
+                        Text("媒体键").font(HarborType.caption).foregroundStyle(HarborColor.secondary)
                             .accessibilityHidden(true)
                     }
                     .frame(width: 42)
@@ -377,7 +385,7 @@ struct HarborDisplayCard: View {
                     .help("重新发现显示器并读取亮度、音量")
                     .accessibilityLabel("重新读取\(device.name)的亮度和音量")
                 }
-                .padding(.horizontal, 16).padding(.vertical, 14)
+                .padding(.horizontal, HarborSpacing.cardInset).padding(.vertical, HarborSpacing.compact)
                 .harborCard()
             }
         }
@@ -388,12 +396,12 @@ struct HarborDisplayCard: View {
         let volumeAvailable = controlValue(.volume) != nil
         let tint = brightnessAvailable || volumeAvailable ? Color.harborGreen
             : device.connected && !device.scanning ? Color.harborAmberText : HarborColor.secondary
-        return HStack(spacing: compact ? 8 : 15) {
-            HarborIconTile(device: device, size: compact ? 28 : 42, tint: palette.accent)
-            VStack(alignment: .leading, spacing: compact ? 1 : 2.5) {
+        return HStack(spacing: compact ? HarborSpacing.related : HarborSpacing.compact) {
+            HarborIconTile(device: device, size: compact ? 28 : DeviceRowMetrics.iconSize, tint: palette.accent)
+            VStack(alignment: .leading, spacing: compact ? 1 : HarborSpacing.inline) {
                 Text(device.name).font(compact ? .system(size: 10.5, weight: .semibold) : HarborType.rowTitleSemibold)
                     .foregroundStyle(HarborColor.ink).lineLimit(1)
-                HStack(spacing: 4) {
+                HStack(spacing: HarborSpacing.inline) {
                     Circle().fill(tint).frame(width: 4.5, height: 4.5).accessibilityHidden(true)
                     Text(device.ddcStatus)
                         .font(.system(size: compact ? 10 : 11))
@@ -421,17 +429,19 @@ struct HarborDisplayCard: View {
     }
 
     private func slider(_ control: Control, width: CGFloat? = nil) -> some View {
+        let glyphWidth: CGFloat = 13
+        let valueWidth: CGFloat = 30
         let measured = controlValue(control)
         let state = sliderState(control)
         let displayed = measured.map { state.displayed(measured: $0) ?? $0 }
         let percentage = displayed.map { String(format: "%.0f%%", $0) } ?? "—"
         let hint = control == .brightness ? device.brightnessHint : device.volumeHint
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
+            HStack(spacing: HarborSpacing.related) {
                 Image(systemName: control.symbol)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(HarborColor.secondary)
-                    .frame(width: 13)
+                    .frame(width: glyphWidth)
                     .accessibilityHidden(true)
                 Group {
                     if let measured {
@@ -459,7 +469,7 @@ struct HarborDisplayCard: View {
                 Text(percentage)
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                     .foregroundStyle(HarborColor.secondary)
-                    .frame(width: 30, alignment: .trailing)
+                    .frame(width: valueWidth, alignment: .trailing)
                     .accessibilityHidden(true)
             }
             if measured == nil {
@@ -469,10 +479,10 @@ struct HarborDisplayCard: View {
                     .font(HarborType.caption)
                     .foregroundStyle(HarborColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 21)
+                    .padding(.leading, glyphWidth + HarborSpacing.related)
             }
         }
-        .frame(width: width.map { $0 + 59 })
+        .frame(width: width.map { $0 + glyphWidth + valueWidth + 2 * HarborSpacing.related })
         .onChange(of: measured) { _, newValue in
             state.synchronize(with: newValue)
         }
@@ -610,13 +620,13 @@ struct HarborMappingChip: View {
         let status = published ? "已映射到系统电量" : mapped ? "已开启映射，等待可用电量" : "未开启映射"
         let tint = published ? Color.harborGreen : mapped ? .harborAmberText : HarborColor.secondary
         return Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: HarborSpacing.inline) {
                 Image(systemName: mapped ? "battery.100percent.bolt" : "battery.0percent")
                     .font(.system(size: 9.5, weight: .semibold))
                 Text("映射").font(.system(size: 10, weight: .medium))
             }
             .foregroundStyle(tint)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, HarborSpacing.related)
             .frame(height: 20)
             .background(Capsule().fill(mapped ? tint.opacity(0.12)
                                               : HarborColor.ink.opacity(0.05)))
@@ -639,8 +649,8 @@ private extension UIDevice {
 
 private struct HarborUnsupportedReceiverDetail: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 2.5) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: HarborSpacing.inline) {
+            HStack(spacing: HarborSpacing.inline) {
                 Circle().fill(Color.harborAmberText).frame(width: 4.5, height: 4.5)
                     .accessibilityHidden(true)
                 Text("电量协议未识别")
@@ -716,7 +726,7 @@ struct HarborRuntimeCaption: View {
     private var showsUpdateTime: Bool { age != .hidden && device.updated != nil }
 
     private var estimate: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: HarborSpacing.inline) {
             RuntimeClock()
                 .stroke(style: StrokeStyle(lineWidth: 0.75, lineCap: .round, lineJoin: .round))
                 .frame(width: 7.75, height: 7.75)
@@ -730,7 +740,7 @@ struct HarborRuntimeCaption: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             if showsUpdateTime {
-                HStack(spacing: 5) {
+                HStack(spacing: HarborSpacing.inline) {
                     if age == .relative { HarborFreshnessText(device: device) }
                     else { Text(device.caption) }
                     Text("·")
@@ -790,10 +800,10 @@ struct HarborDeviceRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            HarborIconTile(device: device, size: 36,
+        HStack(spacing: HarborSpacing.compact) {
+            HarborIconTile(device: device, size: DeviceRowMetrics.iconSize,
                            tint: device.isLive ? palette.accent : HarborColor.secondary)
-            VStack(alignment: .leading, spacing: 2.5) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                 Text(device.name).font(HarborType.rowTitleSemibold)
                     .foregroundStyle(HarborColor.ink).lineLimit(1)
                 if unrecognized {
@@ -822,7 +832,7 @@ struct HarborDeviceRow: View {
                 if let parts = device.earbudComponents {
                     HarborEarbudReadout(family: parts.family, levels: parts.levels, current: current != nil, placement: .list)
                 } else {
-                    VStack(alignment: .trailing, spacing: 4) {
+                    VStack(alignment: .trailing, spacing: HarborSpacing.inline) {
                         HarborBatteryReadout(device: device, size: 20)
                         HarborLevelBar(percent: current, height: 3, width: 64, charge: device.chargeIndicator)
                     }
@@ -830,8 +840,8 @@ struct HarborDeviceRow: View {
                 trailingControls
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, unrecognized ? 10 : 0)
+        .padding(.horizontal, HarborSpacing.cardInset)
+        .padding(.vertical, unrecognized ? HarborSpacing.compact : 0)
         .frame(minHeight: unrecognized ? 56 : 54)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -901,7 +911,7 @@ struct HarborDeviceRow: View {
                                       enabled: device.connected) { store.refresh(device) }
             }
         case .actions:
-            HStack(spacing: 6) {
+            HStack(spacing: HarborSpacing.related) {
                 if canMap {
                     HarborMappingChip(mapped: device.mapped, published: device.systemPublished) {
                         store.setMapping(!device.mapped, for: device)
@@ -941,12 +951,12 @@ struct HarborDeviceCard: View {
 
     var body: some View {
         let parts = device.earbudComponents
-        VStack(alignment: .leading, spacing: parts == nil ? 9 : 6) {
+        VStack(alignment: .leading, spacing: HarborSpacing.related) {
             HStack(alignment: parts == nil ? .top : .center, spacing: 0) {
                 HarborIconTile(device: device, size: parts == nil ? 32 : 24,
                                tint: device.isLive ? palette.accent : HarborColor.secondary)
-                    .padding(.trailing, parts == nil ? 9 : 8)
-                VStack(alignment: .leading, spacing: 2) {
+                    .padding(.trailing, HarborSpacing.related)
+                VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                     Text(device.name).font(HarborType.rowTitleSemibold)
                         .foregroundStyle(HarborColor.ink).lineLimit(1)
                     if unrecognized {
@@ -974,16 +984,17 @@ struct HarborDeviceCard: View {
             } else {
                 HarborLevelBar(percent: current, height: 3, charge: device.chargeIndicator)
                     .frame(height: 12)
-                HStack(spacing: 6) {
+                HStack(spacing: HarborSpacing.related) {
                     cardCaption
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 0)
                     cardControls
                 }
             }
         }
-        .padding(13)
+        .padding(.horizontal, HarborSpacing.cardInset)
+        .padding(.vertical, HarborSpacing.compact)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .harborCard(radius: 15)
+        .harborCard()
         .scaleEffect(hover ? 1.004 : 1)
         .animation(HarborMotion.hover, value: hover)
         .onHover { hover = $0 }
@@ -1066,7 +1077,7 @@ struct HarborDeviceCard: View {
                                       enabled: device.connected) { store.refresh(device) }
             }
         case .actions:
-            HStack(spacing: 6) {
+            HStack(spacing: HarborSpacing.related) {
                 if canMap {
                     HarborMappingChip(mapped: device.mapped, published: device.systemPublished) {
                         store.setMapping(!device.mapped, for: device)
@@ -1104,7 +1115,7 @@ struct HarborDeviceCollection: View {
                 VStack(spacing: 0) {
                     ForEach(Array(ordered.enumerated()), id: \.element.id) { index, device in
                         if index > 0 {
-                            Divider().overlay(HarborColor.hairline).padding(.leading, 62)
+                            Divider().overlay(HarborColor.hairline).padding(.leading, DeviceRowMetrics.textInset)
                         }
                         HarborDeviceRow(store: store, device: device, palette: palette,
                                         showMapping: showMapping, mapping: mapping)
@@ -1112,9 +1123,9 @@ struct HarborDeviceCollection: View {
                 }
                 .harborCard()
             } else {
-                let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
+                let columns = Array(repeating: GridItem(.flexible(), spacing: HarborSpacing.compact),
                                     count: ordered.count == 1 ? 1 : 2)
-                LazyVGrid(columns: columns, spacing: 12) {
+                LazyVGrid(columns: columns, spacing: HarborSpacing.compact) {
                     ForEach(ordered) { device in
                         HarborDeviceCard(store: store, device: device, palette: palette,
                                          showMapping: showMapping, mapping: mapping)
@@ -1144,23 +1155,25 @@ struct RenameDeviceSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: HarborSpacing.group) {
+            HStack(spacing: HarborSpacing.compact) {
                 HarborIconTile(device: device, size: 32, tint: palette.accent)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                     Text("重命名设备").font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(HarborColor.ink)
                     Text("只改显示名称，不影响设备识别、映射或电量读取。")
                         .font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
                 }
             }
-            TextField("设备名称", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 13))
-                .focused($focused)
-            Text("留空保存会恢复设备原名。")
-                .font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
-            HStack {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
+                TextField("设备名称", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13))
+                    .focused($focused)
+                Text("留空保存会恢复设备原名。")
+                    .font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
+            }
+            HStack(spacing: HarborSpacing.related) {
                 Spacer()
                 Button("取消") { dismiss() }
                     .buttonStyle(HarborGlassButtonStyle(height: 27))
@@ -1172,7 +1185,7 @@ struct RenameDeviceSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(HarborSpacing.pageInset)
         .frame(width: 380)
         .onAppear { focused = true }
     }
@@ -1184,19 +1197,19 @@ struct HarborEmptyState: View {
     var detail: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: HarborSpacing.compact) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(HarborColor.tertiary)
-                .frame(width: 34, height: 34)
+                .frame(width: DeviceRowMetrics.iconSize, height: DeviceRowMetrics.iconSize)
                 .background(Circle().fill(HarborColor.ink.opacity(0.05)))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                 Text(title).font(HarborType.rowTitleSemibold).foregroundStyle(HarborColor.ink)
                 Text(detail).font(HarborType.rowDetail).foregroundStyle(HarborColor.tertiary)
             }
             Spacer()
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, HarborSpacing.cardInset).padding(.vertical, HarborSpacing.compact)
         .harborCard()
     }
 }

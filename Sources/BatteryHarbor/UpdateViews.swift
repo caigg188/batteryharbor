@@ -10,15 +10,23 @@ struct UpdateDialogView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            content
-            Spacer(minLength: 16)
+        VStack(alignment: .leading, spacing: HarborSpacing.group) {
+            header.fixedSize(horizontal: false, vertical: true)
+            // Short messages size the dialog. Only the body scrolls for long notes
+            // or errors, leaving dismiss, skip and install within the window.
+            ViewThatFits(in: .vertical) {
+                content.fixedSize(horizontal: false, vertical: true)
+                HarborScrollSurface(compactScroller: true) {
+                    content.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if case .available = updates.phase { releaseActions }
             Divider().overlay(HarborColor.hairline)
-            footer.padding(.top, 14)
+            footer.fixedSize(horizontal: false, vertical: true)
         }
-        .padding(22)
-        .frame(width: 492, height: 360)
+        .padding(HarborSpacing.pageInset)
+        .frame(width: 492)
         .background {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(HarborColor.surface)
@@ -33,11 +41,12 @@ struct UpdateDialogView: View {
                 .strokeBorder(HarborColor.hairline, lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.24), radius: 34, y: 18)
+        .padding(.vertical, HarborSpacing.pageInset)
         .accessibilityElement(children: .contain)
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: HarborSpacing.group) {
             ZStack(alignment: .bottomTrailing) {
                 HarborAppMark(size: 56)
                 if case .ready = updates.phase {
@@ -48,8 +57,8 @@ struct UpdateDialogView: View {
                         .offset(x: 3, y: 3)
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
+                HStack(spacing: HarborSpacing.related) {
                     Text(title)
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(HarborColor.ink)
@@ -104,18 +113,17 @@ struct UpdateDialogView: View {
     }
 
     private var checkingContent: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HarborSpacing.related) {
             ProgressView().controlSize(.small)
             Text("正在检查更新…")
                 .font(.system(size: 12))
                 .foregroundStyle(HarborColor.secondary)
         }
-        .padding(.top, 18)
     }
 
     private var upToDateContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 9) {
+        VStack(alignment: .leading, spacing: HarborSpacing.related) {
+            HStack(spacing: HarborSpacing.related) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Color.harborGreen)
@@ -127,16 +135,15 @@ struct UpdateDialogView: View {
                 .font(.system(size: 11.5).monospacedDigit())
                 .foregroundStyle(HarborColor.secondary)
         }
-        .padding(.top, 18)
     }
 
     private var availableContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        HarborSectionStack {
             Text("本次更新").font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
             if let notes = updates.manifest?.notes, !notes.highlights.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: HarborSpacing.related) {
                     ForEach(Array(notes.highlights.enumerated()), id: \.offset) { _, item in
-                        HStack(alignment: .top, spacing: 9) {
+                        HStack(alignment: .top, spacing: HarborSpacing.related) {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(palette.accent)
@@ -156,24 +163,26 @@ struct UpdateDialogView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(HarborColor.secondary)
             }
-            HStack(spacing: 12) {
-                if updates.manifest?.notes?.url != nil {
-                    Button("查看完整更新日志") { updates.openReleaseNotes() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.textColor(for: scheme))
-                }
-                Button("跳过此版本") { updates.skipCurrentVersion() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(HarborColor.tertiary)
-            }
         }
-        .padding(.top, 18)
+    }
+
+    private var releaseActions: some View {
+        HStack(spacing: HarborSpacing.compact) {
+            if updates.manifest?.notes?.url != nil {
+                Button("查看完整更新日志") { updates.openReleaseNotes() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(palette.textColor(for: scheme))
+            }
+            Button("跳过此版本") { updates.skipCurrentVersion() }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(HarborColor.tertiary)
+        }
     }
 
     private var downloadingContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        HarborSectionStack {
             UpdateProgressBar(progress: updates.progress, tint: palette.accent)
             HStack {
                 Text("\(updates.formatBytes(updates.receivedBytes)) / \(updates.formatBytes(updates.expectedBytes))")
@@ -189,23 +198,21 @@ struct UpdateDialogView: View {
                 .foregroundStyle(HarborColor.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.top, 18)
     }
 
     private var verifyingContent: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HarborSpacing.related) {
             ProgressView().controlSize(.small)
             Text("正在校验更新包签名与版本信息…")
                 .font(.system(size: 12))
                 .foregroundStyle(HarborColor.secondary)
         }
-        .padding(.top, 18)
     }
 
     private var readyContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: HarborSpacing.group) {
             UpdateStepRow(current: .restart)
-            HStack(spacing: 10) {
+            HStack(spacing: HarborSpacing.related) {
                 ZStack {
                     Circle().strokeBorder(HarborColor.ink.opacity(0.08), lineWidth: 3)
                     Circle()
@@ -217,7 +224,7 @@ struct UpdateDialogView: View {
                         .foregroundStyle(HarborColor.ink)
                 }
                 .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                     Text(updates.countdown == nil ? "更新已准备好" : "将在 \(updates.countdown ?? 5) 秒后重新启动完成安装")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(HarborColor.ink)
@@ -228,22 +235,20 @@ struct UpdateDialogView: View {
                 }
             }
         }
-        .padding(.top, 16)
     }
 
     private var installingContent: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HarborSpacing.related) {
             ProgressView().controlSize(.small)
             Text("正在安装更新，应用即将重新启动…")
                 .font(.system(size: 12))
                 .foregroundStyle(HarborColor.secondary)
         }
-        .padding(.top, 18)
     }
 
     private func failedContent(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: HarborSpacing.related) {
+            HStack(spacing: HarborSpacing.related) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.harborAmberText)
@@ -256,7 +261,6 @@ struct UpdateDialogView: View {
                 .foregroundStyle(HarborColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.top, 18)
     }
 
     private var title: String {
@@ -287,7 +291,7 @@ struct UpdateDialogView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HarborSpacing.related) {
             Image(systemName: footerSymbol)
                 .font(.system(size: 11))
                 .foregroundStyle(footerTint)
@@ -397,7 +401,7 @@ private struct UpdateStepRow: View {
             ForEach(Step.allCases, id: \.rawValue) { step in
                 let done = step.rawValue < current.rawValue
                 let active = step == current
-                HStack(spacing: 6) {
+                HStack(spacing: HarborSpacing.inline) {
                     ZStack {
                         Circle()
                             .fill(done || active ? Color.harborGreen : HarborColor.ink.opacity(0.08))
@@ -423,7 +427,7 @@ private struct UpdateStepRow: View {
                         .fill(done ? Color.harborGreen.opacity(0.45) : HarborColor.hairline)
                         .frame(height: 1)
                         .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, HarborSpacing.related)
                 }
             }
         }
@@ -437,7 +441,7 @@ struct UpdatePanelStrip: View {
     let palette: ThemePalette
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HarborSpacing.related) {
             Button {
                 updates.panelPrimaryAction()
             } label: {
@@ -462,8 +466,8 @@ struct UpdatePanelStrip: View {
             .font(.system(size: 10.5, weight: .semibold))
             .foregroundStyle(HarborPanelInk.text)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 54)
+        .padding(.horizontal, PanelMetrics.contentInset)
+        .frame(height: PanelMetrics.updateStripHeight)
         .background(palette.accent.opacity(0.045))
         .accessibilityElement(children: .contain)
     }
