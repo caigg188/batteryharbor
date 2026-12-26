@@ -16,8 +16,8 @@
 下面以稳定版为例。`ARTIFACT_DIR` 指向已核对的外置盘上的独立目录。为 Swift 构建、临时挂载和输出保留各自路径。
 
 ```sh
-VERSION=0.9.5
-BUILD=35
+VERSION=0.9.6
+BUILD=36
 TAG="v$VERSION"
 IDENTITY="BatteryHarbor Self-Signed"
 APP="$ARTIFACT_DIR/build.noindex/BatteryHarbor.app"

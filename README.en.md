@@ -20,7 +20,7 @@ See battery levels for your keyboard, mouse, AirPods, iPhone, iPad and Apple Wat
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.5** reads macOS accessory battery levels for connected Bluetooth headsets, verified on the Baseus Bowie MC2. The menu bar icon can signal low battery. On macOS 26 and later, the main window, settings, and menu panel use native Liquid Glass with improved contrast over wallpapers.
+> **0.9.6** refines spacing and alignment across the main window and menu bar panel. It adds a Mac battery icon, optional per-ear readings for the Baseus Bowie MC2 and improved battery support for Apple Magic accessories, select Bluetooth Classic devices and Razer peripherals.
 
 Three hard rules, enforced in code and in review:
 
@@ -155,7 +155,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-0.9.5.dmg` and drag the app into Applications. The stable build uses a fixed self-signed certificate and requires you to [allow the first launch in macOS](#if-macos-refuses-to-open-it). The signing identity preserves the Input Monitoring grant across upgrades. [Releases](https://github.com/caigg188/batteryharbor/releases)
+Download `BatteryHarbor-0.9.6.dmg` and drag the app into Applications. The stable build uses a fixed self-signed certificate and requires you to [allow the first launch in macOS](#if-macos-refuses-to-open-it). The signing identity preserves the Input Monitoring grant across upgrades. [Releases](https://github.com/caigg188/batteryharbor/releases)
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 

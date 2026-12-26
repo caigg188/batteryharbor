@@ -1,23 +1,23 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "0.9.5",
-  "build": 35,
+  "version": "0.9.6",
+  "build": 36,
   "minMacOS": "14.0",
-  "publishedAt": "2026-12-11T09:29:34Z",
+  "publishedAt": "2026-12-26T08:14:44Z",
   "notes": {
-    "title": "BatteryHarbor 0.9.5",
+    "title": "BatteryHarbor 0.9.6",
     "highlights": [
-      "已连接的蓝牙耳机可从 macOS 补读电量，倍思 Bowie MC2 的显示、断开和重连已通过真机复测。",
-      "macOS 26 及以上采用原生液态玻璃。改善壁纸的清晰度和对比度，统一侧栏切换，并使用细滚动条。",
-      "菜单栏图标可选黑白或彩色，在线设备低于 20% 时显示警示。悬停提示定位到图标。",
-      "改善 AirPods 左右耳与充电盒的电量排版、图标和进度条。"
+      "统一主窗口、设备列表、设置页和菜单栏面板的间距与对齐，侧栏和较长的更新说明可独立滚动。",
+      "菜单栏新增「本机电量」图标，可查看 Mac 电池电量和供电状态。",
+      "改善妙控键盘、鼠标和触控板的电量读取与重复显示，扩展经典蓝牙键鼠和雷蛇 2.4G 外设支持。",
+      "倍思 Bowie MC2 可右键开启「分耳电量…」。默认保留系统电量，新确认与重连流程尚待实机复测。"
     ],
-    "url": "https://github.com/caigg188/batteryharbor/releases/tag/v0.9.5"
+    "url": "https://github.com/caigg188/batteryharbor/releases/tag/v0.9.6"
   },
   "download": {
-    "url": "https://github.com/caigg188/batteryharbor/releases/download/v0.9.5/BatteryHarbor-0.9.5.zip",
-    "size": 11333846,
-    "sha256": "9e07b448fdb715953d4480160c6acd62cae3783ddd9fbfe67751e5887902e57e"
+    "url": "https://github.com/caigg188/batteryharbor/releases/download/v0.9.6/BatteryHarbor-0.9.6.zip",
+    "size": 11606707,
+    "sha256": "3e9b76f905690fcb0ec2ce16eb765a9e36c0624bce2af59a244aadcd2657fe90"
   }
 }
