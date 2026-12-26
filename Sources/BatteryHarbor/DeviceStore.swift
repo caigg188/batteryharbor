@@ -63,6 +63,7 @@ struct UIDevice: Identifiable, Equatable {
     /// devices carry this alias. Comparable addresses stay in memory for matching.
     var magicProduct: String?
     var bluetoothAddress: String?
+    var baseusAddress: String?
 
     var linkUnconfirmed: Bool {
         if kind == .display { return scanning && !connected }
@@ -305,6 +306,7 @@ final class DeviceStore: ObservableObject {
     private let bluetoothBattery: BluetoothBattery?
     private let classicBluetoothHID: ClassicBluetoothHIDBattery?
     private let appleBattery = AppleBatteryScanner()
+    let baseus = BaseusBattery()
     private let isDemo: Bool
     /// Attached by `AppDelegate` only in the real app bundle; nil in demo/headless modes.
     private var chargeReminderService: ChargeReminderService?
@@ -398,12 +400,13 @@ final class DeviceStore: ObservableObject {
         assign(\.bluetoothScanState, bluetoothState)
         let rawDisplays = displayDevices()
         let rawWireless = wirelessDevices()
-        let rawBluetooth = bluetoothDevices()
+        var rawBluetooth = bluetoothDevices()
         // A deleted-while-offline device comes back on its own once it truly connects. This is
         // what makes a never-connected placeholder appear on its first successful connection.
         restoreReconnectedDeletions(in: rawDisplays + rawWireless + rawBluetooth)
         let displays = customize(rawDisplays)
         let wireless = customize(rawWireless)
+        updateBaseus(in: &rawBluetooth)
         let bluetooth = customize(rawBluetooth)
         // A 1 Hz reload that republishes identical arrays redraws the whole window every
         // second; compare first so an idle app costs nothing.
@@ -501,6 +504,19 @@ final class DeviceStore: ObservableObject {
 
     func stopAuxiliaryMonitors() {
         classicBluetoothHID?.stop()
+        baseus.stop()
+    }
+
+    private func updateBaseus(in rows: inout [UIDevice]) {
+        guard bluetoothScanState == .ready, let profile = appleBattery.baseusProfile,
+              let index = profile.index(in: rows), let address = profile.connected,
+              Preferences.deletedDevices[rows[index].id] == nil else {
+            baseus.update(address: nil, paired: appleBattery.baseusProfile?.paired)
+            return
+        }
+        baseus.update(address: address, paired: profile.paired)
+        rows[index].baseusAddress = address
+        rows[index].applyBaseus(baseus.current(for: address, at: Date()))
     }
 
     private func bluetoothDevices() -> [UIDevice] {
@@ -699,6 +715,7 @@ final class DeviceStore: ObservableObject {
 
     func deleteDevice(_ device: UIDevice) {
         guard !isDemo else { return }
+        if let address = device.baseusAddress { baseus.forget(address) }
         chargeReminderService?.forget(deviceID: device.id)
         runtimeStore?.forget(device.id)
         let state = DeviceDeletionPolicy.state(isOnline: device.isLive)
@@ -790,6 +807,7 @@ final class DeviceStore: ObservableObject {
         engine?.kick()
         displayController?.refreshControls()
         refreshBluetoothIfAllowed(force: true)
+        baseus.refresh()
         classicBluetoothHID?.refresh()
         appleBattery.refreshNow()
         reload()
@@ -817,9 +835,10 @@ final class DeviceStore: ObservableObject {
         bluetoothBattery.refresh(force: force)
     }
 
-    private func performBluetoothRefresh() {
+    private func performBluetoothRefresh(includeBaseus: Bool = true) {
         guard !isDemo else { return }
         refreshBluetoothIfAllowed(force: true)
+        if includeBaseus { baseus.refresh() }
         classicBluetoothHID?.refresh()
         appleBattery.refreshNow()
         reload()
@@ -850,7 +869,7 @@ final class DeviceStore: ObservableObject {
             switch device.kind {
             case .wireless: self.engine?.refresh(identity: device.id)
             case .display: self.performDisplayRefresh()
-            case .bluetooth: self.performBluetoothRefresh()
+            case .bluetooth: self.performBluetoothRefresh(includeBaseus: device.baseusAddress != nil)
             }
         }
     }

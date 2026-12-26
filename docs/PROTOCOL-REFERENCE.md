@@ -328,6 +328,43 @@ USB 优先于 Wi-Fi；同一设备同时被 BLE 和 USB 读到时合并为一行
 
 驱动服务和属性参考 [AirBattery](https://github.com/lihaoyun6/AirBattery/blob/134e02f2861f933b862b2b6a9562a7f55e505e97/AirBattery/BatteryInfo/MagicBattery.swift#L123-L221) 和 [Juicy](https://github.com/RagnArUCi/juicy/blob/69023fa80f970859bca15c681e01fdd40c8ca0df/Sources/Juicy/Services/PeripheralReader.swift#L19-L74)。
 
+### 3.16 倍思 Bowie MC2 分耳电量
+
+[mj0729 在 PR #6](https://github.com/caigg188/batteryharbor/pull/6) 使用固件 1.1.07 和 macOS 27.2.1 验证了倍思 Bowie MC2，读到左耳 100%、右耳 0%、充电盒 60%。经典蓝牙负责音频，BLE 侧另有一条厂商通道，两条链路可以同时存在。
+
+| 角色 | UUID |
+| --- | --- |
+| 服务 | `53527aa4-29f7-ae11-4e74-997334782568` |
+| 写入 | `ee684b1a-1e9b-ed3e-ee55-f894667e92ac` |
+| 通知 | `654b749c-e37f-ae1f-ebab-40ca133e3690` |
+
+报文使用与 BP1 Ultra 相同的帧格式。
+
+```text
+78 9C | LEN (u16 BE，整帧长度) | 02 | KIND | N | CMD PAYLOAD（N 字节） | CRC16/MODBUS (u16 BE)
+```
+
+- `KIND`：设备上报固定 `01`；主机读查询也用 `01`。
+- `CRC`：对 CRC 之前的全部字节计算，反射多项式 `0xA001`，初值 `0xFFFF`。
+- 同一服务下的其它型号可能发送 `AA CMD PAYLOAD` 明文帧（无长度、无 CRC）。本实现按 magic 区分，只解码 `78 9C` 变体。
+
+已知命令如下。
+
+| 命令 | 载荷 | 含义 |
+| --- | --- | --- |
+| `02` | `L 00 R 01` | 左耳 / 右耳电量；`00` / `01` 标记左右耳，未提供耳机充电状态 |
+| `27` | `PCT CHARGING` | 充电盒电量与充电位 |
+| `30` | `IDX` | 当前 EQ 预设（不参与电量） |
+
+#### 识别与更新
+
+1. macOS 须报告唯一一副已连接的 Bowie MC2，提供有效地址并具备现有电量条目。用户在设备列表或卡片中右键选择「分耳电量…」后，应用按服务 UUID 扫描 8 秒。接受可省略 Baseus 前缀的名称，出现多个匹配标识时停止。名称仅用于筛选候选设备。
+2. 经典蓝牙地址和 BLE UUID 无法直接互推。用户确认附近只有自己的耳机后才连接，收到有效双耳报文后才在本机保存对应关系。重新连接时仅尝试已确认的 UUID。取消配对、删除设备或选择「关闭并忘记」会清除关联。每次会话都从空读数开始。
+3. 订阅后等待设备主动推送。仅在当前会话收到有效双耳报文、耳机仍在线且用户手动刷新时，向可写特征发送 `KIND=01` 的 `CMD=02` 和 `CMD=27` 电量查询。没有定时查询，也不会向使用 `AA` 帧的未知设备发送命令。
+4. 读数附加到现有蓝牙条目，沿用原 ID、名称和删除规则。双耳和充电盒各有 30 分钟有效期。耳机电量有效时，单值统计和低电量提醒沿用实测的较高一耳。仅收到充电盒数据、双耳过期或连接中断时，保留原有标准蓝牙或 macOS 读数。
+
+协议资料参考 [baseus-desktop](https://github.com/elaxptr/baseus-desktop)（MIT，BP1 Ultra 的 HCI 抓包）。按帧格式重写，未复制其代码。贡献者提供了 MC2 实测数据，新增的确认、重连和回退流程仍需发版前真机复测。
+
 ## 4. 开源项目与资料索引（按用途）
 
 | 项目 | 语言 | 用途 | 我们用了什么 | 许可证 |
@@ -344,6 +381,7 @@ USB 优先于 Wi-Fi；同一设备同时被 BLE 和 USB 读到时合并为一行
 | [torvalds/linux hid-logitech-hidpp.c](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c) | C | 罗技内核驱动 | 电池状态机、错误处理 | GPL-2.0 |
 | [Sapd/HeadsetControl](https://github.com/Sapd/HeadsetControl) | C++ | 耳机控制 | SteelSeries 耳机侧协议 | 未核实 |
 | [lihaoyun6/AirBattery](https://github.com/lihaoyun6/AirBattery) | Swift | AirPods / Beats 电量 | BLE 邻近广播的报文布局、翻转位与耳状态语义（按报文重写，未复制代码）；内置 libimobiledevice 通用二进制的来源 | AGPL-3.0 |
+| [elaxptr/baseus-desktop](https://github.com/elaxptr/baseus-desktop) | Rust | 倍思耳机控制 | `78 9C` CRC 帧格式、`02` / `27` 电量命令与 CRC16/MODBUS 参数（按帧格式重写，未复制代码） | MIT |
 | [libimobiledevice](https://github.com/libimobiledevice/libimobiledevice) | C | iOS 设备通信 | `idevice_id` / `ideviceinfo` / `wificonnection` 与运行库（未修改，独立进程调用） | LGPL-2.1-or-later |
 | [nikias/comptest](https://gist.github.com/nikias/ebc6e975dc908f3741af0f789c5b1088) | C | Watch companion-proxy 探测 | 读取配对 Watch 的型号、电量与充电位 | 见 gist |
 | [tzzs/peri-pilot](https://tzzs.github.io/projects/peri-pilot/) | 未知 | Windows 电量托盘 | 仅确认它支持 `320F:5088`，仓库不公开 | — |
