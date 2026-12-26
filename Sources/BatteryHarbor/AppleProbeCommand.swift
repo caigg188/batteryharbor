@@ -9,13 +9,13 @@ import BatteryHarborCore
 enum AppleProbeCommand {
     @MainActor
     static func run() -> Int32 {
-        guard let data = AppleBatteryScanner.profilerData() else {
+        let snapshot = AppleBatteryScanner.systemSnapshot()
+        guard snapshot.knownNames != nil else {
             print("system_profiler SPBluetoothDataType failed")
             return 1
         }
-        let snapshot = AppleBatteryScanner.parseSnapshot(data, readAccessoryBatteries: SystemAccessoryBattery.read)
 
-        print("Apple devices (system_profiler):")
+        print("Apple devices (system_profiler + macOS accessory readings):")
         if snapshot.devices.isEmpty {
             print("  (none)")
         }

@@ -53,8 +53,10 @@ struct SystemAccessoryBattery {
         return Int32(exactly: number.doubleValue)
     }
 
-    private static func bluetoothAddress(_ value: String?) -> String? {
-        let address = value?.filter { $0 != ":" && $0 != "-" }.lowercased() ?? ""
-        return address.count == 12 && address.allSatisfy(\.isHexDigit) ? address : nil
+    static func bluetoothAddress(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let hex = value.filter { $0 != ":" && $0 != "-" }.uppercased()
+        guard hex.count == 12, hex.allSatisfy(\.isHexDigit), hex != "000000000000" else { return nil }
+        return stride(from: 0, to: 12, by: 2).map { String(hex.dropFirst($0).prefix(2)) }.joined(separator: ":")
     }
 }
