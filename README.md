@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.5** 为已连接的蓝牙耳机补读 macOS 配件电量，倍思 Bowie MC2 已通过真机复测。菜单栏图标新增低电量提示，macOS 26 及以上的主窗口、设置和菜单栏面板采用原生液态玻璃，并改善了壁纸上的文字对比度。
+> **0.9.6** 统一了主窗口和菜单栏面板的间距与对齐。新增 Mac 电池图标和倍思 Bowie MC2 分耳电量选项，改善妙控键盘、鼠标、触控板及部分经典蓝牙和雷蛇外设的电量读取。
 
 三条硬约束，写进代码也写进 review：
 
@@ -156,7 +156,7 @@ HARBOR WATCH 小条和电量条内的充电柔光由 Core Animation 合成。窗
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-0.9.5.dmg`，拖进 Applications。正式版用**固定自签名证书签名，未公证**。首次打开时可按[下节的步骤](#打不开提示无法验证开发者怎么办)允许本次启动。签名身份固定，升级可保留输入监控授权。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-0.9.6.dmg`，拖进 Applications。正式版用**固定自签名证书签名，未公证**。首次打开时可按[下节的步骤](#打不开提示无法验证开发者怎么办)允许本次启动。签名身份固定，升级可保留输入监控授权。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 
