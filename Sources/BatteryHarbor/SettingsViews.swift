@@ -16,7 +16,7 @@ struct HarborAppearancePage: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: HarborType.sectionGap) {
+        LazyVStack(alignment: .leading, spacing: HarborSpacing.group) {
             header
             if appearance.pageStyle == .preview {
                 appearanceEditor
@@ -56,7 +56,7 @@ struct HarborAppearancePage: View {
         Button {
             resetAppearance()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: HarborSpacing.inline) {
                 Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .semibold))
                 Text("恢复默认")
             }
@@ -97,22 +97,22 @@ struct HarborAppearancePage: View {
     private var appearanceEditor: some View {
         // The viewport already knows which arrangement fits, so lay out one preview.
         let wide = width >= 760
-        let editor = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
-                          : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-        let controls = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 13))
-                            : AnyLayout(HStackLayout(alignment: .top, spacing: 28))
+        let editor = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: HarborSpacing.group))
+                          : AnyLayout(VStackLayout(alignment: .leading, spacing: HarborSpacing.group))
+        let controls = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: HarborSpacing.compact))
+                            : AnyLayout(HStackLayout(alignment: .top, spacing: HarborSpacing.pageInset))
         return editor {
             editorPreview(wide ? 380 : 430, wide ? 240 : 272)
                 .frame(maxWidth: wide ? nil : .infinity)
             controls {
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: HarborSpacing.related) {
                     liveBadge
                     modeControl
                 }
                 paletteBlock
             }
         }
-        .padding(16)
+        .padding(HarborSpacing.cardInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .harborCard(radius: 18)
     }
@@ -125,7 +125,7 @@ struct HarborAppearancePage: View {
     }
 
     private var liveBadge: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: HarborSpacing.inline) {
             Circle().fill(Color.harborGreen).frame(width: 5, height: 5)
             Text("实时预览").font(HarborType.chipSemibold).foregroundStyle(Color.harborGreen)
             Spacer(minLength: 0)
@@ -133,24 +133,24 @@ struct HarborAppearancePage: View {
     }
 
     private var paletteBlock: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: HarborSpacing.related) {
+            HStack(spacing: HarborSpacing.inline) {
                 Text("主题色").font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
                 HarborInfoButton(
                     title: "主题色与警告色",
                     message: "改动即时生效，预览与主界面同步刷新。低电琥珀与严重低电红不跟随主题：电量警告的颜色是固定的，不会被主题色盖住。")
                 Spacer(minLength: 0)
             }
-            swatchRow("预设") {
+            swatchRow("预设", spacing: HarborSpacing.compact) {
                 ForEach(ThemePreset.allCases) { preset in presetSwatch(preset) }
             }
-            swatchRow("自定义", spacing: 7) {
+            swatchRow("自定义", spacing: HarborSpacing.related) {
                 ForEach(Array(HarborCuratedColors.all.enumerated()), id: \.offset) { _, hex in
                     curatedSwatch(hex)
                 }
                 customSwatch
             }
-            HStack(spacing: 6) {
+            HStack(spacing: HarborSpacing.inline) {
                 Circle().fill(appearance.palette.accent).frame(width: 9, height: 9)
                 Text(appearance.isCustom ? "自定义" : appearance.preset.name)
                     .font(HarborType.chipSemibold).foregroundStyle(HarborColor.ink)
@@ -163,7 +163,7 @@ struct HarborAppearancePage: View {
     }
 
     private var modeControl: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: HarborSpacing.inline) {
             Text("外观模式").font(HarborType.caption).foregroundStyle(HarborColor.tertiary)
             HarborSegmented(items: AppearanceMode.allCases,
                             selection: Binding(get: { appearance.mode },
@@ -177,15 +177,15 @@ struct HarborAppearancePage: View {
 
     /// A labelled row of swatches: the label is inline so two rows read as two groups
     /// without spending a line on each.
-    private func swatchRow<Content: View>(_ label: String, spacing: CGFloat? = nil,
+    private func swatchRow<Content: View>(_ label: String, spacing: CGFloat,
                                           @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: HarborSpacing.compact) {
             Text(label)
                 .font(HarborType.caption)
                 .foregroundStyle(HarborColor.tertiary)
                 .frame(width: 34, alignment: .leading)
                 .padding(.top, label == "预设" ? 8 : 4)
-            HStack(spacing: spacing ?? (label == "预设" ? 14 : 8)) { content() }
+            HStack(spacing: spacing) { content() }
             Spacer(minLength: 0)
         }
     }
@@ -194,7 +194,7 @@ struct HarborAppearancePage: View {
         let selected = !appearance.isCustom && appearance.preset == preset
         let palette = preset.palette
         return Button { appearance.select(preset) } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: HarborSpacing.inline) {
                 ZStack {
                     Circle().fill(palette.accent)
                         .frame(width: 30, height: 30)
@@ -242,10 +242,10 @@ struct HarborAppearancePage: View {
     // MARK: wallpaper (02-A)
 
     private var wallpaperGallery: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        HarborSectionStack {
             HarborSettingsSectionLabel(title: "应用内壁纸")
-            VStack(alignment: .leading, spacing: 13) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: HarborSpacing.compact) {
+                HStack(spacing: HarborSpacing.compact) {
                     wallpaperTile(wash: nil)
                     ForEach(BackgroundWash.allCases) { wash in
                         wallpaperTile(wash: wash)
@@ -253,7 +253,7 @@ struct HarborAppearancePage: View {
                     imageTile
                 }
                 if appearance.hasBackground {
-                    HStack(spacing: 14) {
+                    HStack(spacing: HarborSpacing.compact) {
                         sliderLabel("模糊", symbol: "drop.halffull")
                         wallpaperBlurControl(width: 110)
                         sliderLabel("暗度", symbol: "circle.lefthalf.filled")
@@ -266,14 +266,14 @@ struct HarborAppearancePage: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(HarborSpacing.cardInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .harborCard(radius: 15)
+            .harborCard()
         }
     }
 
     private func wallpaperBlurControl(width: CGFloat) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HarborSpacing.related) {
             Slider(value: Binding(get: { appearance.backgroundBlur },
                                   set: { appearance.setBackgroundBlur($0) }), in: 0...30)
                 .controlSize(.small).frame(width: width)
@@ -287,7 +287,7 @@ struct HarborAppearancePage: View {
     }
 
     private func wallpaperDimControl(width: CGFloat) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HarborSpacing.related) {
             Slider(value: Binding(get: { appearance.backgroundDim },
                                   set: { appearance.setBackgroundDim($0) }), in: 0...0.7)
                 .controlSize(.small).frame(width: width)
@@ -301,7 +301,7 @@ struct HarborAppearancePage: View {
     }
 
     private func sliderLabel(_ text: String, symbol: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: HarborSpacing.inline) {
             Image(systemName: symbol).font(.system(size: 9, weight: .medium))
             Text(text).font(HarborType.caption)
         }
@@ -319,7 +319,7 @@ struct HarborAppearancePage: View {
                 appearance.clearAnyBackground()
             }
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: HarborSpacing.inline) {
                 ZStack {
                     if let wash {
                         HarborWashArtwork(wash: wash, detailed: false, thumb: true)
@@ -327,7 +327,7 @@ struct HarborAppearancePage: View {
                         HarborColor.ink.opacity(0.05)
                     }
                     if wash == nil {
-                        VStack(spacing: 3) {
+                        VStack(spacing: HarborSpacing.inline) {
                             Image(systemName: "slash.circle").font(.system(size: 15, weight: .light))
                             Text("不使用壁纸").font(.system(size: 9, weight: .medium))
                         }
@@ -360,7 +360,7 @@ struct HarborAppearancePage: View {
     private var imageTile: some View {
         let selected = appearance.backgroundThumbImage != nil
         return Button { chooseBackground() } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: HarborSpacing.inline) {
                 ZStack {
                     if let image = appearance.backgroundThumbImage {
                         Image(nsImage: image).resizable().scaledToFill()
@@ -377,7 +377,7 @@ struct HarborAppearancePage: View {
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                             .foregroundStyle(HarborColor.ink.opacity(0.18))
-                        VStack(spacing: 4) {
+                        VStack(spacing: HarborSpacing.inline) {
                             Image(systemName: "photo.badge.plus").font(.system(size: 15, weight: .light))
                             Text("自己的图片").font(.system(size: 9, weight: .medium))
                         }
@@ -414,8 +414,8 @@ struct HarborAppearancePage: View {
     // MARK: layout (03-A)
 
     private var layoutPicker: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline) {
+        HarborSectionStack {
+            HStack(spacing: HarborSpacing.related) {
                 HarborSettingsSectionLabel(title: "设备布局")
                 Spacer(minLength: 8)
                 HarborSegmented(items: DeviceLayout.allCases,
@@ -426,22 +426,22 @@ struct HarborAppearancePage: View {
                                 tint: appearance.palette.selectionFill(for: scheme),
                                 height: 26)
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: HarborSpacing.related) {
                 if appearance.layout == .list {
                     ForEach(sampleDevices) { device in
                         HarborLayoutSampleRow(device: device, palette: appearance.palette)
                     }
                 } else {
-                    HStack(spacing: 10) {
+                    HStack(spacing: HarborSpacing.compact) {
                         ForEach(sampleDevices) { device in
                             HarborLayoutSampleCard(device: device, palette: appearance.palette)
                         }
                     }
                 }
             }
-            .padding(12)
+            .padding(HarborSpacing.compact)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .harborCard(radius: 14)
+            .harborCard()
         }
     }
 
@@ -455,7 +455,7 @@ struct HarborAppearancePage: View {
     // MARK: compact structure (B)
 
     private var compactGroups: some View {
-        VStack(alignment: .leading, spacing: HarborType.sectionGap) {
+        VStack(alignment: .leading, spacing: HarborSpacing.group) {
             HarborSettingsGroup {
                 HarborSettingsRow(title: "外观模式", help: AppearanceMode.help) {
                     HarborSegmented(items: AppearanceMode.allCases,
@@ -472,7 +472,7 @@ struct HarborAppearancePage: View {
                                   detail: appearance.isCustom
                                   ? "自定义 \(appearance.palette.caption)"
                                   : "\(appearance.preset.name) · \(appearance.palette.caption)") {
-                    HStack(spacing: 9) {
+                    HStack(spacing: HarborSpacing.related) {
                         presetSwatchStrip
                         customSwatch
                     }
@@ -493,7 +493,7 @@ struct HarborAppearancePage: View {
             HarborSettingsGroup {
                 HarborSettingsRow(title: "应用内壁纸",
                                   help: wallpaperSummary) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: HarborSpacing.related) {
                         wallpaperThumb
                         Button(appearance.hasBackground ? "更换…" : "选择…") { chooseBackground() }
                             .buttonStyle(HarborGlassButtonStyle(height: 26))
@@ -524,7 +524,7 @@ struct HarborAppearancePage: View {
     }
 
     private var presetSwatchStrip: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: HarborSpacing.related) {
             ForEach(ThemePreset.allCases) { preset in
                 let selected = !appearance.isCustom && appearance.preset == preset
                 Button { appearance.select(preset) } label: {
@@ -564,14 +564,14 @@ struct HarborAppearancePage: View {
     }
 
     private var resetRow: some View {
-        HarborSettingsGroup(radius: 14) {
-            HStack(spacing: 11) {
+        HarborSettingsGroup {
+            HStack(spacing: HarborSpacing.compact) {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(HarborColor.secondary)
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(HarborColor.ink.opacity(0.05)))
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                     Text("恢复默认外观").font(HarborType.rowTitle).foregroundStyle(HarborColor.ink)
                     Text("港湾蓝 · 每台设备一行 · 无应用内壁纸").font(HarborType.caption)
                         .foregroundStyle(HarborColor.tertiary)
@@ -580,8 +580,8 @@ struct HarborAppearancePage: View {
                 Button("恢复") { resetAppearance() }
                     .buttonStyle(HarborGlassButtonStyle(height: 26))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, HarborSpacing.cardInset)
+            .padding(.vertical, HarborSpacing.compact)
         }
     }
 
@@ -598,9 +598,9 @@ struct HarborLayoutSampleRow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HarborSpacing.compact) {
             HarborIconTile(device: device, size: 30, tint: palette.accent)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                 Text(device.name).font(HarborType.rowTitle).foregroundStyle(HarborColor.ink).lineLimit(1)
                 HarborBatteryRail(percent: device.percent, width: 110, height: 3,
                                   isCurrent: device.currentBatteryPercent != nil)
@@ -610,7 +610,7 @@ struct HarborLayoutSampleRow: View {
                 .font(HarborType.number)
                 .foregroundStyle(batteryPalette.ink(for: device.currentBatteryPercent))
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, HarborSpacing.compact)
         .frame(height: 40)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .fill(HarborColor.surface.opacity(scheme == .dark ? 0.5 : 0.72)))
@@ -627,7 +627,7 @@ struct HarborLayoutSampleCard: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: HarborSpacing.inline) {
             HarborIconTile(device: device, size: 30, tint: palette.accent)
             Text(device.name).font(HarborType.rowTitle).foregroundStyle(HarborColor.ink).lineLimit(1)
             Text(device.percent.map { "\($0)%" } ?? "—")
@@ -636,7 +636,7 @@ struct HarborLayoutSampleCard: View {
             HarborBatteryRail(percent: device.percent, width: 90, height: 3,
                               isCurrent: device.currentBatteryPercent != nil)
         }
-        .padding(11)
+        .padding(HarborSpacing.compact)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(HarborColor.surface.opacity(scheme == .dark ? 0.5 : 0.72)))
@@ -669,58 +669,62 @@ struct HarborGeneralPage: View {
     ]
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: HarborType.sectionGap) {
+        LazyVStack(alignment: .leading, spacing: HarborSpacing.group) {
             HarborPageHeader("通用设置", "后台刷新、通知、启动与权限") {
                 HarborRefreshButton(store: store)
             }
             groupingSection
 
-            HarborSettingsSectionLabel(title: "菜单栏")
-            HarborSettingsGroup {
-                HarborSettingsRow(title: "菜单栏图标",
-                                  help: "黑白和彩色图标会提示在线设备电量低于 20%。本机电量显示 Mac 电池百分比，无内置电池时使用黑白图标。") {
-                    HarborSegmented(items: MenuBarIconStyle.allCases,
-                                    selection: Binding(get: { store.menuBarIconStyle },
-                                                       set: { store.setMenuBarIconStyle($0) }),
-                                    label: { $0.title },
-                                    tint: appearance.palette.selectionFill(for: scheme),
-                                    height: 24)
-                }
-                HarborSettingsDivider()
-                HarborSettingsRow(title: "面板显示范围",
-                                  help: "选择面板里列出的设备。顶部始终显示在线数和总数，电量提醒只统计有当前读数的在线设备。") {
-                    HarborSegmented(items: PanelDeviceScope.allCases,
-                                    selection: Binding(get: { store.panelScope },
-                                                       set: { store.setPanelScope($0) }),
-                                    label: { $0.title },
-                                    tint: appearance.palette.selectionFill(for: scheme),
-                                    height: 24)
+            HarborSectionStack {
+                HarborSettingsSectionLabel(title: "菜单栏")
+                HarborSettingsGroup {
+                    HarborSettingsRow(title: "菜单栏图标",
+                                      help: "黑白和彩色图标会提示在线设备电量低于 20%。本机电量显示 Mac 电池百分比，无内置电池时使用黑白图标。") {
+                        HarborSegmented(items: MenuBarIconStyle.allCases,
+                                        selection: Binding(get: { store.menuBarIconStyle },
+                                                           set: { store.setMenuBarIconStyle($0) }),
+                                        label: { $0.title },
+                                        tint: appearance.palette.selectionFill(for: scheme),
+                                        height: 24)
+                    }
+                    HarborSettingsDivider()
+                    HarborSettingsRow(title: "面板显示范围",
+                                      help: "选择面板里列出的设备。顶部始终显示在线数和总数，电量提醒只统计有当前读数的在线设备。") {
+                        HarborSegmented(items: PanelDeviceScope.allCases,
+                                        selection: Binding(get: { store.panelScope },
+                                                           set: { store.setPanelScope($0) }),
+                                        label: { $0.title },
+                                        tint: appearance.palette.selectionFill(for: scheme),
+                                        height: 24)
+                    }
                 }
             }
 
             notificationsSection
 
-            HarborSettingsSectionLabel(title: "刷新与启动")
-            HarborSettingsGroup {
-                HarborSettingsRow(title: "自动更新周期",
-                                  help: "后台按这个周期重新查询电量。手动刷新随时可用，不受周期限制。") {
-                    HarborPopup(items: intervals.map(\.1),
-                                selection: Binding(get: { store.reportInterval },
-                                                   set: { store.setInterval($0) }),
-                                label: { value in intervals.first { $0.1 == value }?.0 ?? "" },
-                                width: 110)
-                }
-                HarborSettingsDivider()
-                HarborSettingsRow(title: "登录时启动", detail: autoStartDetail,
-                                  detailTint: autoStartNeedsAttention ? Color.harborAmberText : nil) {
-                    HStack(spacing: 10) {
-                        if store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart) {
-                            Button("打开系统设置") { store.openLoginItems() }
-                                .buttonStyle(HarborGlassButtonStyle(height: 24))
+            HarborSectionStack {
+                HarborSettingsSectionLabel(title: "刷新与启动")
+                HarborSettingsGroup {
+                    HarborSettingsRow(title: "自动更新周期",
+                                      help: "后台按这个周期重新查询电量。手动刷新随时可用，不受周期限制。") {
+                        HarborPopup(items: intervals.map(\.1),
+                                    selection: Binding(get: { store.reportInterval },
+                                                       set: { store.setInterval($0) }),
+                                    label: { value in intervals.first { $0.1 == value }?.0 ?? "" },
+                                    width: 110)
+                    }
+                    HarborSettingsDivider()
+                    HarborSettingsRow(title: "登录时启动", detail: autoStartDetail,
+                                      detailTint: autoStartNeedsAttention ? Color.harborAmberText : nil) {
+                        HStack(spacing: HarborSpacing.compact) {
+                            if store.autoStartNeedsApproval || (store.autoStartUnavailable && store.autoStart) {
+                                Button("打开系统设置") { store.openLoginItems() }
+                                    .buttonStyle(HarborGlassButtonStyle(height: 24))
+                            }
+                            HarborSwitch(isOn: Binding(get: { store.autoStart },
+                                                       set: { store.setAutoStart($0) }),
+                                         tint: appearance.palette.accent, label: "登录时启动")
                         }
-                        HarborSwitch(isOn: Binding(get: { store.autoStart },
-                                                   set: { store.setAutoStart($0) }),
-                                     tint: appearance.palette.accent, label: "登录时启动")
                     }
                 }
             }
@@ -750,8 +754,8 @@ struct HarborGeneralPage: View {
     // MARK: software update
 
     private var updateSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HarborSectionStack {
+            HStack(alignment: .firstTextBaseline, spacing: HarborSpacing.related) {
                 HarborSettingsSectionLabel(title: "软件更新", detail: "无需打开浏览器，更新后自动重启")
                 updateStatusChip
                     .background {
@@ -769,7 +773,7 @@ struct HarborGeneralPage: View {
                 HarborSettingsDivider()
                 HarborSettingsRow(title: "检查更新",
                                   detail: updateRowDetail) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: HarborSpacing.related) {
                         if updates.hasUpdateBadge {
                             Button(updateActionTitle) { updateAction() }
                                 .buttonStyle(HarborPrimaryButtonStyle(tint: appearance.palette.selectionFill(for: scheme),
@@ -847,7 +851,7 @@ struct HarborGeneralPage: View {
     // MARK: system notifications
 
     private var notificationsSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        HarborSectionStack {
             HarborSettingsSectionLabel(title: "系统通知")
             HarborSettingsGroup {
                 HarborSettingsRow(title: "低电量通知",
@@ -945,9 +949,9 @@ struct HarborGeneralPage: View {
 
     // MARK: grouping (05-C)
     private var groupingSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        HarborSectionStack {
             HarborSettingsSectionLabel(title: "侧栏分组")
-            HStack(spacing: 10) {
+            HStack(spacing: HarborSpacing.compact) {
                 ForEach(DeviceGrouping.allCases) { option in
                     groupingCard(option)
                 }
@@ -958,8 +962,8 @@ struct HarborGeneralPage: View {
     private func groupingCard(_ option: DeviceGrouping) -> some View {
         let selected = appearance.grouping == option
         return Button { appearance.setGrouping(option) } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: HarborSpacing.related) {
+                HStack(spacing: HarborSpacing.inline) {
                     Image(systemName: option.symbol)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(selected ? appearance.palette.accent : HarborColor.secondary)
@@ -969,23 +973,23 @@ struct HarborGeneralPage: View {
                         .font(.system(size: 11))
                         .foregroundStyle(selected ? appearance.palette.accent : HarborColor.ink.opacity(0.12))
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: HarborSpacing.inline) {
                     ForEach(groupingChips(option), id: \.self) { chip in
                         Text(chip)
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(HarborColor.secondary)
-                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .padding(.horizontal, HarborSpacing.related).padding(.vertical, 2)
                             .background(Capsule().fill(HarborColor.ink.opacity(0.05)))
                     }
                 }
             }
-            .padding(12)
+            .padding(.horizontal, HarborSpacing.cardInset).padding(.vertical, HarborSpacing.compact)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .harborCard(radius: 13)
-            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+            .harborCard()
+            .overlay(RoundedRectangle(cornerRadius: HarborType.cardRadius, style: .continuous)
                 .strokeBorder(selected ? appearance.palette.accent.opacity(0.55) : .clear, lineWidth: 1.6))
             .shadow(color: selected ? appearance.palette.accent.opacity(0.12) : .clear, radius: 8, y: 3)
-            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: HarborType.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.title)
@@ -1000,7 +1004,7 @@ struct HarborGeneralPage: View {
 
     private var permissionsSection: some View {
         let bluetooth = HarborBluetoothFeature.presentation(for: store.bluetoothScanState)
-        return VStack(alignment: .leading, spacing: 9) {
+        return HarborSectionStack {
             HarborSettingsSectionLabel(title: "权限")
             HarborSettingsGroup {
                 permissionRow(title: "蓝牙", detail: nil,
@@ -1071,10 +1075,10 @@ struct HarborGeneralPage: View {
     private func permissionRow<Trailing: View>(title: String, detail: String?, help: String?,
                                                symbol: String, status: String, tint: Color,
                                                @ViewBuilder action: () -> Trailing) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: HarborSpacing.compact) {
             HarborFeatureGlyph(symbol: symbol, tint: tint)
                 .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                 Text(title).font(HarborType.rowTitleSemibold).foregroundStyle(HarborColor.ink)
                 if let detail {
                     Text(detail).font(HarborType.rowDetail).foregroundStyle(HarborColor.secondary)
@@ -1083,13 +1087,13 @@ struct HarborGeneralPage: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 10)
-            HStack(spacing: 8) {
+            HStack(spacing: HarborSpacing.related) {
                 HarborStatusChip(text: status, tint: tint)
                 action()
             }
             .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
+        .padding(.horizontal, HarborSpacing.cardInset).padding(.vertical, HarborSpacing.related)
         .frame(minHeight: detail == nil ? 44 : HarborType.rowHeight)
         .help(help ?? "")
         .accessibilityElement(children: .contain)
@@ -1098,12 +1102,12 @@ struct HarborGeneralPage: View {
     // MARK: about (08-A)
 
     private var aboutSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        HarborSectionStack {
             HarborSettingsSectionLabel(title: "关于")
-            HStack(spacing: 12) {
+            HStack(spacing: HarborSpacing.compact) {
                 HarborAppMark(size: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: HarborSpacing.inline) {
+                    HStack(spacing: HarborSpacing.inline) {
                         Text("BatteryHarbor").font(HarborType.rowTitleSemibold)
                             .foregroundStyle(HarborColor.ink)
                         Text(harborAppVersion)
@@ -1120,7 +1124,7 @@ struct HarborGeneralPage: View {
                 Button {
                     NSWorkspace.shared.open(HarborProject.websiteURL)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: HarborSpacing.inline) {
                         Image(systemName: "globe")
                             .font(.system(size: 10.5, weight: .semibold))
                         Text("官网").font(HarborType.chip)
@@ -1138,7 +1142,7 @@ struct HarborGeneralPage: View {
                 Button {
                     NSWorkspace.shared.open(HarborProject.repoURL)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: HarborSpacing.inline) {
                         GitHubMark().fill(HarborColor.ink).frame(width: 11, height: 11)
                         Text("源码").font(HarborType.chip)
                     }
@@ -1146,9 +1150,9 @@ struct HarborGeneralPage: View {
                 .buttonStyle(HarborGlassButtonStyle(height: 26))
                 .help("在浏览器中打开 github.com/\(HarborProject.repoOwner)/\(HarborProject.repoName)")
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
+            .padding(.horizontal, HarborSpacing.cardInset).padding(.vertical, HarborSpacing.compact)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .harborCard(radius: 15)
+            .harborCard()
             .contextMenu {
                 Button("复制仓库地址") {
                     NSPasteboard.general.clearContents()

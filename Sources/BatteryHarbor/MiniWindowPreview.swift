@@ -71,17 +71,17 @@ struct HarborMiniWindow: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: HarborSpacing.inline) {
                 Circle().fill(Color(hex: 0xFF5F57)).frame(width: 5.5, height: 5.5)
                 Circle().fill(Color(hex: 0xFEBC2E)).frame(width: 5.5, height: 5.5)
                 Circle().fill(Color(hex: 0x28C840)).frame(width: 5.5, height: 5.5)
                 Spacer(minLength: 0)
             }
-            .padding(.top, 8)
-            .padding(.leading, 8)
-            .padding(.bottom, 7)
+            .padding(.top, HarborSpacing.related)
+            .padding(.leading, HarborSpacing.related)
+            .padding(.bottom, HarborSpacing.related)
 
-            HStack(spacing: 5) {
+            HStack(spacing: HarborSpacing.inline) {
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                     .fill(scheme == .dark ? Color(hex: 0x0B1220) : Color(hex: 0x111318))
                     .frame(width: 16, height: 16)
@@ -99,15 +99,15 @@ struct HarborMiniWindow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, HarborSpacing.related)
 
-            sectionLabel("工作台").padding(.top, 11)
+            sectionLabel("工作台").padding(.top, HarborSpacing.compact)
             navRow("square.grid.2x2", "概览", selected: false)
             navRow("dot.radiowaves.left.and.right", "2.4G 设备", count: 5, selected: false)
             navRow("bluetooth", "蓝牙设备", count: 1, selected: false)
             navRow("display", "显示器", count: 1, selected: false)
 
-            sectionLabel("偏好").padding(.top, 9)
+            sectionLabel("偏好").padding(.top, HarborSpacing.related)
             navRow("paintpalette", "外观与主题", selected: true)
             navRow("gearshape", "通用设置", selected: false)
 
@@ -132,12 +132,12 @@ struct HarborMiniWindow: View {
         Text(text)
             .font(.system(size: 5, weight: .semibold)).tracking(0.4)
             .foregroundStyle(HarborColor.tertiary)
-            .padding(.leading, 9)
-            .padding(.bottom, 3)
+            .padding(.leading, HarborSpacing.related)
+            .padding(.bottom, HarborSpacing.inline)
     }
 
     private func navRow(_ symbol: String, _ title: String, count: Int? = nil, selected: Bool) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: HarborSpacing.inline) {
             Group {
                 if symbol == "bluetooth" {
                     BluetoothRune()
@@ -158,7 +158,7 @@ struct HarborMiniWindow: View {
             }
         }
         .foregroundStyle(selected ? Color.white : HarborColor.secondary)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, HarborSpacing.inline)
         .frame(height: 17)
         .background {
             if selected {
@@ -167,20 +167,20 @@ struct HarborMiniWindow: View {
                     .shadow(color: accent.opacity(0.35), radius: 3.5, y: 1.5)
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, HarborSpacing.inline)
         .padding(.vertical, 0.8)
     }
 
     // MARK: content
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: HarborSpacing.related) {
             HarborWallpaperHeading { primary, _ in
                 Text("外观与主题")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(primary)
             }
-            HStack(spacing: 5) {
+            HStack(spacing: HarborSpacing.inline) {
                 swatchDot(accent, selected: true)
                 swatchDot(Color(hex: 0x1BB4CE), selected: false)
                 swatchDot(Color(hex: 0xE34798), selected: false)
@@ -188,13 +188,13 @@ struct HarborMiniWindow: View {
                 Spacer(minLength: 0)
             }
             if layout == .list {
-                VStack(spacing: 4) {
+                VStack(spacing: HarborSpacing.inline) {
                     ForEach(sampleDevices) { device in
                         miniListRow(device)
                     }
                 }
             } else {
-                HStack(spacing: 5) {
+                HStack(spacing: HarborSpacing.inline) {
                     ForEach(sampleDevices.prefix(2)) { device in
                         miniCard(device)
                     }
@@ -202,9 +202,9 @@ struct HarborMiniWindow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 9)
-        .padding(.top, 15)
-        .padding(.bottom, 8)
+        .padding(.horizontal, HarborSpacing.related)
+        .padding(.top, HarborSpacing.compact)
+        .padding(.bottom, HarborSpacing.related)
     }
 
     private func swatchDot(_ color: Color, selected: Bool) -> some View {
@@ -216,7 +216,7 @@ struct HarborMiniWindow: View {
     }
 
     private func miniListRow(_ device: UIDevice) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: HarborSpacing.inline) {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(accent.opacity(0.14))
                 .frame(width: 16, height: 16)
@@ -243,7 +243,7 @@ struct HarborMiniWindow: View {
     }
 
     private func miniCard(_ device: UIDevice) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: HarborSpacing.inline) {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(accent.opacity(0.14))
                 .frame(width: 17, height: 17)

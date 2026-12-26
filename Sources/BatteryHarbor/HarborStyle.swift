@@ -736,7 +736,7 @@ struct HarborGlassButtonStyle: ButtonStyle {
     @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
         if #available(macOS 26.0, *), inChrome, surfaceMaterial == .liquidGlass {
-            let horizontalPadding: CGFloat = 13
+            let horizontalPadding = HarborSpacing.compact
             HarborWallpaperForeground(horizontalInset: horizontalPadding) { ink in
                 // The regular glass keeps its window appearance. Tint its surface to
                 // match the locally selected ink even inside a pinned light or dark window.
@@ -762,7 +762,7 @@ struct HarborGlassButtonStyle: ButtonStyle {
         return configuration.label
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(HarborColor.ink)
-            .padding(.horizontal, 11)
+            .padding(.horizontal, HarborSpacing.compact)
             .frame(height: height)
             .background {
                 shape
@@ -786,7 +786,7 @@ struct HarborPrimaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, HarborSpacing.compact)
             .frame(height: height)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -857,7 +857,7 @@ struct HarborInfoButton: View {
         .buttonStyle(.plain)
         .help(title)
         .popover(isPresented: $showing, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(HarborColor.ink)
@@ -867,7 +867,7 @@ struct HarborInfoButton: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .lineSpacing(1.5)
             }
-            .padding(12)
+            .padding(HarborSpacing.compact)
             .frame(width: width, alignment: .leading)
         }
         .accessibilityLabel(title)
@@ -889,9 +889,9 @@ struct HarborSectionHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: HarborSpacing.related) {
             HarborWallpaperHeading { primary, secondary in
-                HStack(spacing: 7) {
+                HStack(spacing: HarborSpacing.related) {
                     Text(title).font(HarborType.section)
                         .foregroundStyle(primary)
                     if let count {
@@ -904,9 +904,8 @@ struct HarborSectionHeader<Trailing: View>: View {
                 }
             }
             Spacer()
-            HStack(spacing: 6) { trailing() }
+            HStack(spacing: HarborSpacing.related) { trailing() }
         }
-        .padding(.horizontal, 2)
     }
 }
 
@@ -936,7 +935,7 @@ struct HarborSectionActionButton: View {
                 .font(.system(size: 10.5, weight: .semibold))
                 .rotationEffect(.degrees(angle))
                 .foregroundStyle(hover ? HarborColor.ink : HarborColor.secondary)
-                .frame(width: 24, height: 22)
+                .frame(width: 24, height: 24)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(HarborColor.surface.opacity(hover ? 0.98 : 0.88)))
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -973,6 +972,29 @@ struct BoltShape: View {
     }
 }
 
+// MARK: - Layout
+
+/// The parent owns the space between siblings. Icon artwork, text baselines and
+/// control hit targets keep their own optical insets.
+enum HarborSpacing {
+    static let inline: CGFloat = 4
+    static let related: CGFloat = 8
+    static let compact: CGFloat = 12
+    static let group: CGFloat = 16
+    static let cardInset: CGFloat = 16
+    static let pageTop: CGFloat = 20
+    static let pageInset: CGFloat = 24
+}
+
+/// A heading, optional notices and their content occupy one slot in the page stack.
+struct HarborSectionStack<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HarborSpacing.related) { content() }
+    }
+}
+
 // MARK: - Typography
 
 /// The settings pages follow the macOS text ladder measured in System Settings:
@@ -998,8 +1020,6 @@ enum HarborType {
     static let headerControlHeight: CGFloat = 30
     /// Inner height of a segmented control; its 2pt trough padding brings it to 30.
     static let segmentHeight: CGFloat = 26
-    /// Vertical rhythm between sections.
-    static let sectionGap: CGFloat = 22
     static let cardRadius: CGFloat = 14
 }
 
@@ -1029,7 +1049,7 @@ struct HarborSegmented<Item: Hashable>: View {
                 Button {
                     withAnimation(reduceMotion ? nil : HarborMotion.selection) { selection = item }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: HarborSpacing.inline) {
                         if let symbol {
                             Image(systemName: symbol(item)).font(.system(size: 10, weight: .semibold))
                         }
@@ -1083,7 +1103,7 @@ struct HarborPopup<Item: Hashable>: View {
                 selection = items[index]
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: HarborSpacing.inline) {
                 Text(label(selection))
                     .font(HarborType.chip)
                     .foregroundStyle(HarborColor.ink)
@@ -1092,7 +1112,7 @@ struct HarborPopup<Item: Hashable>: View {
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(HarborColor.tertiary)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, HarborSpacing.related)
             .frame(width: width, height: 26)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(HarborColor.surface.opacity(0.92)))
@@ -1142,7 +1162,7 @@ struct HarborStatusChip: View {
     var filled = true
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: HarborSpacing.inline) {
             if let symbol {
                 Image(systemName: symbol).font(.system(size: 9, weight: .bold))
             } else {
@@ -1150,7 +1170,7 @@ struct HarborStatusChip: View {
             }
             Text(text).font(HarborType.chip).foregroundStyle(tint)
         }
-        .padding(.horizontal, 7).padding(.vertical, 3)
+        .padding(.horizontal, HarborSpacing.related).padding(.vertical, HarborSpacing.inline)
         .background(Capsule().fill(tint.opacity(filled ? 0.12 : 0)))
     }
 }
@@ -1185,7 +1205,7 @@ struct HarborSettingsRow<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: HarborSpacing.compact) {
             if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
@@ -1194,7 +1214,7 @@ struct HarborSettingsRow<Trailing: View>: View {
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(tint.opacity(0.12)))
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: HarborSpacing.inline) {
                 Text(title)
                     .font(HarborType.rowTitle)
                     .foregroundStyle(HarborColor.ink)
@@ -1208,7 +1228,7 @@ struct HarborSettingsRow<Trailing: View>: View {
             Spacer(minLength: 12)
             trailing()
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, HarborSpacing.cardInset)
         .frame(minHeight: detail == nil ? 44 : HarborType.rowHeight)
         .help(help ?? "")
     }
@@ -1221,7 +1241,7 @@ struct HarborSettingsDivider: View {
         Rectangle()
             .fill(contrast == .increased ? HarborColor.hairlineStrong : HarborColor.hairline)
             .frame(height: contrast == .increased ? 1.5 : 1)
-            .padding(.leading, 14)
+            .padding(.leading, HarborSpacing.cardInset)
     }
 }
 
@@ -1232,7 +1252,7 @@ struct HarborSettingsSectionLabel: View {
 
     var body: some View {
         HarborWallpaperHeading { primary, secondary in
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: HarborSpacing.related) {
                 Text(title)
                     .font(HarborType.section)
                     .foregroundStyle(primary)
@@ -1244,7 +1264,6 @@ struct HarborSettingsSectionLabel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 2)
     }
 }
 

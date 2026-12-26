@@ -8,16 +8,17 @@ struct PanelMetrics {
     static let width: CGFloat = 368
     static let cornerRadius: CGFloat = 26
     static let maxHeight: CGFloat = 560
-    static let headerHeight: CGFloat = 47
+    static let contentInset = HarborSpacing.cardInset
+    static let headerHeight: CGFloat = 48
     static let statusHeight: CGFloat = 32
-    static let statusBottom: CGFloat = 9
+    static let statusBottom = HarborSpacing.related
     static let dividerHeight: CGFloat = 1
-    static let footerHeight: CGFloat = 38
+    static let footerHeight: CGFloat = 40
     static let updateStripHeight: CGFloat = 54
-    static let listInset: CGFloat = 11
-    static let sectionGap: CGFloat = 9
+    static let listInset = HarborSpacing.related
+    static let sectionGap = HarborSpacing.related
     static let sectionLabel: CGFloat = 14
-    static let rowGap: CGFloat = 1
+    static let labelGap = HarborSpacing.inline
     static let rowHeight: CGFloat = 42
     static let displayHeight: CGFloat = 52
     static let emptyHeight: CGFloat = 222
@@ -90,7 +91,7 @@ struct PanelMetrics {
     }
 
     private static func groupHeight(_ count: Int, row: CGFloat) -> CGFloat {
-        sectionLabel + CGFloat(count) * (row + rowGap)
+        sectionLabel + labelGap + CGFloat(count) * row
     }
 }
 
@@ -167,21 +168,21 @@ struct StatusPanel: View {
         let shape = RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PanelMetrics.contentInset)
                 .frame(height: PanelMetrics.headerHeight)
             statusStrip(layout)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PanelMetrics.contentInset)
                 .frame(height: PanelMetrics.statusHeight)
                 .padding(.bottom, PanelMetrics.statusBottom)
             divider
             deviceList(layout)
                 .frame(maxHeight: .infinity)
-            if updates.showsPanelStrip {
+            if layout.showsUpdateStrip {
                 UpdatePanelStrip(updates: updates, palette: appearance.palette)
-                divider
             }
+            divider
             footer
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PanelMetrics.contentInset)
                 .frame(height: PanelMetrics.footerHeight)
         }
         .frame(width: PanelMetrics.width, height: previewGlass ? layout.height : nil)
@@ -234,12 +235,12 @@ struct StatusPanel: View {
         Rectangle()
             .fill(contrast == .increased ? HarborPanelInk.muted : HarborColor.hairlineStrong)
             .frame(height: PanelMetrics.dividerHeight)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, PanelMetrics.contentInset)
             .accessibilityHidden(true)
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HarborSpacing.related) {
             HarborAppMark(size: 26)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
@@ -266,8 +267,8 @@ struct StatusPanel: View {
     }
 
     private func statusStrip(_ layout: PanelMetrics) -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 5) {
+        HStack(spacing: HarborSpacing.related) {
+            HStack(spacing: HarborSpacing.inline) {
                 Circle()
                     .fill(layout.onlineCount > 0 ? HarborPanelInk.green : HarborPanelInk.muted)
                     .frame(width: 6, height: 6)
@@ -292,7 +293,7 @@ struct StatusPanel: View {
     @ViewBuilder private var batteryStatus: some View {
         if let status = PanelBatteryStatus(devices: store.all) {
             let badge = status.badge(in: batteryPalette)
-            HStack(spacing: 6) {
+            HStack(spacing: HarborSpacing.inline) {
                 Image(systemName: badge.symbol)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(badge.tint)
@@ -306,7 +307,7 @@ struct StatusPanel: View {
                         .foregroundStyle(HarborPanelInk.text)
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, HarborSpacing.related)
             .frame(minWidth: 114, alignment: .leading)
             .frame(height: PanelMetrics.statusHeight)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(badge.tint.opacity(0.09)))
@@ -332,7 +333,7 @@ struct StatusPanel: View {
                     }
                     .frame(minHeight: layout.isEmpty ? PanelMetrics.emptyHeight : 0)
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, PanelMetrics.contentInset)
                 .padding(.vertical, PanelMetrics.listInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .id("panel-list-start")
@@ -350,7 +351,7 @@ struct StatusPanel: View {
         } else {
             "连接设备后，可在这里查看电量读数。"
         }
-        return VStack(spacing: 8) {
+        return VStack(spacing: HarborSpacing.related) {
             Image(systemName: "tray")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(HarborPanelInk.text)
@@ -361,7 +362,6 @@ struct StatusPanel: View {
             Text("暂无电量读数")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(HarborPanelInk.title)
-                .padding(.top, 3)
             Text(detail)
                 .font(.system(size: 11))
                 .foregroundStyle(HarborPanelInk.text)
@@ -383,7 +383,7 @@ struct StatusPanel: View {
         let accent = appearance.palette.accent
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return panelButton(.records, action: { store.setPanelOfflineRecordsVisible(!expanded) }) {
-            HStack(spacing: 6) {
+            HStack(spacing: HarborSpacing.inline) {
                 Text(title)
                 Image(systemName: expanded ? "chevron.up" : "chevron.right")
                     .font(.system(size: 8, weight: .semibold))
@@ -391,7 +391,7 @@ struct StatusPanel: View {
             }
             .font(.system(size: prominent ? 10.5 : 9.5, weight: .semibold))
             .foregroundStyle(HarborPanelInk.text)
-            .padding(.horizontal, prominent ? 14 : 8)
+            .padding(.horizontal, prominent ? HarborSpacing.compact : HarborSpacing.related)
             .frame(height: prominent ? 28 : PanelMetrics.recordsButtonHeight)
             .background(shape.fill(accent.opacity(expanded ? 0.17 : 0.08)))
             .overlay(shape.strokeBorder(accent.opacity(expanded ? 0.35 : 0.24), lineWidth: 0.8))
@@ -404,7 +404,7 @@ struct StatusPanel: View {
         // The pane cannot help while the stored record describes another signature, so after
         // the user has been there and back the panel offers the reset instead.
         let needsReset = forRead && store.readAuthorizationNeedsReset
-        return HStack(spacing: 7) {
+        return HStack(spacing: HarborSpacing.related) {
             Image(systemName: "exclamationmark.shield")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(HarborPanelInk.amber)
@@ -421,7 +421,7 @@ struct StatusPanel: View {
                 Text(needsReset ? "重新授权" : (forRead ? "授权" : "设置"))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(HarborPanelInk.title)
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, HarborSpacing.related)
                     .frame(height: 22)
                     .background(RoundedRectangle(cornerRadius: 6).fill(HarborColor.surface.opacity(0.62)))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(HarborColor.hairline, lineWidth: 0.8))
@@ -429,7 +429,7 @@ struct StatusPanel: View {
             .accessibilityLabel(needsReset ? "删除旧授权并重新授权"
                                  : forRead ? "授权输入监控" : "打开辅助功能权限设置")
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, HarborSpacing.related)
         .frame(height: PanelMetrics.permissionHeight)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .fill(HarborPanelInk.amber.opacity(0.10)))
@@ -438,7 +438,7 @@ struct StatusPanel: View {
     @ViewBuilder
     private func group(_ title: String, _ devices: [UIDevice]) -> some View {
         if !devices.isEmpty {
-            VStack(alignment: .leading, spacing: PanelMetrics.rowGap) {
+            VStack(alignment: .leading, spacing: 0) {
                 panelLabel(title, count: devices.count)
                 ForEach(devices) { device in
                     panelRow(device)
@@ -454,9 +454,9 @@ struct StatusPanel: View {
         // "暂无新读数", so the number is not presented as current.
         let percent = current ?? device.percent
         let parts = device.earbudComponents
-        return HStack(spacing: parts == nil ? 8 : 0) {
+        return HStack(spacing: parts == nil ? HarborSpacing.related : 0) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
-                .padding(.trailing, parts == nil ? 0 : 8)
+                .padding(.trailing, parts == nil ? 0 : HarborSpacing.related)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)
                     .font(.system(size: 12, weight: .medium))
@@ -471,7 +471,7 @@ struct StatusPanel: View {
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: parts == nil ? 0 : HarborSpacing.inline)
             if let parts {
                 HarborEarbudReadout(family: parts.family, levels: parts.levels, current: current != nil, placement: .menu)
             } else {
@@ -486,7 +486,6 @@ struct StatusPanel: View {
                                charge: device.chargeIndicator, isCurrent: current != nil)
             }
         }
-        .padding(.horizontal, 6)
         .frame(height: PanelMetrics.rowHeight)
         .help(DeviceOrder.rowHelp(device))
         .accessibilityElement(children: .combine)
@@ -516,7 +515,7 @@ struct StatusPanel: View {
     @ViewBuilder
     private func displayGroup(_ devices: [UIDevice]) -> some View {
         if !devices.isEmpty {
-            VStack(alignment: .leading, spacing: PanelMetrics.rowGap) {
+            VStack(alignment: .leading, spacing: 0) {
                 panelLabel("显示器", count: devices.count)
                 ForEach(devices) { display in
                     panelDisplayRow(display)
@@ -526,7 +525,7 @@ struct StatusPanel: View {
     }
 
     private func panelDisplayRow(_ device: UIDevice) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HarborSpacing.related) {
             HarborIconTile(device: device, size: 24, tint: appearance.palette.accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)
@@ -539,11 +538,10 @@ struct StatusPanel: View {
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             displayControl(.brightness, for: device)
             displayControl(.volume, for: device)
         }
-        .padding(.horizontal, 6)
         .frame(height: PanelMetrics.displayHeight)
     }
 
@@ -556,19 +554,18 @@ struct StatusPanel: View {
     }
 
     private var ddcHint: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: HarborSpacing.inline) {
             Image(systemName: "info.circle")
                 .accessibilityHidden(true)
             Text("检查显示器菜单（OSD）的 DDC/CI 设置，或直连后刷新。")
         }
         .font(.system(size: 9.5))
         .foregroundStyle(HarborPanelInk.text)
-        .padding(.horizontal, 5)
         .frame(height: PanelMetrics.ddcHintHeight)
     }
 
     private func panelLabel(_ title: String, count: Int) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: HarborSpacing.inline) {
             Text(title)
                 .font(.system(size: 9.5, weight: .semibold))
                 .tracking(0.3)
@@ -578,16 +575,16 @@ struct StatusPanel: View {
                 .foregroundStyle(HarborPanelInk.muted)
             Spacer()
         }
-        .padding(.leading, 4)
         .frame(height: PanelMetrics.sectionLabel)
+        .padding(.bottom, PanelMetrics.labelGap)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HarborSpacing.related) {
             panelButton(.main, action: openWindow) {
-                HStack(spacing: 5) {
+                HStack(spacing: HarborSpacing.inline) {
                     Image(systemName: "macwindow").font(.system(size: 10.5, weight: .medium))
                     Text("打开主界面").font(.system(size: 10.5, weight: .medium))
                     Image(systemName: "arrow.up.right")
@@ -595,7 +592,7 @@ struct StatusPanel: View {
                         .foregroundStyle(HarborPanelInk.muted)
                 }
                 .foregroundStyle(HarborPanelInk.title)
-                .padding(.horizontal, 9)
+                .padding(.horizontal, HarborSpacing.related)
                 .frame(height: 24)
                 .background(Capsule().fill(HarborColor.surface.opacity(0.52)))
                 .overlay(Capsule().strokeBorder(HarborColor.hairline, lineWidth: 0.8))
