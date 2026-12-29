@@ -4,7 +4,7 @@ import SwiftUI
 /// Bundled brand glyphs for device categories, with SF Symbols as the fallback.
 @MainActor
 enum DeviceIcon {
-    private static let names: [String: String] = [
+    static let names: [String: String] = [
         "Mouse": "mouse",
         "Keyboard": "keyboard",
         "Display": "display",

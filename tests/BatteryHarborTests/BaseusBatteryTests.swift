@@ -190,7 +190,7 @@ final class BaseusIntegrationTests: XCTestCase {
             XCTAssertEqual(rows[index].name, mc2)
             XCTAssertEqual(rows[index].currentBatteryPercent, 100)
             XCTAssertEqual(rows[index].earbudComponents?.levels,
-                           EarbudLevels(left: 40, right: 100, caseLevel: 80, caseCharging: false))
+                           EarbudLevels(left: 40, right: 100, caseLevel: 80, caseCharging: false, caseUpdated: now))
             XCTAssertFalse(rows[index].runtimeEligible)
         }
     }

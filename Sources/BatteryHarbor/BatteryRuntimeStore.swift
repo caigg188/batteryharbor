@@ -10,6 +10,8 @@ struct EarbudLevels: Equatable {
     var leftCharging: Bool? = nil
     var rightCharging: Bool? = nil
     var caseCharging: Bool? = nil
+    /// A case report can predate a later pair of bud readings.
+    var caseUpdated: Date? = nil
 }
 
 /// Sensor publications update the model. Rendering a row only looks up its last result.

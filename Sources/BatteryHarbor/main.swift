@@ -3,6 +3,7 @@ import Combine
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import WidgetKit
 import BatteryHarborCore
 
 private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.6"
@@ -209,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updates = UpdateStore.shared
     private var updateCancellable: AnyCancellable?
     private var statusIconCancellable: AnyCancellable?
+    private var widgetPublisher: WidgetPublisher?
     private var updateDot: NSView?
     /// Only the main window drives this gate. The menu panel tracks its own visibility.
     private let windowActivity = HarborWindowActivity()
@@ -236,6 +238,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.start()
         displays.start()
         macBattery.start()
+        if let plugins = Bundle.main.builtInPlugInsURL,
+           FileManager.default.fileExists(atPath: plugins.appendingPathComponent("BatteryHarborWidgets.appex").path) {
+            widgetPublisher = WidgetPublisher(store: store, mac: macBattery)
+        }
         LoginItem.applyStoredPreference()
         AppearanceModeApplier.apply(appearance.mode)
 
@@ -397,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         statusTooltip?.dismiss()
+        widgetPublisher?.stop()
         runtimes.flush()
         engine.stop()
         displays.stop()
@@ -502,6 +509,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showWindow(section: .overview)
         return true
     }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard let kind = userActivity.userInfo?[WidgetCenter.UserInfoKey.kind] as? String,
+              kind.hasPrefix("BatteryHarbor.") else { return false }
+        panelController?.hide()
+        showWindow(section: .overview)
+        return true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationDidBecomeActive(_ notification: Notification) {
         displays.refreshMediaKeyAuthorization()
