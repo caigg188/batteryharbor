@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import WidgetKit
 import BatteryHarborCore
 
-private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.6"
+private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.7"
 
 // MARK: - Headless commands (used by scripts and for verification)
 

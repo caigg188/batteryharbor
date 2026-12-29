@@ -5,7 +5,7 @@
 <h1 align="center">BatteryHarbor</h1>
 
 <p align="center"><strong>Every battery, one harbor.</strong><br>
-在 Mac 菜单栏查看键鼠、AirPods、iPhone、iPad 和 Apple Watch 的电量，也能调节外接显示器的亮度与音量。</p>
+在 Mac 菜单栏、桌面和通知中心查看键鼠、AirPods、iPhone、iPad 和 Apple Watch 的电量。也可以在菜单栏调节外接显示器的亮度与音量。</p>
 
 <p align="center"><sub><a href="README.en.md">English</a> · 简体中文</sub></p>
 
@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.6** 统一了主窗口和菜单栏面板的间距与对齐。新增 Mac 电池图标和倍思 Bowie MC2 分耳电量选项，改善妙控键盘、鼠标、触控板及部分经典蓝牙和雷蛇外设的电量读取。
+> **0.9.7** 新增[桌面与通知中心小组件](#桌面与通知中心小组件)。四环、电量尺、潮汐和分耳都有小号与中号，可同时添加，也可以为每份组件指定不同设备。
 
 三条硬约束，写进代码也写进 review：
 
@@ -108,14 +108,27 @@
 
 ## 桌面与通知中心小组件
 
-打开一次 BatteryHarbor。右键桌面选择「编辑小组件」，或打开通知中心，滚动到底部选择「编辑小组件」。搜索 **BatteryHarbor**，将小号或中号组件拖到需要的位置。四款可以同时添加，同一款也可以添加多份。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/widgets-dark.png">
+    <img src="./docs/assets/widgets-light.png" width="560" alt="四环、电量尺、潮汐和分耳的小号与中号组件，使用示例数据">
+  </picture>
+</p>
 
-- **四环**用圆环和闪电显示最多四台设备的电量与充电状态。
-- **电量尺**按名称对比设备，小号显示三台，中号显示四台。
-- **潮汐**用帆船位置表示主要设备的剩余电量，有可靠估算时显示续航。中号可再看三台。
-- **分耳**分别显示左耳、右耳和充电盒。耳机需要提供分件读数，缺失的读数显示为「—」。
+[浅色预览](./docs/assets/widgets-light.png) · [深色预览](./docs/assets/widgets-dark.png) · 图中为示例读数
 
-右键已添加的小组件即可编辑设备。留空时优先显示有当前读数的设备。组件跟随系统浅色、深色和单色外观，不使用应用壁纸。主程序运行时提供本地读数，刷新时机由 macOS 调度。点击组件可打开主窗口。
+| 小组件 | 小号 | 中号 |
+| --- | --- | --- |
+| 四环 | 最多四台设备，闪电表示正在充电 | 在圆环下方显示设备名 |
+| 电量尺 | 按名称对比三台设备 | 同时查看四台设备 |
+| 潮汐 | 关注一台设备，帆船位置表示剩余电量，有可靠估算时显示续航 | 旁边再列出最多三台设备 |
+| 分耳 | 分别显示左耳、右耳和充电盒 | 并排显示三个部件和更新时间 |
+
+**添加**　启动 BatteryHarbor，右键桌面选择「编辑小组件」，或点菜单栏的日期与时间，在通知中心底部选择「编辑小组件」。搜索 **BatteryHarbor**，将喜欢的款式拖到桌面或通知中心。组件采用系统材质，跟随浅色、深色和单色外观，不使用应用壁纸。
+
+**固定设备**　右键已添加的组件，选择编辑。留空时优先显示有当前读数的设备。四款可以同时添加，同一款也能添加多份。例如，放两份小号「潮汐」，分别固定鼠标和键盘。
+
+**刷新与缺失读数**　请保持 BatteryHarbor 在菜单栏运行。macOS 决定组件刷新时间，点击组件可打开主窗口查看最新电量。设备断开后，固定位置不会换成其他设备。「潮汐」会标明上次读数的时间。「分耳」需要耳机提供独立读数，缺失的部件显示「—」。[了解本地数据与权限](./SECURITY.md#小组件)
 
 ## 系统通知与电量预估
 
@@ -167,7 +180,7 @@ HARBOR WATCH 小条和电量条内的充电柔光由 Core Animation 合成。窗
 
 ### 用 DMG
 
-从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-0.9.6.dmg`，拖进 Applications。正式版用**固定自签名证书签名，未公证**。首次打开时可按[下节的步骤](#打不开提示无法验证开发者怎么办)允许本次启动。签名身份固定，升级可保留输入监控授权。
+从 [Releases](https://github.com/caigg188/batteryharbor/releases) 下载 `BatteryHarbor-0.9.7.dmg`，拖进 Applications。正式版用**固定自签名证书签名，未公证**。首次打开时可按[下节的步骤](#打不开提示无法验证开发者怎么办)允许本次启动。签名身份固定，升级可保留输入监控授权。
 
 > 不想用预编译二进制，或者 Releases 里还没有你要的版本 → [从源码构建](#从源码构建)，只多两三分钟。
 
@@ -419,6 +432,7 @@ APP=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 Package.swift                     SwiftPM 清单（macOS 14+，Swift 6）
 Sources/BatteryHarborCore/        无 UI，可单独测试：引擎、协议、HID、DDC、显示器、蓝牙、偏好、策略
 Sources/BatteryHarbor/            进程外壳与 SwiftUI：菜单栏、主窗口、面板、主题、截图工具
+Widgets/                          WidgetKit 扩展、设备选择与系统小组件视图
 tests/BatteryHarborTests/         默认测试与显式开启的宿主集成测试
 Assets/                           应用图标、菜单栏图标、设备字形
 Sources/BatteryHarbor/Resources/  内置壁纸（SwiftPM 资源，打包时拷入 Contents/Resources）
