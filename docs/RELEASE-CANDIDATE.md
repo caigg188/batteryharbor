@@ -38,7 +38,7 @@ BatteryHarbor-<version>-build<bundle build>-macos-<arch>-candidate/
 shasum -a 256 -c SHA256SUMS
 ```
 
-校验的是候选 DMG 的字节是否与清单一致，不代表 Developer ID 签名、公证或运行兼容性。普通 CI 使用与候选打包相同的 App 验证器，核对版本、资源、临时签名及每个 Mach-O 切片的 macOS 14 部署目标。在仓库根目录可复验已构建并临时签名的 App，也可单独演练失败路径而不挂载磁盘镜像：
+校验的是候选 DMG 的字节是否与清单一致，不代表 Developer ID 签名、公证或运行兼容性。普通 CI 使用与候选打包相同的 App 验证器，核对主程序与 WidgetKit 扩展的版本、资源、临时签名、架构和 macOS 14 部署目标，并检查扩展的沙盒权限与编辑组件所需的 App Intents 元数据。在仓库根目录可复验已构建并临时签名的 App，也可单独演练失败路径而不挂载磁盘镜像：
 
 ```sh
 python3 scripts/release_candidate.py verify-app build.noindex/BatteryHarbor.app --require-ad-hoc

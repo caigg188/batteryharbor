@@ -5,7 +5,7 @@
 <h1 align="center">BatteryHarbor</h1>
 
 <p align="center"><strong>Every battery, one harbor.</strong><br>
-See battery levels for your keyboard, mouse, AirPods, iPhone, iPad and Apple Watch in the Mac menu bar, alongside brightness and volume controls for external displays.</p>
+Check the battery levels of your keyboard, mouse, AirPods, iPhone, iPad and Apple Watch in the Mac menu bar, on the desktop or in Notification Center. Adjust display brightness and volume from the menu bar.</p>
 
 <p align="center"><sub><a href="README.md">简体中文</a> · English</sub></p>
 
@@ -20,7 +20,7 @@ See battery levels for your keyboard, mouse, AirPods, iPhone, iPad and Apple Wat
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20x86__64-lightgrey" alt="universal">
 </p>
 
-> **0.9.6** refines spacing and alignment across the main window and menu bar panel. It adds a Mac battery icon, optional per-ear readings for the Baseus Bowie MC2 and improved battery support for Apple Magic accessories, select Bluetooth Classic devices and Razer peripherals.
+> **0.9.7** adds [desktop and Notification Center widgets](#desktop-and-notification-center-widgets). Choose Rings, Gauge, Tide or Earbuds in two sizes. Add as many as you like and pin different devices to each copy.
 
 Three hard rules, enforced in code and in review:
 
@@ -107,14 +107,27 @@ Device rows show when they were last read, and display rows embed brightness and
 
 ## Desktop and Notification Center widgets
 
-Launch BatteryHarbor once. Choose **Edit Widgets** from the desktop context menu or the bottom of Notification Center. Search for **BatteryHarbor** and drag a small or medium widget into place. Mix all four designs or add multiple copies and edit each one separately.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/widgets-dark.png">
+    <img src="./docs/assets/widgets-light.png" width="560" alt="Small and medium Rings, Gauge, Tide and Earbuds widgets showing sample readings">
+  </picture>
+</p>
 
-- **四环 (Rings)** shows battery levels and charging indicators for up to four devices.
-- **电量尺 (Gauge)** compares three or four devices by name.
-- **潮汐 (Tide)** tracks one device with a moving sailboat and a runtime estimate when available. The medium size adds up to three more devices.
-- **分耳 (Earbuds)** shows the left earbud, right earbud and case separately on supported models. A dash indicates an unavailable reading.
+[Light preview](./docs/assets/widgets-light.png) · [Dark preview](./docs/assets/widgets-dark.png) · Sample readings
 
-Control-click a widget to pin devices. Empty slots prefer devices with current readings. Widgets follow the system appearance and use a native background independent of the app wallpaper. Keep BatteryHarbor running to supply readings. macOS schedules refreshes. Click a widget to open the main window.
+| Widget | Small | Medium |
+| --- | --- | --- |
+| 四环 (Rings) | Up to four devices. A bolt indicates charging. | Adds a name under each ring |
+| 电量尺 (Gauge) | Compare three devices by name | Compare four devices |
+| 潮汐 (Tide) | The boat marks the remaining charge of one device. A runtime estimate appears when available. | Adds up to three other devices |
+| 分耳 (Earbuds) | See each earbud and the charging case separately | Shows all three side by side with the last update time |
+
+**Add a widget** by launching BatteryHarbor and choosing **Edit Widgets** from the desktop context menu or the bottom of Notification Center. Search for **BatteryHarbor**, then drag a widget to either location. Widgets use the system material in light, dark and monochrome appearances, independently of the app wallpaper.
+
+**Pin devices** by Control-clicking a widget and choosing Edit. Empty slots prefer devices with current readings. All four designs can coexist. For example, add two small Tide widgets and pin your mouse to one and your keyboard to the other.
+
+**Refreshes and missing readings** depend on the app running in the menu bar. macOS schedules widget refreshes. Click a widget to open the main window for the latest readings. Pinned devices keep their place when disconnected. Tide labels the last reading with its time. Earbuds requires separate readings from the headphones and shows a dash for any missing part. [Local data and permissions (Chinese)](./SECURITY.md#小组件)
 
 ## Notifications and runtime estimates
 
@@ -166,7 +179,7 @@ The four built-in wallpapers are finished images rather than gradients: black le
 
 ### DMG
 
-Download `BatteryHarbor-0.9.6.dmg` and drag the app into Applications. The stable build uses a fixed self-signed certificate and requires you to [allow the first launch in macOS](#if-macos-refuses-to-open-it). The signing identity preserves the Input Monitoring grant across upgrades. [Releases](https://github.com/caigg188/batteryharbor/releases)
+Download `BatteryHarbor-0.9.7.dmg` and drag the app into Applications. The stable build uses a fixed self-signed certificate and requires you to [allow the first launch in macOS](#if-macos-refuses-to-open-it). The signing identity preserves the Input Monitoring grant across upgrades. [Releases](https://github.com/caigg188/batteryharbor/releases)
 
 > Prefer to build it yourself, or the release you want is not there yet → [build from source](#build-from-source). It takes two or three minutes.
 
@@ -424,6 +437,7 @@ APP=build.noindex/BatteryHarbor.app/Contents/MacOS/BatteryHarbor
 Package.swift                     SwiftPM manifest (macOS 14+, Swift 6)
 Sources/BatteryHarborCore/        no UI, testable on its own: engine, protocols, HID, DDC, displays, Bluetooth, preferences, policy
 Sources/BatteryHarbor/            process shell and SwiftUI: menu bar, main window, panel, themes, snapshot tools
+Widgets/                          WidgetKit extension, device selection and widget views
 tests/BatteryHarborTests/         default tests and opt-in host integration tests
 Assets/                           app icon, menu bar icon, device glyphs
 Sources/BatteryHarbor/Resources/  built-in wallpapers (SwiftPM resource, copied into Contents/Resources when packaging)
