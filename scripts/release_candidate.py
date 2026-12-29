@@ -31,6 +31,9 @@ ASSETS = REPO_ROOT / "Assets"
 WALLPAPERS = REPO_ROOT / "Sources" / "BatteryHarbor" / "Resources"
 APP_NAME = "BatteryHarbor.app"
 EXECUTABLE = Path("Contents/MacOS/BatteryHarbor")
+WIDGET = Path("Contents/PlugIns/BatteryHarborWidgets.appex")
+WIDGET_BINARY = Path("Contents/MacOS/BatteryHarborWidgets")
+WIDGET_METADATA = Path("Contents/Resources/Metadata.appintents/extract.actionsdata")
 MINIMUM = "14.0"
 
 
@@ -66,6 +69,31 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def verify_code(bundle: Path, binary: Path, require_ad_hoc: bool, signing_identity: str | None) -> tuple[str, ...]:
+    command("/usr/bin/codesign", "--verify", "--strict", "--all-architectures", bundle)
+    architectures = tuple(sorted(command("/usr/bin/xcrun", "lipo", "-archs", binary, capture=True).split()))
+    if not architectures or not set(architectures) <= {"arm64", "x86_64"} or len(set(architectures)) != len(architectures):
+        raise ReleaseError("Expected an arm64 and/or x86_64 macOS executable")
+    if require_ad_hoc and signing_identity is not None:
+        raise ReleaseError("require_ad_hoc and signing_identity are mutually exclusive")
+    for arch in architectures:
+        if require_ad_hoc or signing_identity is not None:
+            signature = command("/usr/bin/codesign", "--display", "--verbose=2", "--arch", arch, bundle,
+                                capture=True, include_stderr=True)
+            lines = signature.splitlines()
+            if require_ad_hoc and "Signature=adhoc" not in lines:
+                raise ReleaseError(f"Slice {arch} must be signed ad hoc, not with a certificate")
+            # A certificate-signed candidate keeps the same designated requirement across
+            # rebuilds, which is what keeps the Input Monitoring grant alive on upgrade.
+            if signing_identity is not None and f"Authority={signing_identity}" not in lines:
+                raise ReleaseError(f"Slice {arch} must be signed with {signing_identity!r}")
+        build_info = command("/usr/bin/xcrun", "vtool", "-arch", arch, "-show-build", binary, capture=True)
+        if re.findall(r"(?m)^\s*platform\s+(\S+)\s*$", build_info) != ["MACOS"] or \
+                re.findall(r"(?m)^\s*minos\s+(\S+)\s*$", build_info) != [MINIMUM]:
+            raise ReleaseError(f"Slice {arch} must target macOS {MINIMUM}")
+    return architectures
+
+
 def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False,
                   signing_identity: str | None = None) -> BundleInfo:
     plist = bundle / "Contents/Info.plist"
@@ -91,27 +119,36 @@ def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False,
     if not isinstance(build, str) or not re.fullmatch(r"[0-9]{1,10}", build):
         raise ReleaseError("CFBundleVersion must be a numeric build number")
 
-    command("/usr/bin/codesign", "--verify", "--strict", "--all-architectures", bundle)
-    architectures = tuple(sorted(command("/usr/bin/xcrun", "lipo", "-archs", binary, capture=True).split()))
-    if not architectures or not set(architectures) <= {"arm64", "x86_64"} or len(set(architectures)) != len(architectures):
-        raise ReleaseError("Expected an arm64 and/or x86_64 macOS executable")
-    if require_ad_hoc and signing_identity is not None:
-        raise ReleaseError("require_ad_hoc and signing_identity are mutually exclusive")
+    architectures = verify_code(bundle, binary, require_ad_hoc, signing_identity)
+    widget = bundle / WIDGET
+    widget_info = widget / "Contents/Info.plist"
+    if not widget_info.is_file() or not (widget / WIDGET_BINARY).is_file():
+        raise ReleaseError("Missing WidgetKit extension")
+    with widget_info.open("rb") as stream:
+        extension = plistlib.load(stream)
+    expected_widget = {
+        "CFBundleIdentifier": metadata["CFBundleIdentifier"] + ".widgets",
+        "CFBundleExecutable": "BatteryHarborWidgets",
+        "CFBundlePackageType": "XPC!",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": build,
+        "LSMinimumSystemVersion": MINIMUM,
+        "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"},
+    }
+    for key, value in expected_widget.items():
+        if extension.get(key) != value:
+            raise ReleaseError(f"Unexpected widget {key} in {widget_info}")
+    if not (widget / WIDGET_METADATA).is_file() or not (widget / WIDGET_METADATA).stat().st_size:
+        raise ReleaseError("Missing widget App Intent metadata")
+    if verify_code(widget, widget / WIDGET_BINARY, require_ad_hoc, signing_identity) != architectures:
+        raise ReleaseError("Widget architecture mismatch")
+    with (REPO_ROOT / "Widgets/Widgets.entitlements").open("rb") as stream:
+        permitted = plistlib.load(stream)
     for arch in architectures:
-        if require_ad_hoc or signing_identity is not None:
-            signature = command("/usr/bin/codesign", "--display", "--verbose=2", "--arch", arch, bundle,
-                                capture=True, include_stderr=True)
-            lines = signature.splitlines()
-            if require_ad_hoc and "Signature=adhoc" not in lines:
-                raise ReleaseError(f"Slice {arch} must be signed ad hoc, not with a certificate")
-            # A certificate-signed candidate keeps the same designated requirement across
-            # rebuilds, which is what keeps the Input Monitoring grant alive on upgrade.
-            if signing_identity is not None and f"Authority={signing_identity}" not in lines:
-                raise ReleaseError(f"Slice {arch} must be signed with {signing_identity!r}")
-        build_info = command("/usr/bin/xcrun", "vtool", "-arch", arch, "-show-build", binary, capture=True)
-        if re.findall(r"(?m)^\s*platform\s+(\S+)\s*$", build_info) != ["MACOS"] or \
-                re.findall(r"(?m)^\s*minos\s+(\S+)\s*$", build_info) != [MINIMUM]:
-            raise ReleaseError(f"Slice {arch} must target macOS {MINIMUM}")
+        entitlements = command("/usr/bin/codesign", "--display", "--arch", arch, "--entitlements", "-",
+                               "--xml", widget, capture=True)
+        if plistlib.loads(entitlements.encode()) != permitted:
+            raise ReleaseError(f"Unexpected widget entitlements for {arch}")
 
     assets = [(ASSETS, ASSETS / name) for name in ("AppIcon.icns", "MenuBarIcon.png", "MenuBarWarningIcon.png")]
     for root, pattern in ((ASSETS, "DeviceIcons/*.png"), (WALLPAPERS, "Wallpapers/*.heic")):
@@ -124,6 +161,10 @@ def verify_bundle(bundle: Path, *, require_ad_hoc: bool = False,
         resource = bundle / "Contents/Resources" / relative
         if not resource.is_file() or resource.stat().st_size == 0 or sha256(resource) != sha256(asset):
             raise ReleaseError(f"Missing or different bundled resource: {relative}")
+        if relative.parts[0] == "DeviceIcons":
+            icon = widget / "Contents/Resources" / relative
+            if not icon.is_file() or sha256(icon) != sha256(asset):
+                raise ReleaseError(f"Missing or different widget icon: {relative}")
     if command(binary, "--version", capture=True).strip() != version:
         raise ReleaseError("The executable's --version does not agree with Info.plist")
     return BundleInfo(version=version, build=build, architectures=architectures)

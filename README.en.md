@@ -40,7 +40,7 @@ The overview brings display controls, keyboards, mice and Apple devices into one
 
 ## Contents
 
-[What it does](#what-it-does) · [Menu bar panel](#menu-bar-panel) · [Notifications and runtime estimates](#notifications-and-runtime-estimates) · [Performance and footprint](#performance-and-footprint) · [Themes](#themes-and-appearance) · [Install](#install) · [Permissions](#permissions) · [Compatibility](docs/COMPATIBILITY.md) · [Supported protocols](#supported-receiver-protocols) · [Command line](#command-line) · [Limitations](#known-limitations) · [Development](#development) · [Contributing](#contributing)
+[What it does](#what-it-does) · [Menu bar panel](#menu-bar-panel) · [Widgets](#desktop-and-notification-center-widgets) · [Notifications and runtime estimates](#notifications-and-runtime-estimates) · [Performance and footprint](#performance-and-footprint) · [Themes](#themes-and-appearance) · [Install](#install) · [Permissions](#permissions) · [Compatibility](docs/COMPATIBILITY.md) · [Supported protocols](#supported-receiver-protocols) · [Command line](#command-line) · [Limitations](#known-limitations) · [Development](#development) · [Contributing](#contributing)
 
 Three shortcuts:
 
@@ -104,6 +104,17 @@ Three shortcuts:
 The header shows the online and total device counts. The charge badge uses only current readings from online devices. AirPods count as one device at the lowest reported component level. Red shows how many devices are below 20%. If none are below 20%, orange counts those at 20–39%. Green means every current reading is at least 40%. The badge is hidden when no current readings are available.
 
 Device rows show when they were last read, and display rows embed brightness and volume sliders. Rows are not clickable; only "Open main window" leaves the panel.
+
+## Desktop and Notification Center widgets
+
+Launch BatteryHarbor once. Choose **Edit Widgets** from the desktop context menu or the bottom of Notification Center. Search for **BatteryHarbor** and drag a small or medium widget into place. Mix all four designs or add multiple copies and edit each one separately.
+
+- **四环 (Rings)** shows battery levels and charging indicators for up to four devices.
+- **电量尺 (Gauge)** compares three or four devices by name.
+- **潮汐 (Tide)** tracks one device with a moving sailboat and a runtime estimate when available. The medium size adds up to three more devices.
+- **分耳 (Earbuds)** shows the left earbud, right earbud and case separately on supported models. A dash indicates an unavailable reading.
+
+Control-click a widget to pin devices. Empty slots prefer devices with current readings. Widgets follow the system appearance and use a native background independent of the app wallpaper. Keep BatteryHarbor running to supply readings. macOS schedules refreshes. Click a widget to open the main window.
 
 ## Notifications and runtime estimates
 

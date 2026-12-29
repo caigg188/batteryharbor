@@ -93,6 +93,12 @@ RELEASE=1 RELEASE_SIGN_IDENTITY="BatteryHarbor Self-Signed" ./package-swift.sh r
 
 `RELEASE_SIGN_IDENTITY` 只接受自签名证书：写 `Developer ID Application…` 或 `Apple Development…` 会直接报错——那两类身份必须配公证，而这条路径不公证。CI 仍然用临时签名（`CODE_SIGN_IDENTITY=-`），不受影响。
 
+### 小组件扩展
+
+`build.sh` 先用 SwiftPM 构建主程序，再通过 Xcode 构建 `Widgets/BatteryHarborWidgets.xcodeproj` 并提取「编辑小组件」所需的 App Intents 元数据。扩展位于应用包的 `Contents/PlugIns/BatteryHarborWidgets.appex`。先签扩展再签主程序，两者使用同一身份、架构、版本和最低系统版本。
+
+自签名构建使用独立的沙盒扩展和限定到一个本地快照文件的 `com.apple.security.temporary-exception.files.home-relative-path.read-only`，无需配置开发团队的 App Group。主程序仍负责设备访问。变更快照路径时须同步更新 `WidgetSnapshot.relativePath` 和 `Widgets/Widgets.entitlements`，并用已签名的应用核对沙盒读取结果。
+
 ## 验证
 
 ```sh

@@ -48,6 +48,19 @@ class VerifyCandidateTests(unittest.TestCase):
                 resource.write_bytes(name.encode())
         with (self.app / "Contents/Info.plist").open("wb") as stream:
             plistlib.dump(self.info, stream)
+        self.widget = self.app / rc.WIDGET
+        extension = dict(self.info, CFBundleExecutable="BatteryHarborWidgets", CFBundlePackageType="XPC!",
+                         CFBundleIdentifier=self.info["CFBundleIdentifier"] + ".widgets",
+                         NSExtension={"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"})
+        for relative in [rc.WIDGET_BINARY, rc.WIDGET_METADATA]:
+            (self.widget / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.widget / relative).write_bytes(b"synthetic")
+        (self.widget / "Contents/Info.plist").write_bytes(plistlib.dumps(extension))
+        icons = self.widget / "Contents/Resources/DeviceIcons"
+        icons.mkdir()
+        (icons / "mouse.png").write_bytes(b"DeviceIcons/mouse.png")
+        self.widget_archs = self.architectures
+        self.entitlements = (rc.REPO_ROOT / "Widgets/Widgets.entitlements").read_text()
         for stub in (patch.object(rc, "ASSETS", self.assets),
                      patch.object(rc, "WALLPAPERS", self.wallpapers),
                      patch.object(rc, "command", side_effect=self.command)):
@@ -59,8 +72,12 @@ class VerifyCandidateTests(unittest.TestCase):
             self.assertIn("--all-architectures", args)
             return ""
         if args[:2] == ("/usr/bin/codesign", "--display"):
+            if "--entitlements" in args:
+                return self.entitlements
             return self.signatures[args[args.index("--arch") + 1]] + "\n"
         if args[:2] == ("/usr/bin/xcrun", "lipo"):
+            if args[-1] == self.widget / rc.WIDGET_BINARY:
+                return self.widget_archs + "\n"
             return self.architectures + "\n"
         if args[:2] == ("/usr/bin/xcrun", "vtool"):
             arch = args[args.index("-arch") + 1]
@@ -74,7 +91,7 @@ class VerifyCandidateTests(unittest.TestCase):
     def testValidatesAllSlicesAndReturnsMetadataWithoutLaunchingGUI(self):
         meta = rc.verify_bundle(self.app, require_ad_hoc=True)
         self.assertEqual(meta, rc.BundleInfo("0.9.0", "28", ("arm64", "x86_64")))
-        self.assertEqual(self.architectures_checked, ["arm64", "x86_64"])
+        self.assertEqual(self.architectures_checked, ["arm64", "x86_64"] * 2)
         self.assertEqual(self.version_reads, 1)
 
     def testChecksNonNativeSliceMinimumBeforeRunningVersion(self):
@@ -93,6 +110,22 @@ class VerifyCandidateTests(unittest.TestCase):
         (self.app / "Contents/Resources/MenuBarIcon.png").write_bytes(b"unexpected icon bytes")
         with self.assertRaisesRegex(rc.ReleaseError, "different bundled resource.*MenuBarIcon"):
             rc.verify_bundle(self.app, require_ad_hoc=True)
+        self.assertEqual(self.version_reads, 0)
+
+    def testWidgetMustMatchHostAndSupportEditing(self):
+        self.widget_archs = "arm64"
+        with self.assertRaisesRegex(rc.ReleaseError, "architecture mismatch"):
+            rc.verify_bundle(self.app)
+        self.widget_archs = self.architectures
+        self.entitlements = plistlib.dumps({}).decode()
+        with self.assertRaisesRegex(rc.ReleaseError, "widget entitlements"):
+            rc.verify_bundle(self.app)
+        (self.widget / rc.WIDGET_METADATA).unlink()
+        with self.assertRaisesRegex(rc.ReleaseError, "App Intent metadata"):
+            rc.verify_bundle(self.app)
+        (self.widget / rc.WIDGET_BINARY).unlink()
+        with self.assertRaisesRegex(rc.ReleaseError, "Missing WidgetKit"):
+            rc.verify_bundle(self.app)
         self.assertEqual(self.version_reads, 0)
 
     def testRejectsVersionMismatch(self):

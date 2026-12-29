@@ -41,7 +41,7 @@ extension UIDevice {
     mutating func applyBaseus(_ reading: BaseusBatteryReading?) {
         guard let reading, let headline = reading.headline, let stamp = reading.budsUpdated else { return }
         earbuds = EarbudLevels(left: reading.left, right: reading.right, caseLevel: reading.caseLevel,
-                               caseCharging: reading.caseCharging)
+                               caseCharging: reading.caseCharging, caseUpdated: reading.caseUpdated)
         percent = headline
         fresh = true
         updated = stamp

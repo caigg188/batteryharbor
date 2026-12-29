@@ -63,8 +63,10 @@ fi
 # Apple Silicon only and says so in the UI). ARCHS overrides either mode, e.g.
 #   ARCHS=arm64 ./package-swift.sh
 arch_flags=()
+widget_archs=()
 for arch in ${=ARCHS:-$([[ "${RELEASE:-0}" == 1 ]] && print "arm64 x86_64" || uname -m)}; do
   arch_flags+=(--arch "${arch}")
+  widget_archs+=("${arch}")
 done
 
 print "→ swift build (unsigned release, ${arch_flags[*]:-native})"
@@ -164,6 +166,22 @@ with open(sys.argv[1], 'wb') as f:
     plistlib.dump(p, f)
 PY
 
+# Xcode extracts the App Intent metadata used by Edit Widget. Keep SwiftPM for the
+# host and sign the finished nested extension with exactly the host's identity.
+widget_build="${output_dir}/Widgets.noindex"
+widget="${bundle}/Contents/PlugIns/BatteryHarborWidgets.appex"
+host_info="${bundle}/Contents/Info.plist"
+print "→ building WidgetKit extension (${widget_archs[*]})"
+xcodebuild -quiet -project "${project_dir}/Widgets/BatteryHarborWidgets.xcodeproj" \
+  -scheme BatteryHarborWidgets -configuration Release -destination 'generic/platform=macOS' \
+  -derivedDataPath "${widget_build}" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO \
+  "ARCHS=${widget_archs[*]}" "MACOSX_DEPLOYMENT_TARGET=${minimum_macos}" \
+  "PRODUCT_BUNDLE_IDENTIFIER=$(plutil -extract CFBundleIdentifier raw -o - "${host_info}").widgets" \
+  "MARKETING_VERSION=$(plutil -extract CFBundleShortVersionString raw -o - "${host_info}")" \
+  "CURRENT_PROJECT_VERSION=$(plutil -extract CFBundleVersion raw -o - "${host_info}")" build
+mkdir -p "${bundle}/Contents/PlugIns"
+ditto "${widget_build}/Build/Products/Release/BatteryHarborWidgets.appex" "${widget}"
+
 # TCC records Input Monitoring against the signature; a stable identity keeps the grant
 # across rebuilds, so prefer the Apple Development certificate over ad-hoc.
 signing_identity="${CODE_SIGN_IDENTITY:-}"
@@ -184,6 +202,8 @@ signing_args=(--sign "${signing_identity}")
 if [[ "${signing_identity}" != '-' ]]; then
   signing_args+=(--keychain "${HOME}/Library/Keychains/login.keychain-db")
 fi
+codesign --force "${signing_args[@]}" --entitlements "${project_dir}/Widgets/Widgets.entitlements" "${widget}"
+codesign --verify --strict --all-architectures "${widget}"
 # Nested helpers and dylibs are separate Mach-O files. Sign them with the same identity
 # before sealing the bundle so `codesign --verify --strict` and Gatekeeper see a coherent
 # nested code hierarchy. The upstream ad-hoc signatures are valid too, but re-signing keeps
